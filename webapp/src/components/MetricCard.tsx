@@ -7,7 +7,7 @@ interface MetricCardProps {
     title: string;
     value: number | string;
     unit: string;
-    icon: string;
+    icon: React.ReactNode;
     trend?: number;
 }
 
@@ -21,12 +21,14 @@ export const MetricCard: React.FC<MetricCardProps> = ({
     return (
         <div className="metric-card">
             <div className="header">
-                <div className="title">{title}</div>
-                <div className="icon">{icon}</div>
+                <span className="title">{title}</span>
+                <div className="icon-box md primary">
+                    {icon}
+                </div>
             </div>
             <div className="value-container">
-                <div className="value">{value}</div>
-                <div className="unit">{unit}</div>
+                <span className="value">{value}</span>
+                <span className="unit">{unit}</span>
             </div>
             {trend !== undefined && (
                 <div className="trend">
@@ -36,3 +38,4 @@ export const MetricCard: React.FC<MetricCardProps> = ({
         </div>
     );
 };
+

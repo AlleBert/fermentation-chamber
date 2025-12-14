@@ -1,200 +1,242 @@
 // Dashboard Component
-// Main dashboard with live data display and elegant design
+// Main dashboard with live data display and split controls for separate target management
 
+import { useState, useEffect } from 'react';
 import type { SystemStatus } from '../../../shared/types';
 import { MetricCard } from './MetricCard';
-import { CircularProgress } from './CircularProgress';
+import { SliderControl } from './SliderControl';
+import { useMqtt } from '../context/MqttContext';
+import { apiClient } from '../api/client';
+import { Wifi, WifiOff, LogOut, Thermometer, Droplets, Flame, Wind, AlertTriangle } from 'lucide-react';
 
 interface DashboardProps {
     status: SystemStatus | null;
     liveData: { temperature: number; humidity: number } | null;
     connected: boolean;
+    onUpdate: () => void;
 }
 
-export function Dashboard({ status, liveData, connected }: DashboardProps) {
+export function Dashboard({ status, liveData, connected, onUpdate }: DashboardProps) {
     const currentTemp = liveData?.temperature ?? status?.temperature ?? 0;
     const currentHumidity = liveData?.humidity ?? status?.humidity ?? 0;
 
+    // Local state for controls
+    const [tempTarget, setTempTarget] = useState(status?.setpoints.temperature ?? 25);
+    const [humTarget, setHumTarget] = useState(status?.setpoints.humidity ?? 60);
+
+    // "Enabled" state mimics whether we are effectively controlling it.
+    const [tempEnabled, setTempEnabled] = useState(true);
+    const [humEnabled, setHumEnabled] = useState(true);
+
+    const [loading, setLoading] = useState(false);
+    const { publish, isAuthenticated, disconnect } = useMqtt();
+    const deviceId = 'chamber-001';
+
+    // Update local setpoints when status changes (optional, keeps UI in sync if changed remotely)
+    useEffect(() => {
+        if (status) {
+            // Could sync here if desired, but might interfere with user dragging
+        }
+    }, [status]);
+
+    const commitSettings = async (type: 'temp' | 'hum' | 'both') => {
+        setLoading(true);
+        try {
+            const payload: any = {};
+
+            if (type === 'temp' || type === 'both') {
+                payload.setpoint_temp = tempEnabled ? tempTarget : 0;
+            }
+            if (type === 'hum' || type === 'both') {
+                payload.setpoint_hum = humEnabled ? humTarget : 0;
+            }
+
+            // Always ensure we are in Auto mode if we are setting targets
+            payload.mode = 'auto';
+
+            if (isAuthenticated) {
+                publish(`chamber/${deviceId}/set`, JSON.stringify(payload));
+            } else {
+                if (payload.setpoint_temp !== undefined && payload.setpoint_hum !== undefined) {
+                    await apiClient.setSetpoints(payload.setpoint_temp, payload.setpoint_hum);
+                } else {
+                    const t = payload.setpoint_temp ?? status?.setpoints.temperature ?? 0;
+                    const h = payload.setpoint_hum ?? status?.setpoints.humidity ?? 0;
+                    await apiClient.setSetpoints(t, h);
+                }
+                await apiClient.setMode('auto');
+                onUpdate();
+            }
+        } catch (error) {
+            console.error('Update failed', error);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    // Toggle Handlers
+    const toggleTemp = () => {
+        setTempEnabled(!tempEnabled);
+    };
+
+    const toggleHum = () => {
+        setHumEnabled(!humEnabled);
+    };
+
+    const handleLogout = () => {
+        disconnect();
+    };
+
     return (
         <div className="dashboard">
-            {/* Header with Title and Connection Status */}
-            <div className="dashboard-header">
-                <div>
-                    <h1 className="page-title">Cella di lievitazione - Elli's Bakery</h1>
-                    <p className="page-subtitle">Monitoraggio in tempo reale</p>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
-                    <CircularProgress
-                        value={currentTemp}
-                        max={40}
-                        label="Temperatura"
-                    />
-                    <div className={`status-indicator ${connected ? 'connected' : 'disconnected'}`}>
-                        <span className="dot"></span>
-                        {connected ? 'Connesso' : 'Disconnesso'}
+            {/* Header */}
+            <div className="dashboard-header" style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <img src="/logo.svg" alt="Logo" style={{ height: '40px', width: 'auto' }} />
+                    <div>
+                        <h1 className="page-title" style={{ fontSize: '18px', marginBottom: '0' }}>Cella di lievitazione</h1>
+                        <p className="page-subtitle" style={{ fontSize: '12px', marginBottom: '0' }}>Monitoraggio</p>
                     </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                    {/* WiFi Icon */}
+                    <div style={{
+                        color: connected ? 'var(--color-success)' : 'var(--color-error)',
+                        display: 'flex',
+                        alignItems: 'center'
+                    }}
+                        title={connected ? "Connesso" : "Disconnesso"}
+                    >
+                        {connected ? <Wifi size={24} /> : <WifiOff size={24} />}
+                    </div>
+
+                    {/* Logout Icon */}
+                    <button
+                        onClick={handleLogout}
+                        style={{
+                            background: 'none',
+                            border: 'none',
+                            cursor: 'pointer',
+                            color: 'var(--color-gray-600)',
+                            padding: '4px',
+                            display: 'flex',
+                            alignItems: 'center'
+                        }}
+                        aria-label="Logout"
+                        title="Logout"
+                    >
+                        <LogOut size={24} />
+                    </button>
                 </div>
             </div>
 
-            {/* Metrics Grid */}
-            <div className="readings-grid">
+            {/* Main Status Cards - Force 2 columns on mobile */}
+            <div className="readings-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
                 <MetricCard
                     title="Temperatura"
                     value={currentTemp.toFixed(1)}
                     unit="°C"
-                    icon="🌡️"
-                    trend={0.5}
+                    icon={<Thermometer size={20} />}
                 />
                 <MetricCard
                     title="Umidità"
                     value={currentHumidity.toFixed(1)}
                     unit="%"
-                    icon="💧"
-                    trend={-0.3}
+                    icon={<Droplets size={20} />}
                 />
-                {status && (
-                    <>
-                        <MetricCard
-                            title="Target Temp"
-                            value={status.setpoints.temperature.toFixed(1)}
-                            unit="°C"
-                            icon="🎯"
-                        />
-                        <MetricCard
-                            title="Target Umidità"
-                            value={status.setpoints.humidity.toFixed(1)}
-                            unit="%"
-                            icon="🎯"
-                        />
-                    </>
-                )}
             </div>
 
-            {/* Status Cards */}
-            <div className="grid-3" style={{ marginTop: '16px' }}>
-                <div className={`card ${status?.heater ? 'bg-rose-light' : ''}`}
-                    style={{
-                        borderColor: status?.heater ? 'var(--color-rose)' : 'var(--color-gray-100)',
-                        borderWidth: '2px'
-                    }}>
-                    <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between'
-                    }}>
-                        <span style={{
-                            fontWeight: 500,
-                            color: status?.heater ? 'var(--color-rose)' : 'var(--color-gray-700)'
-                        }}>
-                            🔥 Riscaldamento
-                        </span>
-                        <span style={{
-                            fontSize: '14px',
-                            fontWeight: 600,
-                            color: status?.heater ? 'var(--color-rose)' : 'var(--color-gray-400)'
-                        }}>
-                            {status?.heater ? 'ON' : 'OFF'}
-                        </span>
+            {/* Split Controls */}
+            <div className="controls-section" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+
+                {/* Temperature Card */}
+                <div className="card control-card">
+                    <div className="card-header-toggle">
+                        <div className="label-group">
+                            <span className="icon-box md primary"><Flame size={20} /></span>
+                            <span className="label">Controllo Temperatura</span>
+                        </div>
+                        <label className="switch">
+                            <input type="checkbox" checked={tempEnabled} onChange={toggleTemp} />
+                            <span className="slider round"></span>
+                        </label>
                     </div>
+
+                    {tempEnabled && (
+                        <div className="card-body">
+                            <SliderControl
+                                label={`Target: ${tempTarget.toFixed(1)}°C`}
+                                value={tempTarget}
+                                onChange={setTempTarget}
+                                min={10}
+                                max={40}
+                                unit="°C"
+                                step={0.5}
+                            />
+                            <button
+                                className="btn btn-sm btn-primary"
+                                style={{ marginTop: '12px', width: '100%' }}
+                                onClick={() => commitSettings('temp')}
+                                disabled={loading}
+                            >
+                                {loading ? '...' : 'Aggiorna Temperatura'}
+                            </button>
+                        </div>
+                    )}
+                    {!tempEnabled && <div className="card-body-disabled">Monitoraggio Attivo</div>}
                 </div>
 
-                <div className={`card ${status?.humidifier ? 'bg-rose-light' : ''}`}
-                    style={{
-                        borderColor: status?.humidifier ? 'var(--color-rose)' : 'var(--color-gray-100)',
-                        borderWidth: '2px'
-                    }}>
-                    <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between'
-                    }}>
-                        <span style={{
-                            fontWeight: 500,
-                            color: status?.humidifier ? 'var(--color-rose)' : 'var(--color-gray-700)'
-                        }}>
-                            💨 Umidificatore
-                        </span>
-                        <span style={{
-                            fontSize: '14px',
-                            fontWeight: 600,
-                            color: status?.humidifier ? 'var(--color-rose)' : 'var(--color-gray-400)'
-                        }}>
-                            {status?.humidifier ? 'ON' : 'OFF'}
-                        </span>
+                {/* Humidity Card */}
+                <div className="card control-card">
+                    <div className="card-header-toggle">
+                        <div className="label-group">
+                            <span className="icon-box md secondary"><Wind size={20} /></span>
+                            <span className="label">Controllo Umidità</span>
+                        </div>
+                        <label className="switch">
+                            <input type="checkbox" checked={humEnabled} onChange={toggleHum} />
+                            <span className="slider round"></span>
+                        </label>
                     </div>
+
+                    {humEnabled && (
+                        <div className="card-body">
+                            <SliderControl
+                                label={`Target: ${humTarget}%`}
+                                value={humTarget}
+                                onChange={setHumTarget}
+                                min={40}
+                                max={90}
+                                unit="%"
+                                step={1}
+                            />
+                            <button
+                                className="btn btn-sm btn-primary"
+                                style={{ marginTop: '12px', width: '100%' }}
+                                onClick={() => commitSettings('hum')}
+                                disabled={loading}
+                            >
+                                {loading ? '...' : 'Aggiorna Umidità'}
+                            </button>
+                        </div>
+                    )}
+                    {!humEnabled && <div className="card-body-disabled">Monitoraggio Attivo</div>}
                 </div>
 
-                <div className="card">
-                    <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between'
-                    }}>
-                        <span style={{ fontWeight: 500, color: 'var(--color-gray-700)' }}>
-                            ⚙️ Modalità
-                        </span>
-                        <span style={{
-                            fontSize: '14px',
-                            fontWeight: 600,
-                            color: 'var(--color-sand)'
-                        }}>
-                            {status?.mode.toUpperCase() || 'AUTO'}
-                        </span>
-                    </div>
-                </div>
             </div>
 
             {/* Errors Display */}
             {status?.errors && status.errors.length > 0 && (
-                <div style={{
-                    background: 'rgba(239, 68, 68, 0.1)',
-                    border: '1px solid var(--color-error)',
-                    padding: '16px',
-                    borderRadius: 'var(--radius-xl)',
-                    marginTop: '16px'
-                }}>
-                    <h4 style={{ color: 'var(--color-error)', marginBottom: '8px' }}>
-                        ⚠️ Avvisi
-                    </h4>
-                    {status.errors.map((error, idx) => (
-                        <div key={idx} style={{
-                            color: 'var(--color-error)',
-                            fontSize: '14px',
-                            padding: '4px 0'
-                        }}>
-                            {error}
-                        </div>
-                    ))}
-                </div>
-            )}
-
-            {/* System Info */}
-            {status && (
-                <div className="card" style={{ marginTop: '16px' }}>
-                    <div style={{
-                        display: 'flex',
-                        gap: '24px',
-                        fontSize: '14px'
-                    }}>
-                        <div>
-                            <span style={{ color: 'var(--color-gray-400)' }}>Uptime: </span>
-                            <span style={{
-                                color: 'var(--color-gray-700)',
-                                fontWeight: 600
-                            }}>
-                                {formatUptime(status.uptime)}
-                            </span>
-                        </div>
+                <div className="error-banner">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                        <AlertTriangle size={20} color="var(--color-error)" />
+                        <h4 style={{ margin: 0 }}>Avvisi</h4>
                     </div>
+                    {status.errors.map((error, idx) => (
+                        <div key={idx}>{error}</div>
+                    ))}
                 </div>
             )}
         </div>
     );
-}
-
-function formatUptime(seconds: number): string {
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const secs = seconds % 60;
-    return `${hours}h ${minutes}m ${secs}s`;
 }

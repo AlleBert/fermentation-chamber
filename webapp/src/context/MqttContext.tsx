@@ -43,10 +43,17 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setConnectionStatus('Connecting');
 
         // Ensure wss protocol for browser
-        let url = brokerUrl;
-        if (!url.startsWith('wss://') && !url.startsWith('ws://')) {
-            url = `wss://${url}:8884/mqtt`; // Default to HiveMQ Cloud WSS port
-        }
+        // Helper to clean and format HiveMQ Cloud URL
+        let hostname = brokerUrl.trim();
+        // Remove protocols
+        hostname = hostname.replace(/^wss?:\/\//, '').replace(/^tls:\/\//, '').replace(/\/$/, '');
+        // Remove port if present to avoid duplication (we force 8884)
+        hostname = hostname.replace(/:\d+$/, '');
+
+        // Force WSS on port 8884 with /mqtt path (standard for HiveMQ Cloud WebSockets)
+        const url = `wss://${hostname}:8884/mqtt`;
+
+        console.log('Connecting to:', url, 'as', options.username);
 
         const newClient = mqtt.connect(url, options);
 

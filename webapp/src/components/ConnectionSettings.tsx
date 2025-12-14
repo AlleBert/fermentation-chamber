@@ -1,19 +1,27 @@
 import React, { useState } from 'react';
 import { useMqtt } from '../context/MqttContext';
+import { ChefHat, Info } from 'lucide-react';
 
 export function ConnectionSettings() {
-    const { connect } = useMqtt();
-    const [brokerUrl, setBrokerUrl] = useState('your-cluster-url.s1.eu.hivemq.cloud');
+    const { connect, connectionStatus } = useMqtt();
+    const [brokerUrl] = useState('1ff99c1e2dad44d6b696efa58e7cec5f.s1.eu.hivemq.cloud');
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
+    const [error, setError] = useState('');
 
-    const handleSubmit = (e: React.FormEvent) => {
+    const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        connect(brokerUrl, {
-            username,
-            password,
-            protocol: 'wss',
-        });
+        setError('');
+
+        try {
+            await connect(brokerUrl, {
+                username,
+                password,
+                protocol: 'wss',
+            });
+        } catch (err) {
+            setError('Credenziali non valide o errore di connessione.');
+        }
     };
 
     return (
@@ -21,70 +29,118 @@ export function ConnectionSettings() {
             display: 'flex',
             justifyContent: 'center',
             alignItems: 'center',
-            height: '100vh',
-            background: 'var(--bg-main)',
+            minHeight: '100vh',
+            width: '100vw',
+            background: 'linear-gradient(135deg, var(--color-rose-light) 0%, var(--color-cream) 100%)',
             padding: '24px'
         }}>
-            <div className="card" style={{ maxWidth: '400px', width: '100%' }}>
-                <div style={{ textAlign: 'center', marginBottom: '24px' }}>
-                    <h2 style={{ fontSize: '24px', marginBottom: '8px', color: 'var(--color-text-primary)' }}>
-                        Connessione Remota
-                    </h2>
-                    <p style={{ color: 'var(--color-text-secondary)' }}>
-                        Inserisci le credenziali HiveMQ per accedere alla cella.
-                    </p>
+            <div className="glass" style={{
+                maxWidth: '420px',
+                width: '100%',
+                padding: '48px 32px',
+                borderRadius: 'var(--radius-3xl)',
+                boxShadow: '0 20px 40px rgba(0,0,0,0.1)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                border: '1px solid rgba(255, 255, 255, 0.5)'
+            }}>
+                {/* Logo / Header */}
+                <div className="icon-box lg primary" style={{ marginBottom: '24px', borderRadius: '50%' }}>
+                    <ChefHat size={32} />
                 </div>
 
-                <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                    <div>
-                        <label className="label">HiveMQ Cluster URL</label>
+                <h1 style={{
+                    fontFamily: 'var(--font-heading)',
+                    color: 'var(--color-gray-800)',
+                    fontSize: '32px',
+                    fontWeight: '300',
+                    marginBottom: '8px',
+                    textAlign: 'center'
+                }}>
+                    Elli's Bakery
+                </h1>
+
+                <p style={{
+                    color: 'var(--color-gray-500)',
+                    marginBottom: '40px',
+                    textAlign: 'center',
+                    fontSize: '16px'
+                }}>
+                    Accesso Cella di Lievitazione
+                </p>
+
+                <form onSubmit={handleSubmit} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label" style={{ marginLeft: '4px' }}>Username</label>
                         <input
-                            className="input-field"
-                            type="text"
-                            value={brokerUrl}
-                            onChange={(e) => setBrokerUrl(e.target.value)}
-                            placeholder="xyz.s1.eu.hivemq.cloud"
-                            required
-                        />
-                    </div>
-                    <div>
-                        <label className="label">Username</label>
-                        <input
-                            className="input-field"
+                            className="form-input"
                             type="text"
                             value={username}
                             onChange={(e) => setUsername(e.target.value)}
-                            placeholder="Utente MQTT"
+                            placeholder="Inserisci il tuo nome utente"
                             required
+                            style={{ background: 'rgba(255,255,255,0.8)' }}
                         />
                     </div>
-                    <div>
-                        <label className="label">Password</label>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label" style={{ marginLeft: '4px' }}>Password</label>
                         <input
-                            className="input-field"
+                            className="form-input"
                             type="password"
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
-                            placeholder="Password MQTT"
+                            placeholder="••••••••"
                             required
+                            style={{ background: 'rgba(255,255,255,0.8)' }}
                         />
                     </div>
 
-                    <button className="btn-primary" type="submit" style={{ marginTop: '8px' }}>
-                        Connettiti
+                    {/* Hidden Broker Input - Kept in state but hidden from UI */}
+                    <input type="hidden" value={brokerUrl} />
+
+                    {connectionStatus === 'Error' || error ? (
+                        <div style={{
+                            padding: '12px',
+                            background: 'rgba(239, 68, 68, 0.1)',
+                            color: 'var(--color-error)',
+                            borderRadius: 'var(--radius-lg)',
+                            fontSize: '14px',
+                            textAlign: 'center',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '8px'
+                        }}>
+                            <Info size={16} />
+                            {error || 'Errore di connessione'}
+                        </div>
+                    ) : null}
+
+                    <button
+                        className="btn btn-primary"
+                        type="submit"
+                        style={{
+                            marginTop: '12px',
+                            padding: '16px',
+                            fontSize: '16px',
+                            fontWeight: '600',
+                            letterSpacing: '0.5px'
+                        }}
+                        disabled={connectionStatus === 'Connecting'}
+                    >
+                        {connectionStatus === 'Connecting' ? 'Connessione...' : 'Accedi'}
                     </button>
 
-                    <div style={{
-                        marginTop: '16px',
-                        padding: '12px',
-                        background: 'rgba(217, 119, 6, 0.1)',
-                        border: '1px solid var(--color-sand)',
-                        borderRadius: 'var(--radius-md)',
+                    <p style={{
+                        marginTop: '24px',
+                        textAlign: 'center',
                         fontSize: '12px',
-                        color: 'var(--color-sand-dark)'
+                        color: 'var(--color-gray-400)'
                     }}>
-                        ℹ️ Le credenziali verranno salvate solo su questo dispositivo.
-                    </div>
+                        Sistema di controllo remoto v1.2
+                    </p>
                 </form>
             </div>
         </div>

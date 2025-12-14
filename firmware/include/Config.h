@@ -20,7 +20,7 @@
 #define MQTT_BROKER_URL "1ff99c1e2dad44d6b696efa58e7cec5f.s1.eu.hivemq.cloud"
 #define MQTT_BROKER_PORT 8883
 #define MQTT_USERNAME "Elena"
-#define MQTT_PASSWORD "Elena290703!"
+#define MQTT_PASSWORD "Elena290703"
 #define DEVICE_ID "chamber-001"
 #define MQTT_STATUS_INTERVAL 2000 // ms
 

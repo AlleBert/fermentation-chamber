@@ -84,10 +84,15 @@ bool HardwareManager::readSensor(float &temperature, float &humidity) {
   }
   lastSensorRead = millis();
 
+  float temp = 0.0f;
+  float hum = 0.0f;
+
 #ifdef SIMULATOR_AVAILABLE
   // Use simulator if active
   if (usingSimulator) {
-    if (!simulator.readSensor(temperature, humidity)) {
+    if (!simulator.readSensor(temp, hum)) {
+      temperature = 0.0f;
+      humidity = 0.0f;
       return false;
     }
   } else {
@@ -96,21 +101,28 @@ bool HardwareManager::readSensor(float &temperature, float &humidity) {
     sensors_event_t humidityEvent, tempEvent;
     sht4.getEvent(&humidityEvent, &tempEvent);
 
-    temperature = tempEvent.temperature;
-    humidity = humidityEvent.relative_humidity;
+    temp = tempEvent.temperature;
+    hum = humidityEvent.relative_humidity;
 #ifdef SIMULATOR_AVAILABLE
   }
 #endif
 
   // Validate reading
-  if (!validateReading(temperature, humidity)) {
+  if (!validateReading(temp, hum)) {
     sensorErrorCount++;
-    DEBUG_PRINTF("Invalid sensor reading: %.1f°C, %.1f%% (errors: %d)\n",
-                 temperature, humidity, sensorErrorCount);
+    DEBUG_PRINTF("Invalid sensor reading: %.1f°C, %.1f%% (errors: %d)\n", temp,
+                 hum, sensorErrorCount);
+
+    // Set output to 0 on error
+    temperature = 0.0f;
+    humidity = 0.0f;
     return false;
   }
 
   // Successful read
+  temperature = temp;
+  humidity = hum;
+
   sensorErrorCount = 0;
   lastSuccessfulRead = millis();
 

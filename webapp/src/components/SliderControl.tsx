@@ -28,9 +28,21 @@ export const SliderControl: React.FC<SliderControlProps> = ({
         <div className="slider-control">
             <div className="header">
                 <span className="label">{label}</span>
-                <span className="value">
-                    {value}{unit}
-                </span>
+                <div className="value-input-wrapper">
+                    <input
+                        type="number"
+                        className="value-input"
+                        value={value}
+                        onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            if (!isNaN(val)) onChange(val);
+                        }}
+                        min={min}
+                        max={max}
+                        step={step}
+                    />
+                    <span className="unit">{unit}</span>
+                </div>
             </div>
             <input
                 type="range"

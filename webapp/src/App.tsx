@@ -4,15 +4,14 @@
 import { useState, useEffect } from 'react';
 import { Dashboard } from './components/Dashboard';
 import { LiveChart } from './components/LiveChart';
-import { Controls } from './components/Controls';
 import { Settings } from './components/Settings';
-import { Profiles } from './components/Profiles';
 import { Logs } from './components/Logs';
 // import { useWebSocket } from './hooks/useWebSocket';
 import { useMqtt } from './context/MqttContext';
 import { ConnectionSettings } from './components/ConnectionSettings';
 import { apiClient } from './api/client';
 import type { SystemStatus } from '../../shared/types';
+import { LayoutDashboard, ScrollText, Settings as SettingsIcon } from 'lucide-react';
 import './styles/index.css';
 
 interface DataPoint {
@@ -21,7 +20,7 @@ interface DataPoint {
     humidity: number;
 }
 
-type Page = 'dashboard' | 'controls' | 'profiles' | 'settings' | 'logs';
+type Page = 'dashboard' | 'settings' | 'logs';
 
 function App() {
     const [status, setStatus] = useState<SystemStatus | null>(null);
@@ -29,11 +28,6 @@ function App() {
     const [activePage, setActivePage] = useState<Page>('dashboard');
     // const { data: wsData, connected } = useWebSocket(); // Replaced by MQTT
     const { telemetry, connectionStatus, isAuthenticated } = useMqtt();
-
-    // Show login screen if not authenticated
-    if (!isAuthenticated) {
-        return <ConnectionSettings />;
-    }
 
     // Fetch initial status (via API if local, or rely on MQTT retained message)
     useEffect(() => {
@@ -80,6 +74,12 @@ function App() {
         }
     }, [telemetry]);
 
+    // Show login screen if not authenticated
+    if (!isAuthenticated) {
+        return <ConnectionSettings />;
+    }
+
+
     const fetchStatus = async () => {
         try {
             const data = await apiClient.getStatus();
@@ -89,22 +89,11 @@ function App() {
         }
     };
 
-    const handleApplyProfile = async (temp: number, humidity: number) => {
-        try {
-            await apiClient.setSetpoints(temp, humidity);
-            fetchStatus();
-            setActivePage('dashboard');
-        } catch (error) {
-            console.error('Failed to apply profile:', error);
-            alert('Impossibile applicare il profilo');
-        }
-    };
-
     // Navigation button component
-    const NavButton = ({ page, icon, label }: { page: Page; icon: string; label: string }) => (
+    const NavButton = ({ page, icon, label }: { page: Page; icon: React.ReactNode; label: string }) => (
         <button
             onClick={() => setActivePage(page)}
-            className={activePage === page ? 'active' : ''}
+            className={`nav-btn ${activePage === page ? 'active' : ''}`}
         >
             <span className="icon">{icon}</span>
             <span className="label">{label}</span>
@@ -120,27 +109,13 @@ function App() {
                             status={status}
                             liveData={null}
                             connected={connectionStatus === 'Connected'}
+                            onUpdate={fetchStatus}
                         />
 
                         {chartData.length > 0 && (
                             <LiveChart data={chartData} />
                         )}
                     </>
-                )}
-
-                {activePage === 'controls' && status && (
-                    <Controls
-                        tempSetpoint={status.setpoints.temperature}
-                        humiditySetpoint={status.setpoints.humidity}
-                        mode={status.mode}
-                        heaterState={status.heater}
-                        humidifierState={status.humidifier}
-                        onUpdate={fetchStatus}
-                    />
-                )}
-
-                {activePage === 'profiles' && (
-                    <Profiles onApplyProfile={handleApplyProfile} />
                 )}
 
                 {activePage === 'settings' && (
@@ -156,11 +131,9 @@ function App() {
             <nav className="bottom-nav">
                 <div className="nav-container">
                     <div className="nav-buttons">
-                        <NavButton page="dashboard" icon="📊" label="Dashboard" />
-                        <NavButton page="controls" icon="🎛️" label="Controllo" />
-                        <NavButton page="profiles" icon="📋" label="Profili" />
-                        <NavButton page="settings" icon="⚙️" label="Impostazioni" />
-                        <NavButton page="logs" icon="📝" label="Logs" />
+                        <NavButton page="dashboard" icon={<LayoutDashboard size={24} />} label="Dashboard" />
+                        <NavButton page="logs" icon={<ScrollText size={24} />} label="Logs" />
+                        <NavButton page="settings" icon={<SettingsIcon size={24} />} label="Impostazioni" />
                     </div>
                 </div>
             </nav>
