@@ -1,0 +1,150 @@
+# Fermentation Chamber Control System
+
+A complete full-stack ESP32-based fermentation chamber control system with real-time monitoring, PID temperature/humidity control, and a modern web interface.
+
+## 🌟 Features
+
+- **Real-time Monitoring**: WebSocket-based live updates (1 second interval)
+- **Precise Control**: PID temperature control and ON/OFF humidity control
+- **Safety Features**: Thermal runaway protection, watchdog timer, sensor error detection
+- **Modern Web UI**: Responsive React-based interface with live charts
+- **Auto/Manual Modes**: Automatic control or manual device operation
+- **Remote Access**: Control from any device on your network
+
+## 🏗️ System Architecture
+
+```
+┌─────────────┐
+│   Browser   │ ← Web UI (React + Vite)
+└──────┬──────┘
+       │ HTTP/WebSocket
+       ▼
+┌─────────────┐
+│   ESP32     │ ← Web Server + Control Logic
+└──────┬──────┘
+       │ GPIO/I2C
+       ▼
+┌─────────────┐
+│  Hardware   │ ← SHT40, SSR, MOSFET, Fan
+└─────────────┘
+```
+
+## 📁 Project Structure
+
+```
+fermentation-chamber/
+├── firmware/          # ESP32 firmware (PlatformIO)
+├── webapp/            # Web UI (Vite + React)
+├── shared/            # Shared types and API contract
+├── tools/             # Build and deployment scripts
+└── docs/              # Documentation
+```
+
+## 🚀 Quick Start
+
+### Prerequisites
+
+- **Hardware**: ESP32, SHT40 sensor, SSR, MOSFET
+- **Software**: Node.js, PlatformIO, Git
+
+### 1. Clone and Setup
+
+```bash
+cd fermentation-chamber
+```
+
+### 2. Configure WiFi
+
+Edit `firmware/include/Config.h`:
+```cpp
+#define WIFI_SSID "YourWiFiSSID"
+#define WIFI_PASSWORD "YourWiFiPassword"
+```
+
+### 3. Build and Deploy
+
+```bash
+# Install webapp dependencies
+cd webapp
+npm install
+
+# Build and deploy
+npm run deploy
+
+# Upload to ESP32
+cd ../firmware
+pio run --target uploadfs  # Upload filesystem
+pio run --target upload    # Upload firmware
+```
+
+### 4. Access Web Interface
+
+Open browser and navigate to the ESP32's IP address (shown in serial monitor).
+
+## 📖 Documentation
+
+- [Architecture](docs/ARCHITECTURE.md) - System design and components
+- [API Reference](docs/API.md) - REST API and WebSocket documentation
+- [Hardware Setup](docs/HARDWARE.md) - Wiring and component guide
+- [Deployment Guide](docs/DEPLOYMENT.md) - Step-by-step deployment
+
+## 🛠️ Development
+
+### Webapp Development
+
+```bash
+cd webapp
+npm run dev  # Start dev server with hot reload
+```
+
+Configure proxy in `vite.config.ts` to point to your ESP32 IP.
+
+### Firmware Development
+
+```bash
+cd firmware
+pio run        # Compile
+pio run -t upload  # Upload
+pio device monitor  # Serial monitor
+```
+
+## 🔧 Hardware Requirements
+
+- **ESP32** (any variant with WiFi)
+- **SHT40** Temperature/Humidity sensor (I2C)
+- **SSR** Solid State Relay for 230V heater
+- **MOSFET** for 5V humidifier control
+- **Optional**: Fan, display, emergency stop button
+
+## 📊 API Endpoints
+
+- `GET /api/status` - Get system status
+- `POST /api/setpoints` - Update setpoints
+- `POST /api/heater` - Control heater (manual mode)
+- `POST /api/humidifier` - Control humidifier (manual mode)
+- `POST /api/mode` - Switch auto/manual mode
+- `WS /ws` - WebSocket for real-time updates
+
+## 🔐 Safety Features
+
+- Thermal runaway protection (max 45°C)
+- Watchdog timer (30 second timeout)
+- Sensor error detection
+- Maximum heater runtime limit (1 hour)
+- Emergency shutdown system
+
+## 📝 License
+
+MIT License - See LICENSE file for details
+
+## 🤝 Contributing
+
+Contributions welcome! Please read CONTRIBUTING.md first.
+
+## 📧 Support
+
+For issues and questions, please open a GitHub issue.
+
+---
+
+**Made with ❤️ for fermentation enthusiasts**

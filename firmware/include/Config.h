@@ -1,0 +1,106 @@
+// Configuration file for Fermentation Chamber ESP32 Firmware
+// Pin definitions, WiFi credentials, and system parameters
+
+#ifndef CONFIG_H
+#define CONFIG_H
+
+#include <Arduino.h>
+
+// ============================================
+// WiFi Configuration
+// ============================================
+#define WIFI_SSID "DOMOTICA"      // Change this
+#define WIFI_PASSWORD "123456789" // Change this
+#define WIFI_HOSTNAME "fermentation-chamber"
+#define WIFI_TIMEOUT_MS 20000
+
+// ============================================
+// MQTT Configuration (HiveMQ Cloud)
+// ============================================
+#define MQTT_BROKER_URL "1ff99c1e2dad44d6b696efa58e7cec5f.s1.eu.hivemq.cloud"
+#define MQTT_BROKER_PORT 8883
+#define MQTT_USERNAME "Elena"
+#define MQTT_PASSWORD "Elena290703!"
+#define DEVICE_ID "chamber-001"
+#define MQTT_STATUS_INTERVAL 2000 // ms
+
+// ============================================
+// Hardware Pin Definitions
+// ============================================
+// I2C pins for SHT40 sensor
+#define I2C_SDA 21
+#define I2C_SCL 22
+
+// Actuator control pins
+#define PIN_SSR_HEATER 25        // SSR for 230V heating element
+#define PIN_MOSFET_HUMIDIFIER 26 // MOSFET for 5V humidifier
+#define PIN_FAN 27               // Optional fan control
+
+// Status LED (optional)
+#define PIN_STATUS_LED 2 // Built-in LED on most ESP32 boards
+
+// ============================================
+// Control Parameters
+// ============================================
+// Temperature control
+#define TEMP_SETPOINT_DEFAULT 26.0f // °C
+#define TEMP_MIN 15.0f
+#define TEMP_MAX 40.0f
+#define TEMP_HYSTERESIS 0.5f // °C for ON/OFF control
+
+// Humidity control
+#define HUMIDITY_SETPOINT_DEFAULT 70.0f // %
+#define HUMIDITY_MIN 40.0f
+#define HUMIDITY_MAX 90.0f
+#define HUMIDITY_HYSTERESIS 3.0f // % for ON/OFF control
+
+// PID parameters (for temperature control)
+#define PID_KP 2.0f
+#define PID_KI 0.5f
+#define PID_KD 1.0f
+#define PID_OUTPUT_MIN 0.0f
+#define PID_OUTPUT_MAX 100.0f
+#define PID_SAMPLE_TIME 1000 // ms
+
+// ============================================
+// Safety Parameters
+// ============================================
+#define TEMP_SAFETY_MAX 45.0f      // Emergency shutdown temperature
+#define TEMP_SAFETY_MIN 10.0f      // Emergency shutdown minimum
+#define SENSOR_ERROR_THRESHOLD 5   // Number of consecutive errors before alarm
+#define WATCHDOG_TIMEOUT_MS 30000  // Watchdog timer timeout
+#define MAX_HEATER_ON_TIME 3600000 // Max continuous heater time (1 hour)
+
+// ============================================
+// Timing Parameters
+// ============================================
+#define SENSOR_READ_INTERVAL 500      // ms - how often to read sensor
+#define CONTROL_UPDATE_INTERVAL 1000  // ms - how often to update control
+#define WS_BROADCAST_INTERVAL 1000    // ms - WebSocket update frequency
+#define STATUS_LED_BLINK_INTERVAL 500 // ms
+
+// ============================================
+// Web Server Configuration
+// ============================================
+#define WEB_SERVER_PORT 80
+#define WS_MAX_CLIENTS 4
+#define API_RESPONSE_TIMEOUT 5000 // ms
+
+// ============================================
+// System Configuration
+// ============================================
+#define SERIAL_BAUD_RATE 115200
+#define ENABLE_DEBUG_LOGS true // Set to false for production
+
+// Debug logging macro
+#if ENABLE_DEBUG_LOGS
+#define DEBUG_PRINT(x) Serial.print(x)
+#define DEBUG_PRINTLN(x) Serial.println(x)
+#define DEBUG_PRINTF(fmt, ...) Serial.printf(fmt, ##__VA_ARGS__)
+#else
+#define DEBUG_PRINT(x)
+#define DEBUG_PRINTLN(x)
+#define DEBUG_PRINTF(fmt, ...)
+#endif
+
+#endif // CONFIG_H

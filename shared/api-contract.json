@@ -1,0 +1,167 @@
+{
+    "info": {
+        "title": "Fermentation Chamber API",
+        "version": "1.0.0",
+        "description": "REST API and WebSocket contract for ESP32-based fermentation chamber control system"
+    },
+    "endpoints": {
+        "GET /api/status": {
+            "description": "Get current system status, readings, and setpoints",
+            "response": {
+                "temperature": "number (°C)",
+                "humidity": "number (%)",
+                "setpoints": {
+                    "temperature": "number (°C)",
+                    "humidity": "number (%)"
+                },
+                "heater": "boolean",
+                "humidifier": "boolean",
+                "fan": "boolean",
+                "mode": "string (auto|manual)",
+                "errors": "array of strings",
+                "uptime": "number (seconds)"
+            },
+            "example": {
+                "temperature": 25.5,
+                "humidity": 65.0,
+                "setpoints": {
+                    "temperature": 26.0,
+                    "humidity": 70.0
+                },
+                "heater": true,
+                "humidifier": false,
+                "fan": true,
+                "mode": "auto",
+                "errors": [],
+                "uptime": 3600
+            }
+        },
+        "POST /api/setpoints": {
+            "description": "Update temperature and humidity setpoints",
+            "request": {
+                "temperature": "number (°C, 15-40)",
+                "humidity": "number (%, 40-90)"
+            },
+            "response": {
+                "success": "boolean",
+                "message": "string"
+            },
+            "example_request": {
+                "temperature": 26.0,
+                "humidity": 70.0
+            },
+            "example_response": {
+                "success": true,
+                "message": "Setpoints updated"
+            }
+        },
+        "POST /api/heater": {
+            "description": "Toggle heater on/off (manual mode only)",
+            "request": {
+                "state": "boolean"
+            },
+            "response": {
+                "success": "boolean",
+                "message": "string"
+            },
+            "example_request": {
+                "state": true
+            },
+            "example_response": {
+                "success": true,
+                "message": "Heater turned on"
+            }
+        },
+        "POST /api/humidifier": {
+            "description": "Toggle humidifier on/off (manual mode only)",
+            "request": {
+                "state": "boolean"
+            },
+            "response": {
+                "success": "boolean",
+                "message": "string"
+            },
+            "example_request": {
+                "state": false
+            },
+            "example_response": {
+                "success": true,
+                "message": "Humidifier turned off"
+            }
+        },
+        "POST /api/mode": {
+            "description": "Switch between auto and manual control mode",
+            "request": {
+                "mode": "string (auto|manual)"
+            },
+            "response": {
+                "success": "boolean",
+                "message": "string"
+            },
+            "example_request": {
+                "mode": "auto"
+            },
+            "example_response": {
+                "success": true,
+                "message": "Switched to auto mode"
+            }
+        },
+        "POST /api/pid": {
+            "description": "Update PID parameters (advanced)",
+            "request": {
+                "kp": "number",
+                "ki": "number",
+                "kd": "number"
+            },
+            "response": {
+                "success": "boolean",
+                "message": "string"
+            }
+        }
+    },
+    "websocket": {
+        "endpoint": "/ws",
+        "description": "WebSocket connection for real-time data streaming",
+        "server_to_client": {
+            "type": "update",
+            "frequency": "1 second",
+            "payload": {
+                "type": "string (update)",
+                "data": {
+                    "temperature": "number (°C)",
+                    "humidity": "number (%)",
+                    "heater": "boolean",
+                    "humidifier": "boolean",
+                    "fan": "boolean",
+                    "timestamp": "number (unix timestamp)"
+                }
+            },
+            "example": {
+                "type": "update",
+                "data": {
+                    "temperature": 25.5,
+                    "humidity": 65.0,
+                    "heater": true,
+                    "humidifier": false,
+                    "fan": true,
+                    "timestamp": 1702394400
+                }
+            }
+        },
+        "client_to_server": {
+            "description": "Client can send ping messages to keep connection alive",
+            "payload": {
+                "type": "string (ping)"
+            },
+            "example": {
+                "type": "ping"
+            }
+        }
+    },
+    "error_codes": {
+        "400": "Bad Request - Invalid parameters",
+        "403": "Forbidden - Action not allowed in current mode",
+        "500": "Internal Server Error - Hardware or system error",
+        "503": "Service Unavailable - Sensor error or system not ready"
+    }
+}

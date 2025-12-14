@@ -1,0 +1,63 @@
+// C++ type definitions for Fermentation Chamber API
+// This file is shared between firmware and documentation
+
+#ifndef SHARED_TYPES_H
+#define SHARED_TYPES_H
+
+#include <Arduino.h>
+
+// Control mode enumeration
+enum ControlMode {
+  MODE_AUTO,
+  MODE_MANUAL
+};
+
+// System status structure
+struct SystemStatus {
+  float temperature;
+  float humidity;
+  float tempSetpoint;
+  float humiditySetpoint;
+  bool heaterState;
+  bool humidifierState;
+  bool fanState;
+  ControlMode mode;
+  uint32_t uptime;
+  uint8_t errorCount;
+  String errors[5]; // Max 5 error messages
+};
+
+// Setpoints structure
+struct Setpoints {
+  float temperature;
+  float humidity;
+};
+
+// PID parameters structure
+struct PIDParams {
+  float kp;
+  float ki;
+  float kd;
+};
+
+// WebSocket update structure
+struct WSUpdate {
+  float temperature;
+  float humidity;
+  bool heater;
+  bool humidifier;
+  bool fan;
+  uint32_t timestamp;
+};
+
+// Configuration constants
+namespace Config {
+  constexpr float TEMP_MIN = 15.0f;
+  constexpr float TEMP_MAX = 40.0f;
+  constexpr float HUMIDITY_MIN = 40.0f;
+  constexpr float HUMIDITY_MAX = 90.0f;
+  constexpr uint16_t WS_UPDATE_INTERVAL = 1000; // ms
+  constexpr uint16_t SENSOR_READ_INTERVAL = 500; // ms
+}
+
+#endif // SHARED_TYPES_H

@@ -1,0 +1,195 @@
+// Hardware Manager Implementation
+// Manages SHT40 sensor and actuator control
+
+#include "HardwareManager.h"
+
+HardwareManager::HardwareManager()
+    : heaterState(false), humidifierState(false), fanState(false),
+      sensorErrorCount(0), lastSuccessfulRead(0), lastSensorRead(0)
+#ifdef SIMULATOR_AVAILABLE
+      ,
+      usingSimulator(false)
+#endif
+{
+}
+
+bool HardwareManager::begin() {
+  DEBUG_PRINTLN("Initializing Hardware Manager...");
+
+  // Initialize I2C
+  Wire.begin(I2C_SDA, I2C_SCL);
+
+  // Initialize pins
+  initPins();
+
+  // Try to initialize SHT40 sensor
+  if (!sht4.begin()) {
+    DEBUG_PRINTLN("ERROR: Could not find SHT40 sensor!");
+
+#ifdef SIMULATOR_AVAILABLE
+    // Fall back to simulator
+    DEBUG_PRINTLN("Attempting to use hardware simulator...");
+    if (simulator.begin()) {
+      usingSimulator = true;
+      DEBUG_PRINTLN("✓ Hardware simulator initialized successfully");
+      return true;
+    }
+#endif
+
+    DEBUG_PRINTLN("FATAL: No hardware available (real or simulated)");
+    return false;
+  }
+
+  // Configure SHT40
+  sht4.setPrecision(SHT4X_HIGH_PRECISION);
+  sht4.setHeater(SHT4X_NO_HEATER);
+
+  DEBUG_PRINTLN("SHT40 sensor initialized successfully");
+
+#ifdef SIMULATOR_AVAILABLE
+  usingSimulator = false;
+#endif
+
+  // Test read
+  float temp, hum;
+  if (readSensor(temp, hum)) {
+    DEBUG_PRINTF("Initial reading: %.1f°C, %.1f%%\n", temp, hum);
+    return true;
+  }
+
+  DEBUG_PRINTLN("WARNING: Initial sensor read failed");
+  return false;
+}
+
+void HardwareManager::initPins() {
+  // Configure actuator pins as outputs
+  pinMode(PIN_SSR_HEATER, OUTPUT);
+  pinMode(PIN_MOSFET_HUMIDIFIER, OUTPUT);
+  pinMode(PIN_FAN, OUTPUT);
+  pinMode(PIN_STATUS_LED, OUTPUT);
+
+  // Ensure all actuators start OFF
+  digitalWrite(PIN_SSR_HEATER, LOW);
+  digitalWrite(PIN_MOSFET_HUMIDIFIER, LOW);
+  digitalWrite(PIN_FAN, LOW);
+  digitalWrite(PIN_STATUS_LED, LOW);
+
+  DEBUG_PRINTLN("Hardware pins initialized");
+}
+
+bool HardwareManager::readSensor(float &temperature, float &humidity) {
+  // Rate limiting
+  if (millis() - lastSensorRead < SENSOR_READ_INTERVAL) {
+    return false;
+  }
+  lastSensorRead = millis();
+
+#ifdef SIMULATOR_AVAILABLE
+  // Use simulator if active
+  if (usingSimulator) {
+    if (!simulator.readSensor(temperature, humidity)) {
+      return false;
+    }
+  } else {
+#endif
+    // Read real sensor
+    sensors_event_t humidityEvent, tempEvent;
+    sht4.getEvent(&humidityEvent, &tempEvent);
+
+    temperature = tempEvent.temperature;
+    humidity = humidityEvent.relative_humidity;
+#ifdef SIMULATOR_AVAILABLE
+  }
+#endif
+
+  // Validate reading
+  if (!validateReading(temperature, humidity)) {
+    sensorErrorCount++;
+    DEBUG_PRINTF("Invalid sensor reading: %.1f°C, %.1f%% (errors: %d)\n",
+                 temperature, humidity, sensorErrorCount);
+    return false;
+  }
+
+  // Successful read
+  sensorErrorCount = 0;
+  lastSuccessfulRead = millis();
+
+  return true;
+}
+
+bool HardwareManager::validateReading(float temp, float humidity) {
+  // Check for NaN or unrealistic values
+  if (isnan(temp) || isnan(humidity)) {
+    return false;
+  }
+
+  // Temperature range check (-40 to 125°C for SHT40)
+  if (temp < -40.0f || temp > 125.0f) {
+    return false;
+  }
+
+  // Humidity range check (0-100%)
+  if (humidity < 0.0f || humidity > 100.0f) {
+    return false;
+  }
+
+  return true;
+}
+
+bool HardwareManager::isSensorHealthy() {
+  // Check if we've had too many consecutive errors
+  if (sensorErrorCount >= SENSOR_ERROR_THRESHOLD) {
+    return false;
+  }
+
+  // Check if we've had a successful read recently (within 10 seconds)
+  if (millis() - lastSuccessfulRead > 10000 && lastSuccessfulRead > 0) {
+    return false;
+  }
+
+  return true;
+}
+
+void HardwareManager::setHeater(bool state) {
+  heaterState = state;
+  digitalWrite(PIN_SSR_HEATER, state ? HIGH : LOW);
+  DEBUG_PRINTF("Heater: %s\n", state ? "ON" : "OFF");
+}
+
+void HardwareManager::setHumidifier(bool state) {
+  humidifierState = state;
+  digitalWrite(PIN_MOSFET_HUMIDIFIER, state ? HIGH : LOW);
+  DEBUG_PRINTF("Humidifier: %s\n", state ? "ON" : "OFF");
+}
+
+void HardwareManager::setFan(bool state) {
+  fanState = state;
+  digitalWrite(PIN_FAN, state ? HIGH : LOW);
+  DEBUG_PRINTF("Fan: %s\n", state ? "ON" : "OFF");
+}
+
+bool HardwareManager::getHeaterState() { return heaterState; }
+
+bool HardwareManager::getHumidifierState() { return humidifierState; }
+
+bool HardwareManager::getFanState() { return fanState; }
+
+uint8_t HardwareManager::getErrorCount() { return sensorErrorCount; }
+
+void HardwareManager::resetErrorCount() { sensorErrorCount = 0; }
+
+void HardwareManager::update() {
+  // Blink status LED to show system is alive
+  static unsigned long lastBlink = 0;
+  if (millis() - lastBlink > STATUS_LED_BLINK_INTERVAL) {
+    digitalWrite(PIN_STATUS_LED, !digitalRead(PIN_STATUS_LED));
+    lastBlink = millis();
+  }
+
+#ifdef SIMULATOR_AVAILABLE
+  // Update simulator with current actuator states
+  if (usingSimulator) {
+    simulator.update(heaterState, humidifierState);
+  }
+#endif
+}

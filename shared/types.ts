@@ -1,0 +1,69 @@
+// TypeScript type definitions for Fermentation Chamber API
+// This file is shared between frontend and documentation
+
+export interface SystemStatus {
+    temperature: number;
+    humidity: number;
+    setpoints: {
+        temperature: number;
+        humidity: number;
+    };
+    heater: boolean;
+    humidifier: boolean;
+    fan: boolean;
+    mode: 'auto' | 'manual';
+    errors: string[];
+    uptime: number;
+}
+
+export interface SetpointsRequest {
+    temperature: number;
+    humidity: number;
+}
+
+export interface ToggleRequest {
+    state: boolean;
+}
+
+export interface ModeRequest {
+    mode: 'auto' | 'manual';
+}
+
+export interface PIDRequest {
+    kp: number;
+    ki: number;
+    kd: number;
+}
+
+export interface ApiResponse {
+    success: boolean;
+    message: string;
+}
+
+export interface WebSocketUpdate {
+    type: 'update';
+    data: {
+        temperature: number;
+        humidity: number;
+        heater: boolean;
+        humidifier: boolean;
+        fan: boolean;
+        timestamp: number;
+    };
+}
+
+export interface WebSocketPing {
+    type: 'ping';
+}
+
+export type WebSocketMessage = WebSocketUpdate | WebSocketPing;
+
+// Configuration constants
+export const CONFIG = {
+    TEMPERATURE_MIN: 15,
+    TEMPERATURE_MAX: 40,
+    HUMIDITY_MIN: 40,
+    HUMIDITY_MAX: 90,
+    WEBSOCKET_RECONNECT_DELAY: 3000,
+    API_TIMEOUT: 5000,
+} as const;
