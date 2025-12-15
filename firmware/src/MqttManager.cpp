@@ -97,6 +97,8 @@ boolean MqttManager::reconnect() {
     String availTopic = String("chamber/") + DEVICE_ID + "/availability";
     _mqttClient.publish(availTopic.c_str(), "online", true); // retained
 
+    publishLog("success", "MQTT", "Connected to Broker");
+
     return true;
   } else {
     DEBUG_PRINT("failed, rc=");
@@ -131,19 +133,37 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     const char *mode = doc["mode"];
     if (strcmp(mode, "auto") == 0) {
       _control->setMode(MODE_AUTO);
+      publishLog("info", "System", "Mode set to AUTO");
     } else if (strcmp(mode, "manual") == 0) {
       _control->setMode(MODE_MANUAL);
+      publishLog("info", "System", "Mode set to MANUAL");
     }
   }
 
   if (doc.containsKey("setpoint_temp")) {
     float setpoint = doc["setpoint_temp"];
     _control->setTemperatureSetpoint(setpoint);
+
+    char msg[64];
+    if (setpoint <= 0.1) {
+      publishLog("info", "Control", "Temperature Control DISABLED");
+    } else {
+      snprintf(msg, sizeof(msg), "Temperature Setpoint: %.1f degC", setpoint);
+      publishLog("info", "Control", msg);
+    }
   }
 
   if (doc.containsKey("setpoint_hum")) {
     float setpoint = doc["setpoint_hum"];
     _control->setHumiditySetpoint(setpoint);
+
+    char msg[64];
+    if (setpoint <= 0.1) {
+      publishLog("info", "Control", "Humidity Control DISABLED");
+    } else {
+      snprintf(msg, sizeof(msg), "Humidity Setpoint: %.1f %%", setpoint);
+      publishLog("info", "Control", msg);
+    }
   }
 
   // Manual control commands (only if in manual mode)
@@ -196,4 +216,23 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     String topic = String("chamber/") + DEVICE_ID + "/status";
     _mqttClient.publish(topic.c_str(), buffer, true); // retained
   }
+}
+
+void MqttManager::publishLog(const char *level, const char *component,
+                             const char *message) {
+  if (!_mqttClient.connected())
+    return;
+
+  StaticJsonDocument<256> doc;
+  doc["level"] = level;
+  doc["component"] = component;
+  doc["message"] = message;
+  doc["timestamp"] = millis(); // Or epoch if available (we use millis for now)
+
+  char buffer[256];
+  serializeJson(doc, buffer);
+
+  String topic = String("chamber/") + DEVICE_ID + "/log";
+  _mqttClient.publish(topic.c_str(), buffer,
+                      false); // NOT retained, it's a stream
 }

@@ -9,7 +9,6 @@
 #include "WebServer.h"
 #include <Arduino.h>
 
-
 // Global component instances
 HardwareManager hardware;
 ControlLogic control;
@@ -134,8 +133,10 @@ void loop() {
   } else {
     // Sensor read failed - rate limit the error log to avoid spamming
     static unsigned long lastErrorLog = 0;
-    if (millis() - lastErrorLog > 30000) {
+    if (millis() - lastErrorLog >
+        10000) { // Changed to 10s for better visibility during test
       DEBUG_PRINTLN("WARNING: Sensor read failed");
+      mqtt.publishLog("error", "SHT40", "Sensor Read Failed");
       lastErrorLog = millis();
     }
   }

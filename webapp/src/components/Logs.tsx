@@ -1,25 +1,14 @@
 // Logs Component
 // Display system event logs in a mobile-friendly way
 
-import { useState } from 'react';
-
-interface LogEntry {
-    id: number;
-    timestamp: string;
-    event: string;
-    value: string;
-    type?: 'info' | 'error' | 'success' | 'warning';
-}
+import { useMqtt } from '../context/MqttContext';
+import { LogMessage } from '../../../shared/types';
 
 export function Logs() {
-    const [logs] = useState<LogEntry[]>([
-        { id: 1, timestamp: new Date().toLocaleTimeString('it-IT'), event: 'Sistema avviato', value: 'OK', type: 'success' },
-        { id: 2, timestamp: new Date().toLocaleTimeString('it-IT'), event: 'Connessione MQTT', value: 'Connesso', type: 'success' },
-        { id: 3, timestamp: new Date().toLocaleTimeString('it-IT'), event: 'Sensore', value: 'SHT40 Ready', type: 'info' }
-    ]);
+    const { logs } = useMqtt();
 
     const handleCopyLogs = () => {
-        const text = logs.map(l => `[${l.timestamp}] ${l.event}: ${l.value}`).join('\n');
+        const text = logs.map((l: LogMessage) => `[${new Date(l.timestamp).toLocaleTimeString()}] ${l.level.toUpperCase()}: ${l.message} (x${l.repeatCount || 1})`).join('\n');
         navigator.clipboard.writeText(text).then(() => {
             alert('Logs copiati negli appunti!');
         });
@@ -29,12 +18,11 @@ export function Logs() {
         switch (type) {
             case 'error': return 'var(--color-error)';
             case 'success': return 'var(--color-success)';
-            case 'warning': return 'var(--color-warning)';
+            case 'warn': return 'var(--color-warning)'; // "warn" changed to match backend usually use "warn"
+            case 'warning': return 'var(--color-warning)'; // handle both just in case
             default: return 'var(--color-gray-500)';
         }
     };
-
-
 
     return (
         <div>
@@ -43,32 +31,47 @@ export function Logs() {
                     <h1 className="page-title">System Logs</h1>
                     <p className="page-subtitle">Debug & Eventi</p>
                 </div>
-                <button className="btn btn-sm btn-secondary" onClick={handleCopyLogs}>
-                    📋 Copia
-                </button>
+                {logs.length > 0 && (
+                    <button className="btn btn-sm btn-secondary" onClick={handleCopyLogs}>
+                        📋 Copia
+                    </button>
+                )}
             </div>
 
             <div className="logs-list" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {logs.map(log => (
+                {logs.map((log: LogMessage) => (
                     <div key={log.id} style={{
                         padding: '12px',
                         backgroundColor: 'var(--color-white)',
                         borderRadius: 'var(--radius-lg)',
-                        borderLeft: `4px solid ${getLogColor(log.type)}`,
+                        borderLeft: `4px solid ${getLogColor(log.level)}`,
                         boxShadow: 'var(--shadow-sm)',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: '4px'
                     }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: 'var(--color-gray-400)' }}>
-                            <span>{log.timestamp}</span>
-                            <span style={{ fontWeight: 600, color: getLogColor(log.type) }}>{log.type?.toUpperCase() || 'INFO'}</span>
+                            <span>{new Date(log.timestamp).toLocaleTimeString('it-IT')}</span>
+                            <div style={{ display: 'flex', gap: '8px' }}>
+                                <span style={{ fontWeight: 600, color: 'var(--color-gray-500)' }}>{log.component}</span>
+                                <span style={{ fontWeight: 600, color: getLogColor(log.level) }}>{log.level?.toUpperCase() || 'INFO'}</span>
+                            </div>
                         </div>
-                        <div style={{ fontWeight: 500, color: 'var(--color-gray-800)' }}>
-                            {log.event}
-                        </div>
-                        <div style={{ fontSize: '13px', color: 'var(--color-gray-600)', fontFamily: 'monospace' }}>
-                            {log.value}
+                        <div style={{ fontWeight: 500, color: 'var(--color-gray-800)', display: 'flex', justifyContent: 'space-between' }}>
+                            <span>{log.message}</span>
+                            {log.repeatCount && log.repeatCount > 1 && (
+                                <span style={{
+                                    background: 'var(--color-gray-200)',
+                                    color: 'var(--color-gray-700)',
+                                    borderRadius: '12px',
+                                    padding: '0 8px',
+                                    fontSize: '11px',
+                                    display: 'flex',
+                                    alignItems: 'center'
+                                }}>
+                                    x{log.repeatCount}
+                                </span>
+                            )}
                         </div>
                     </div>
                 ))}
@@ -76,7 +79,8 @@ export function Logs() {
 
             {logs.length === 0 && (
                 <div style={{ textAlign: 'center', padding: '40px', color: 'var(--color-gray-400)' }}>
-                    Nessun log presente.
+                    <p>Nessun log presente.</p>
+                    <p style={{ fontSize: '12px', marginTop: '8px' }}>In attesa di messaggi su chamber/+/log...</p>
                 </div>
             )}
         </div>

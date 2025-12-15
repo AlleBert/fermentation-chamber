@@ -58,6 +58,16 @@ export interface WebSocketPing {
 
 export type WebSocketMessage = WebSocketUpdate | WebSocketPing;
 
+export interface LogMessage {
+    id: string; // Unique ID (uuid or timestamp+random)
+    timestamp: number;
+    level: 'info' | 'warn' | 'error' | 'success';
+    component: string;
+    message: string;
+    repeatCount?: number; // For frontend deduplication
+}
+
+
 // Configuration constants
 export const CONFIG = {
     TEMPERATURE_MIN: 15,

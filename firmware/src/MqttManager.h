@@ -6,7 +6,6 @@
 #include <PubSubClient.h>
 #include <WiFiClientSecure.h>
 
-
 // Forward declarations
 class ControlLogic;
 class HardwareManager;
@@ -21,6 +20,8 @@ public:
   bool isConnected();
   void publishStatus(float temp, float hum, bool heater, bool humidifier,
                      bool fan, const char *mode);
+  void publishLog(const char *level, const char *component,
+                  const char *message);
 
 private:
   ControlLogic *_control;

@@ -16,6 +16,7 @@ interface MqttContextType {
     client: MqttClient | null;
     connectionStatus: 'Connected' | 'Disconnected' | 'Connecting' | 'Error';
     telemetry: TelemetryData | null;
+    logs: any[];
     connect: (brokerUrl: string, options: any) => void;
     disconnect: () => void;
     publish: (topic: string, message: string) => void;
@@ -29,6 +30,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const [connectionStatus, setConnectionStatus] = useState<'Connected' | 'Disconnected' | 'Connecting' | 'Error'>('Disconnected');
     const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
     const [isAuthenticated, setIsAuthenticated] = useState(false);
+    const [logs, setLogs] = useState<any[]>([]);
 
     useEffect(() => {
         // Check for saved credentials on mount
@@ -38,6 +40,35 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             connect(config.brokerUrl, config.options);
         }
     }, []);
+
+    // Helper to add log with deduplication
+    const addLog = (newLog: any) => {
+        setLogs(prevLogs => {
+            const lastLog = prevLogs[0]; // Newest first
+
+            // Definiton of "same log": same component, same level, same message
+            // And happened recently (e.g. within last 60 seconds)
+            // If it's the exact same error forever, we keep folding it.
+            if (lastLog &&
+                lastLog.component === newLog.component &&
+                lastLog.level === newLog.level &&
+                lastLog.message === newLog.message) {
+
+                // It's a repeat!
+                const updatedLastLog = {
+                    ...lastLog,
+                    repeatCount: (lastLog.repeatCount || 1) + 1,
+                    timestamp: newLog.timestamp // Update time to latest occurrence
+                };
+
+                // Replace the first element
+                return [updatedLastLog, ...prevLogs.slice(1)];
+            }
+
+            // Otherwise, add new log
+            return [{ ...newLog, repeatCount: 1 }, ...prevLogs].slice(0, 100); // Keep max 100 logs
+        });
+    };
 
     const connect = (brokerUrl: string, options: any) => {
         setConnectionStatus('Connecting');
@@ -65,19 +96,30 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             // Save valid config
             localStorage.setItem('mqtt_config', JSON.stringify({ brokerUrl, options }));
 
-            // Subscribe to status
-            // We assume device_id is part of subscription or we wildcard
-            // Ideally user inputs device_id too, but for now we wildcard or hardcode 'chamber/+/status'
-            newClient.subscribe('chamber/+/status');
+            // Subscribe to status AND logs
+            newClient.subscribe(['chamber/+/status', 'chamber/+/log']);
         });
 
         newClient.on('message', (topic, message) => {
+            const payload = JSON.parse(message.toString());
+
             if (topic.includes('status')) {
                 try {
-                    const payload = JSON.parse(message.toString());
                     setTelemetry(payload);
                 } catch (e) {
                     console.error('Failed to parse telemetry', e);
+                }
+            } else if (topic.includes('log')) {
+                try {
+                    // Normalize payload to LogMessage structure if needed
+                    // We assume payload comes as { level, component, message, timestamp }
+                    addLog({
+                        ...payload,
+                        timestamp: payload.timestamp || Date.now(), // Fallback if device time wrong
+                        id: Date.now().toString() + Math.random().toString()
+                    });
+                } catch (e) {
+                    console.error('Failed to parse log', e);
                 }
             }
         });
@@ -112,7 +154,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
 
     return (
-        <MqttContext.Provider value={{ client, connectionStatus, telemetry, connect, disconnect, publish, isAuthenticated }}>
+        <MqttContext.Provider value={{ client, connectionStatus, telemetry, logs, connect, disconnect, publish, isAuthenticated }}>
             {children}
         </MqttContext.Provider>
     );
