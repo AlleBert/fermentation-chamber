@@ -85,16 +85,26 @@ boolean MqttManager::reconnect() {
   String clientId = "ESP32-Fermentation-";
   clientId += String(random(0xffff), HEX);
 
-  // Attempt to connect
-  if (_mqttClient.connect(clientId.c_str(), MQTT_USERNAME, MQTT_PASSWORD)) {
+  // Set Keep Alive to 15 seconds for faster failure detection
+  _mqttClient.setKeepAlive(15);
+
+  // LWT Topic & Message
+  String availTopic = String("chamber/") + DEVICE_ID + "/availability";
+  const char *willTopic = availTopic.c_str();
+  int willQoS = 1;
+  boolean willRetain = true;
+  const char *willMessage = "offline";
+
+  // Attempt to connect with LWT
+  if (_mqttClient.connect(clientId.c_str(), MQTT_USERNAME, MQTT_PASSWORD,
+                          willTopic, willQoS, willRetain, willMessage)) {
     DEBUG_PRINTLN("connected");
 
     // Subscribe to set commands
     String topic = String("chamber/") + DEVICE_ID + "/set";
     _mqttClient.subscribe(topic.c_str());
 
-    // Publish availability
-    String availTopic = String("chamber/") + DEVICE_ID + "/availability";
+    // Publish availability (Online)
     _mqttClient.publish(availTopic.c_str(), "online", true); // retained
 
     publishLog("success", "MQTT", "Connected to Broker");

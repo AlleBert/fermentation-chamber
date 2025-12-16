@@ -29,7 +29,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     const [humEnabled, setHumEnabled] = useState(true);
 
     const [loading, setLoading] = useState(false);
-    const { publish, isAuthenticated, disconnect } = useMqtt();
+    const { publish, isConfigured, disconnect } = useMqtt();
     const deviceId = 'chamber-001';
 
     // Update local setpoints when status changes (optional, keeps UI in sync if changed remotely)
@@ -54,7 +54,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
             // Always ensure we are in Auto mode if we are setting targets
             payload.mode = 'auto';
 
-            if (isAuthenticated) {
+            if (isConfigured) {
                 publish(`chamber/${deviceId}/set`, JSON.stringify(payload));
             } else {
                 if (payload.setpoint_temp !== undefined && payload.setpoint_hum !== undefined) {

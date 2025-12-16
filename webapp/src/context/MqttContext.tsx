@@ -15,12 +15,13 @@ interface TelemetryData {
 interface MqttContextType {
     client: MqttClient | null;
     connectionStatus: 'Connected' | 'Disconnected' | 'Connecting' | 'Error';
+    deviceAvailability: 'online' | 'offline' | 'unknown';
     telemetry: TelemetryData | null;
     logs: any[];
     connect: (brokerUrl: string, options: any) => void;
     disconnect: () => void;
     publish: (topic: string, message: string) => void;
-    isAuthenticated: boolean;
+    isConfigured: boolean;
 }
 
 const MqttContext = createContext<MqttContextType | undefined>(undefined);
@@ -28,8 +29,9 @@ const MqttContext = createContext<MqttContextType | undefined>(undefined);
 export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     const [client, setClient] = useState<MqttClient | null>(null);
     const [connectionStatus, setConnectionStatus] = useState<'Connected' | 'Disconnected' | 'Connecting' | 'Error'>('Disconnected');
+    const [deviceAvailability, setDeviceAvailability] = useState<'online' | 'offline' | 'unknown'>('unknown');
     const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
-    const [isAuthenticated, setIsAuthenticated] = useState(false);
+    const [isConfigured, setIsConfigured] = useState(false);
     const [logs, setLogs] = useState<any[]>([]);
 
     useEffect(() => {
@@ -90,36 +92,41 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
         newClient.on('connect', () => {
             setConnectionStatus('Connected');
-            setIsAuthenticated(true);
+            setIsConfigured(true);
             console.log('MQTT Connected');
 
             // Save valid config
             localStorage.setItem('mqtt_config', JSON.stringify({ brokerUrl, options }));
 
-            // Subscribe to status AND logs
-            newClient.subscribe(['chamber/+/status', 'chamber/+/log']);
+            // Subscribe to status AND logs AND availability
+            newClient.subscribe(['chamber/+/status', 'chamber/+/log', 'chamber/+/availability']);
         });
 
         newClient.on('message', (topic, message) => {
-            const payload = JSON.parse(message.toString());
-
-            if (topic.includes('status')) {
+            if (topic.endsWith('/status')) {
                 try {
+                    const payload = JSON.parse(message.toString());
                     setTelemetry(payload);
                 } catch (e) {
                     console.error('Failed to parse telemetry', e);
                 }
-            } else if (topic.includes('log')) {
+            } else if (topic.endsWith('/log')) {
                 try {
                     // Normalize payload to LogMessage structure if needed
                     // We assume payload comes as { level, component, message, timestamp }
+                    const logPayload = JSON.parse(message.toString());
                     addLog({
-                        ...payload,
-                        timestamp: payload.timestamp || Date.now(), // Fallback if device time wrong
-                        id: Date.now().toString() + Math.random().toString()
+                        ...logPayload,
+                        timestamp: logPayload.timestamp || Date.now(), // Fallback if device time wrong
+                        id: crypto.randomUUID()
                     });
                 } catch (e) {
                     console.error('Failed to parse log', e);
+                }
+            } else if (topic.endsWith('/availability')) {
+                const status = message.toString();
+                if (status === 'online' || status === 'offline') {
+                    setDeviceAvailability(status);
                 }
             }
         });
@@ -142,7 +149,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             client.end();
             setClient(null);
             setConnectionStatus('Disconnected');
-            setIsAuthenticated(false);
+            setIsConfigured(false);
             localStorage.removeItem('mqtt_config');
         }
     };
@@ -154,7 +161,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
 
     return (
-        <MqttContext.Provider value={{ client, connectionStatus, telemetry, logs, connect, disconnect, publish, isAuthenticated }}>
+        <MqttContext.Provider value={{ client, connectionStatus, deviceAvailability, telemetry, logs, connect, disconnect, publish, isConfigured }}>
             {children}
         </MqttContext.Provider>
     );

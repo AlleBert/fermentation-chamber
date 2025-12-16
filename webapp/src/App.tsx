@@ -27,33 +27,7 @@ function App() {
     const [chartData, setChartData] = useState<DataPoint[]>([]);
     const [activePage, setActivePage] = useState<Page>('dashboard');
     // const { data: wsData, connected } = useWebSocket(); // Replaced by MQTT
-    const [lastHeartbeat, setLastHeartbeat] = useState<number>(0);
-    const [isDeviceOnline, setIsDeviceOnline] = useState(false);
-    const { telemetry, connectionStatus, isAuthenticated } = useMqtt();
-
-    // 1. Update heartbeat when telemetry arrives
-    useEffect(() => {
-        if (telemetry) {
-            setLastHeartbeat(Date.now());
-            setIsDeviceOnline(true);
-        }
-    }, [telemetry]);
-
-    // 2. Watchdog to detect device offline (power loss)
-    // Runs every 2 seconds, checks if last heartbeat was > 10 seconds ago
-    useEffect(() => {
-        const interval = setInterval(() => {
-            const now = Date.now();
-            const threshold = 10000; // 10 seconds timeout
-            const isAlive = lastHeartbeat > 0 && (now - lastHeartbeat) < threshold;
-            setIsDeviceOnline(prev => {
-                if (prev !== isAlive) return isAlive;
-                return prev;
-            });
-        }, 2000);
-
-        return () => clearInterval(interval);
-    }, [lastHeartbeat]);
+    const { telemetry, connectionStatus, deviceAvailability, isConfigured } = useMqtt();
 
     // Fetch initial status (via API if local, or rely on MQTT retained message)
     useEffect(() => {
@@ -100,8 +74,8 @@ function App() {
         }
     }, [telemetry]);
 
-    // Show login screen if not authenticated
-    if (!isAuthenticated) {
+    // Show login screen if not configured
+    if (!isConfigured) {
         return <ConnectionSettings />;
     }
 
@@ -134,7 +108,7 @@ function App() {
                         <Dashboard
                             status={status}
                             liveData={null}
-                            connected={isDeviceOnline && connectionStatus === 'Connected'}
+                            connected={deviceAvailability === 'online' && connectionStatus === 'Connected'}
                             onUpdate={fetchStatus}
                         />
 
