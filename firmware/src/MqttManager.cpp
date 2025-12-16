@@ -86,7 +86,7 @@ boolean MqttManager::reconnect() {
   clientId += String(random(0xffff), HEX);
 
   // Set Keep Alive to 15 seconds for faster failure detection
-  _mqttClient.setKeepAlive(15);
+  _mqttClient.setKeepAlive(10);
 
   // LWT Topic & Message
   String availTopic = String("chamber/") + DEVICE_ID + "/availability";

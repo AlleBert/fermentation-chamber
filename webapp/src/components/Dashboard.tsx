@@ -25,30 +25,39 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     const [humTarget, setHumTarget] = useState(status?.setpoints.humidity ?? 60);
 
     // "Enabled" state mimics whether we are effectively controlling it.
-    const [tempEnabled, setTempEnabled] = useState(true);
-    const [humEnabled, setHumEnabled] = useState(true);
+    // Initialize based on whether setpoint is > 0
+    const [tempEnabled, setTempEnabled] = useState((status?.setpoints.temperature ?? 0) > 0);
+    const [humEnabled, setHumEnabled] = useState((status?.setpoints.humidity ?? 0) > 0);
 
     const [loading, setLoading] = useState(false);
     const { publish, isConfigured, disconnect } = useMqtt();
     const deviceId = 'chamber-001';
 
-    // Update local setpoints when status changes (optional, keeps UI in sync if changed remotely)
+    // Update local state when status becomes available (e.g. initial load)
     useEffect(() => {
         if (status) {
-            // Could sync here if desired, but might interfere with user dragging
+            // Only update if we haven't touched them yet? 
+            // Actually, for persistence across navigation, we WANT to respect the incoming status
+            // as the source of truth when mounting.
+            setTempEnabled(status.setpoints.temperature > 0);
+            setHumEnabled(status.setpoints.humidity > 0);
         }
-    }, [status]);
+    }, [status?.setpoints.temperature, status?.setpoints.humidity]);
 
-    const commitSettings = async (type: 'temp' | 'hum' | 'both') => {
+    const commitSettings = async (type: 'temp' | 'hum' | 'both', forceTempEnabled?: boolean, forceHumEnabled?: boolean) => {
         setLoading(true);
         try {
             const payload: any = {};
 
+            // Use provided overrides or fall back to state
+            const tEnabled = forceTempEnabled ?? tempEnabled;
+            const hEnabled = forceHumEnabled ?? humEnabled;
+
             if (type === 'temp' || type === 'both') {
-                payload.setpoint_temp = tempEnabled ? tempTarget : 0;
+                payload.setpoint_temp = tEnabled ? tempTarget : 0;
             }
             if (type === 'hum' || type === 'both') {
-                payload.setpoint_hum = humEnabled ? humTarget : 0;
+                payload.setpoint_hum = hEnabled ? humTarget : 0;
             }
 
             // Always ensure we are in Auto mode if we are setting targets
@@ -76,11 +85,21 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
 
     // Toggle Handlers
     const toggleTemp = () => {
-        setTempEnabled(!tempEnabled);
+        const newState = !tempEnabled;
+        setTempEnabled(newState);
+        // If turning off, send 0 immediately
+        if (!newState) {
+            commitSettings('temp', false, humEnabled);
+        }
     };
 
     const toggleHum = () => {
-        setHumEnabled(!humEnabled);
+        const newState = !humEnabled;
+        setHumEnabled(newState);
+        // If turning off, send 0 immediately
+        if (!newState) {
+            commitSettings('hum', tempEnabled, false);
+        }
     };
 
     const handleLogout = () => {
@@ -162,28 +181,29 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         </label>
                     </div>
 
-                    {tempEnabled && (
-                        <div className="card-body">
-                            <SliderControl
-                                label={`Target: ${tempTarget.toFixed(1)}°C`}
-                                value={tempTarget}
-                                onChange={setTempTarget}
-                                min={10}
-                                max={40}
-                                unit="°C"
-                                step={0.5}
-                            />
-                            <button
-                                className="btn btn-sm btn-primary"
-                                style={{ marginTop: '12px', width: '100%' }}
-                                onClick={() => commitSettings('temp')}
-                                disabled={loading}
-                            >
-                                {loading ? '...' : 'Aggiorna Temperatura'}
-                            </button>
-                        </div>
-                    )}
-                    {!tempEnabled && <div className="card-body-disabled">Monitoraggio Attivo</div>}
+                    <div className="card-body" style={{
+                        transition: 'opacity 0.3s ease',
+                        opacity: tempEnabled ? 1 : 0.5,
+                        pointerEvents: tempEnabled ? 'auto' : 'none'
+                    }}>
+                        <SliderControl
+                            label={`Target: ${tempTarget.toFixed(1)}°C`}
+                            value={tempTarget}
+                            onChange={setTempTarget}
+                            min={10}
+                            max={40}
+                            unit="°C"
+                            step={0.5}
+                        />
+                        <button
+                            className="btn btn-sm btn-primary"
+                            style={{ marginTop: '12px', width: '100%' }}
+                            onClick={() => commitSettings('temp')}
+                            disabled={loading}
+                        >
+                            {loading ? '...' : 'Aggiorna Temperatura'}
+                        </button>
+                    </div>
                 </div>
 
                 {/* Humidity Card */}
@@ -199,28 +219,29 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         </label>
                     </div>
 
-                    {humEnabled && (
-                        <div className="card-body">
-                            <SliderControl
-                                label={`Target: ${humTarget}%`}
-                                value={humTarget}
-                                onChange={setHumTarget}
-                                min={40}
-                                max={90}
-                                unit="%"
-                                step={1}
-                            />
-                            <button
-                                className="btn btn-sm btn-primary"
-                                style={{ marginTop: '12px', width: '100%' }}
-                                onClick={() => commitSettings('hum')}
-                                disabled={loading}
-                            >
-                                {loading ? '...' : 'Aggiorna Umidità'}
-                            </button>
-                        </div>
-                    )}
-                    {!humEnabled && <div className="card-body-disabled">Monitoraggio Attivo</div>}
+                    <div className="card-body" style={{
+                        transition: 'opacity 0.3s ease',
+                        opacity: humEnabled ? 1 : 0.5,
+                        pointerEvents: humEnabled ? 'auto' : 'none'
+                    }}>
+                        <SliderControl
+                            label={`Target: ${humTarget}%`}
+                            value={humTarget}
+                            onChange={setHumTarget}
+                            min={40}
+                            max={90}
+                            unit="%"
+                            step={1}
+                        />
+                        <button
+                            className="btn btn-sm btn-primary"
+                            style={{ marginTop: '12px', width: '100%' }}
+                            onClick={() => commitSettings('hum')}
+                            disabled={loading}
+                        >
+                            {loading ? '...' : 'Aggiorna Umidità'}
+                        </button>
+                    </div>
                 </div>
 
             </div>
