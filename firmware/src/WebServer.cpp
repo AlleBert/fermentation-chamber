@@ -253,6 +253,17 @@ void WebServerManager::handleGetStatus(AsyncWebServerRequest *request) {
   doc["mode"] = getModeString(control->getMode());
   doc["uptime"] = millis() / 1000;
 
+  // System Info
+  doc["ip"] = getIPAddress();
+  doc["version"] = FIRMWARE_VERSION;
+  doc["sensor"] = "SHT40"; // Hardcoded for now as per plan
+
+  // Add safety limits
+  JsonObject limits = doc.createNestedObject("limits");
+  limits["tempMax"] = TEMP_SAFETY_MAX;
+  limits["tempMin"] = TEMP_SAFETY_MIN;
+  limits["heaterTimeout"] = MAX_HEATER_ON_TIME / 60000; // ms to minutes
+
   // Add errors if any
   JsonArray errors = doc.createNestedArray("errors");
   if (safety->isEmergencyShutdown()) {

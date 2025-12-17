@@ -3,14 +3,16 @@
 
 import { useMqtt } from '../context/MqttContext';
 import { LogMessage } from '../../../shared/types';
+import { useToast } from '../context/ToastContext';
 
 export function Logs() {
     const { logs } = useMqtt();
+    const { showToast } = useToast();
 
     const handleCopyLogs = () => {
         const text = logs.map((l: LogMessage) => `[${new Date(l.timestamp).toLocaleTimeString()}] ${l.level.toUpperCase()}: ${l.message} (x${l.repeatCount || 1})`).join('\n');
         navigator.clipboard.writeText(text).then(() => {
-            alert('Logs copiati negli appunti!');
+            showToast('Logs copiati negli appunti!', 'success');
         });
     };
 

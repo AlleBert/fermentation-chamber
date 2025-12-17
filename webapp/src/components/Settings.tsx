@@ -2,8 +2,15 @@ import { useState } from 'react';
 import { apiClient } from '../api/client';
 import { SliderControl } from './SliderControl';
 import { TriangleAlert, Brain } from 'lucide-react';
+import { useToast } from '../context/ToastContext';
+import { SystemStatus } from '../../../shared/types';
 
-export function Settings() {
+interface SettingsProps {
+    status: SystemStatus | null;
+}
+
+export function Settings({ status }: SettingsProps) {
+    const { showToast } = useToast();
     const [kp, setKp] = useState(2.0);
     const [ki, setKi] = useState(0.5);
     const [kd, setKd] = useState(1.0);
@@ -16,10 +23,10 @@ export function Settings() {
         setLoading(true);
         try {
             await apiClient.setPID(kp, ki, kd);
-            alert('Parametri PID aggiornati con successo');
+            showToast('Parametri PID aggiornati con successo', 'success');
         } catch (error) {
             console.error('Failed to update PID:', error);
-            alert('Impossibile aggiornare i parametri PID');
+            showToast('Impossibile aggiornare i parametri PID', 'error');
         } finally {
             setLoading(false);
         }
@@ -182,15 +189,15 @@ export function Settings() {
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
                             <div className="info-row">
                                 <span className="label">Temp. Massima Assoluta</span>
-                                <span className="value" style={{ color: 'var(--color-error)' }}>60°C</span>
+                                <span className="value" style={{ color: 'var(--color-error)' }}>{status?.limits?.tempMax ?? '-'}°C</span>
                             </div>
                             <div className="info-row">
                                 <span className="label">Temp. Minima Assoluta</span>
-                                <span className="value" style={{ color: 'var(--color-info)' }}>0°C</span>
+                                <span className="value" style={{ color: 'var(--color-info)' }}>{status?.limits?.tempMin ?? '-'}°C</span>
                             </div>
                             <div className="info-row">
                                 <span className="label">Timeout Riscaldatore</span>
-                                <span className="value">30 min</span>
+                                <span className="value">{status?.limits?.heaterTimeout ?? '-'} min</span>
                             </div>
                             <p className="helper-text" style={{ marginTop: 'var(--space-2)' }}>
                                 <i>Questi limiti sono hard-coded nel firmware per sicurezza.</i>
@@ -204,19 +211,19 @@ export function Settings() {
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
                             <div className="info-row">
                                 <span className="label">Firmware</span>
-                                <span className="value">ESP32 v1.0.2</span>
+                                <span className="value">{status?.version ? `ESP32 v${status.version}` : 'Sconosciuto'}</span>
                             </div>
                             <div className="info-row">
                                 <span className="label">Sensore</span>
-                                <span className="value">SHT40 (I2C 0x44)</span>
+                                <span className="value">{status?.sensor ?? 'Sconosciuto'} (I2C 0x44)</span>
                             </div>
                             <div className="info-row">
                                 <span className="label">Indirizzo IP</span>
-                                <span className="value">192.168.1.105</span>
+                                <span className="value">{status?.ip ?? 'Non connesso'}</span>
                             </div>
                             <div className="info-row">
                                 <span className="label">Uptime</span>
-                                <span className="value">3 giorni, 2 ore</span>
+                                <span className="value">{status?.uptime ? `${Math.floor(status.uptime / 3600)}h ${Math.floor((status.uptime % 3600) / 60)}m` : '-'}</span>
                             </div>
                         </div>
                     </div>

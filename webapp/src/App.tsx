@@ -12,6 +12,7 @@ import { ConnectionSettings } from './components/ConnectionSettings';
 import { apiClient } from './api/client';
 import type { SystemStatus } from '../../shared/types';
 import { LayoutDashboard, ScrollText, Settings as SettingsIcon } from 'lucide-react';
+import { ToastProvider } from './context/ToastContext';
 import './styles/index.css';
 
 interface DataPoint {
@@ -23,7 +24,10 @@ interface DataPoint {
 type Page = 'dashboard' | 'settings' | 'logs';
 
 function App() {
-    const [status, setStatus] = useState<SystemStatus | null>(null);
+    const [status, setStatus] = useState<SystemStatus | null>(() => {
+        const saved = localStorage.getItem('systemStatus');
+        return saved ? JSON.parse(saved) : null;
+    });
     const [chartData, setChartData] = useState<DataPoint[]>([]);
     const [activePage, setActivePage] = useState<Page>('dashboard');
     // const { data: wsData, connected } = useWebSocket(); // Replaced by MQTT
@@ -31,11 +35,8 @@ function App() {
 
     // Fetch initial status (via API if local, or rely on MQTT retained message)
     useEffect(() => {
-        // If we are remote, we might not have API access. 
-        // We can build status from telemetry.
-        // For now, let's assume we rely on MQTT telemetry for status updates if API fails.
-        // But the original code used apiClient.
-        // We'll keep apiClient for local, but telemetry updates will drive visuals.
+        // Initial fetch
+        fetchStatus();
     }, []);
 
     // Update chart data from MQTT Telemetry
@@ -69,10 +70,21 @@ function App() {
                 // These might be missing from telemetry, keep previous or default
                 setpoints: prev?.setpoints || { temperature: 0, humidity: 0 },
                 errors: [],
-                wifi: { rssi: 0, ip: '', ssid: '' }
+                wifi: { rssi: 0, ip: prev?.ip || '', ssid: '' },
+                ip: prev?.ip,
+                version: prev?.version,
+                sensor: prev?.sensor,
+                limits: prev?.limits
             }));
         }
     }, [telemetry]);
+
+    // Persist status to local storage whenever it changes
+    useEffect(() => {
+        if (status) {
+            localStorage.setItem('systemStatus', JSON.stringify(status));
+        }
+    }, [status]);
 
     // Show login screen if not configured
     if (!isConfigured) {
@@ -81,6 +93,8 @@ function App() {
 
 
     const fetchStatus = async () => {
+        if (deviceAvailability !== 'online') return;
+
         try {
             const data = await apiClient.getStatus();
             setStatus(data);
@@ -101,43 +115,45 @@ function App() {
     );
 
     return (
-        <div className="app">
-            <main className="content">
-                {activePage === 'dashboard' && (
-                    <>
-                        <Dashboard
-                            status={status}
-                            liveData={null}
-                            connected={deviceAvailability === 'online' && connectionStatus === 'Connected'}
-                            onUpdate={fetchStatus}
-                        />
+        <ToastProvider>
+            <div className="app">
+                <main className="content">
+                    {activePage === 'dashboard' && (
+                        <>
+                            <Dashboard
+                                status={status}
+                                liveData={null}
+                                connected={deviceAvailability === 'online' && connectionStatus === 'Connected'}
+                                onUpdate={fetchStatus}
+                            />
 
-                        {chartData.length > 0 && (
-                            <LiveChart data={chartData} />
-                        )}
-                    </>
-                )}
+                            {chartData.length > 0 && (
+                                <LiveChart data={chartData} />
+                            )}
+                        </>
+                    )}
 
-                {activePage === 'settings' && (
-                    <Settings />
-                )}
+                    {activePage === 'settings' && (
+                        <Settings status={status} />
+                    )}
 
-                {activePage === 'logs' && (
-                    <Logs />
-                )}
-            </main>
+                    {activePage === 'logs' && (
+                        <Logs />
+                    )}
+                </main>
 
-            {/* Bottom Navigation */}
-            <nav className="bottom-nav">
-                <div className="nav-container">
-                    <div className="nav-buttons">
-                        <NavButton page="dashboard" icon={<LayoutDashboard size={24} />} label="Dashboard" />
-                        <NavButton page="logs" icon={<ScrollText size={24} />} label="Logs" />
-                        <NavButton page="settings" icon={<SettingsIcon size={24} />} label="Impostazioni" />
+                {/* Bottom Navigation */}
+                <nav className="bottom-nav">
+                    <div className="nav-container">
+                        <div className="nav-buttons">
+                            <NavButton page="dashboard" icon={<LayoutDashboard size={24} />} label="Dashboard" />
+                            <NavButton page="logs" icon={<ScrollText size={24} />} label="Logs" />
+                            <NavButton page="settings" icon={<SettingsIcon size={24} />} label="Impostazioni" />
+                        </div>
                     </div>
-                </div>
-            </nav>
-        </div>
+                </nav>
+            </div>
+        </ToastProvider>
     );
 }
 

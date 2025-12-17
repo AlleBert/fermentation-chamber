@@ -14,6 +14,15 @@ export interface SystemStatus {
     mode: 'auto' | 'manual';
     errors: string[];
     uptime: number;
+    // System Info (optional as they are static)
+    ip?: string;
+    version?: string;
+    sensor?: string;
+    limits?: {
+        tempMax: number;
+        tempMin: number;
+        heaterTimeout: number;
+    };
 }
 
 export interface SetpointsRequest {

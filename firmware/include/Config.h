@@ -14,6 +14,8 @@
 #define WIFI_HOSTNAME "fermentation-chamber"
 #define WIFI_TIMEOUT_MS 20000
 
+#define FIRMWARE_VERSION "1.0.3"
+
 // ============================================
 // MQTT Configuration (HiveMQ Cloud)
 // ============================================

@@ -8,9 +8,11 @@
   --color-rose-light: #FCEFF2;
   /* Very pale, fresh pink */
   --color-rose-translucent: rgba(212, 140, 158, 0.15);
+  --color-rose-dark: #BF7085;
 
   --color-sand: #B08968;
   /* Warmer, richer sand */
+  --color-sand-dark: #967253;
   --color-sand-light: #F5EBE0;
   /* Creamy off-white */
 
