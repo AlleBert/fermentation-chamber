@@ -3,7 +3,7 @@ import { apiClient } from '../api/client';
 import { SliderControl } from './SliderControl';
 import { TriangleAlert, Brain } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
-import { SystemStatus } from '../../../shared/types';
+import type { SystemStatus } from '../../../shared/types';
 
 interface SettingsProps {
     status: SystemStatus | null;

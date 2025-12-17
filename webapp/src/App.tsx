@@ -4,7 +4,7 @@
 import { useState, useEffect } from 'react';
 import { Dashboard } from './components/Dashboard';
 import { LiveChart } from './components/LiveChart';
-import { Settings } from './components/Settings';
+import { Settings as SettingsPage } from './components/Settings';
 import { Logs } from './components/Logs';
 // import { useWebSocket } from './hooks/useWebSocket';
 import { useMqtt } from './context/MqttContext';
@@ -34,6 +34,17 @@ function App() {
     const { telemetry, connectionStatus, deviceAvailability, isConfigured } = useMqtt();
 
     // Fetch initial status (via API if local, or rely on MQTT retained message)
+    const fetchStatus = async () => {
+        if (deviceAvailability !== 'online') return;
+
+        try {
+            const data = await apiClient.getStatus();
+            setStatus(data);
+        } catch (error) {
+            console.error('Failed to fetch status:', error);
+        }
+    };
+
     useEffect(() => {
         // Initial fetch
         fetchStatus();
@@ -92,16 +103,6 @@ function App() {
     }
 
 
-    const fetchStatus = async () => {
-        if (deviceAvailability !== 'online') return;
-
-        try {
-            const data = await apiClient.getStatus();
-            setStatus(data);
-        } catch (error) {
-            console.error('Failed to fetch status:', error);
-        }
-    };
 
     // Navigation button component
     const NavButton = ({ page, icon, label }: { page: Page; icon: React.ReactNode; label: string }) => (
@@ -134,7 +135,7 @@ function App() {
                     )}
 
                     {activePage === 'settings' && (
-                        <Settings status={status} />
+                        <SettingsPage status={status} />
                     )}
 
                     {activePage === 'logs' && (
