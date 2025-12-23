@@ -12,7 +12,7 @@
 #define WIFI_SSID "DOMOTICA"      // Change this
 #define WIFI_PASSWORD "123456789" // Change this
 #define WIFI_HOSTNAME "fermentation-chamber"
-#define WIFI_TIMEOUT_MS 20000
+#define WIFI_TIMEOUT_MS 15000
 
 #define FIRMWARE_VERSION "1.0.3"
 
@@ -36,22 +36,21 @@
 // Actuator control pins
 #define PIN_SSR_HEATER 25        // SSR for 230V heating element
 #define PIN_MOSFET_HUMIDIFIER 26 // MOSFET for 5V humidifier
-#define PIN_FAN 27               // Optional fan control
 
 // Status LED (optional)
-#define PIN_STATUS_LED 2 // Built-in LED on most ESP32 boards
+#define PIN_STATUS_LED 2 // Moved from GPIO2 (used by display DC)
 
 // ============================================
 // Control Parameters
 // ============================================
 // Temperature control
-#define TEMP_SETPOINT_DEFAULT 26.0f // °C
+#define TEMP_SETPOINT_DEFAULT 0.0f // °C
 #define TEMP_MIN 15.0f
 #define TEMP_MAX 40.0f
 #define TEMP_HYSTERESIS 0.5f // °C for ON/OFF control
 
 // Humidity control
-#define HUMIDITY_SETPOINT_DEFAULT 70.0f // %
+#define HUMIDITY_SETPOINT_DEFAULT 0.0f // %
 #define HUMIDITY_MIN 40.0f
 #define HUMIDITY_MAX 90.0f
 #define HUMIDITY_HYSTERESIS 3.0f // % for ON/OFF control
@@ -76,7 +75,7 @@
 // ============================================
 // Timing Parameters
 // ============================================
-#define SENSOR_READ_INTERVAL 500      // ms - how often to read sensor
+#define SENSOR_READ_INTERVAL 10000    // ms - how often to read sensor
 #define CONTROL_UPDATE_INTERVAL 1000  // ms - how often to update control
 #define WS_BROADCAST_INTERVAL 1000    // ms - WebSocket update frequency
 #define STATUS_LED_BLINK_INTERVAL 500 // ms

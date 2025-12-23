@@ -1,0 +1,35 @@
+#ifndef API_HANDLER_H
+#define API_HANDLER_H
+
+#include "ControlLogic.h"
+#include "HardwareManager.h"
+#include "NetworkManager.h"
+#include "SafetyManager.h"
+#include <Arduino.h>
+#include <ArduinoJson.h>
+
+class APIHandler {
+public:
+  APIHandler(HardwareManager *hw, ControlLogic *ctrl, SafetyManager *safety);
+
+  // Status API
+  String getStatusJson(NetworkManager *network);
+
+  // Command handlers
+  // Each returns true on success, false on failure
+  // responseMsg is populated with a user-friendly message
+  bool handleSetSetpoints(uint8_t *data, size_t len, String &responseMsg);
+  bool handleSetHeater(uint8_t *data, size_t len, String &responseMsg);
+  bool handleSetHumidifier(uint8_t *data, size_t len, String &responseMsg);
+  bool handleSetMode(uint8_t *data, size_t len, String &responseMsg);
+  bool handleSetPID(uint8_t *data, size_t len, String &responseMsg);
+
+private:
+  HardwareManager *hardware;
+  ControlLogic *control;
+  SafetyManager *safety;
+
+  String getModeString(ControlMode mode);
+};
+
+#endif // API_HANDLER_H

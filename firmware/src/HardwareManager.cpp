@@ -4,8 +4,8 @@
 #include "HardwareManager.h"
 
 HardwareManager::HardwareManager()
-    : heaterState(false), humidifierState(false), fanState(false),
-      sensorErrorCount(0), lastSuccessfulRead(0), lastSensorRead(0)
+    : heaterState(false), humidifierState(false), sensorErrorCount(0),
+      lastSuccessfulRead(0), lastSensorRead(0)
 #ifdef SIMULATOR_AVAILABLE
       ,
       usingSimulator(false)
@@ -18,6 +18,24 @@ bool HardwareManager::begin() {
 
   // Initialize I2C
   Wire.begin(I2C_SDA, I2C_SCL);
+
+  // I2C Scanner (debug only)
+  DEBUG_PRINTLN("Scanning I2C bus...");
+  byte devicesFound = 0;
+  for (byte address = 1; address < 127; address++) {
+    Wire.beginTransmission(address);
+    byte error = Wire.endTransmission();
+    if (error == 0) {
+      DEBUG_PRINTF("I2C device found at address 0x%02X\n", address);
+      devicesFound++;
+    }
+  }
+  if (devicesFound == 0) {
+    DEBUG_PRINTLN("No I2C devices found!");
+  } else {
+    DEBUG_PRINTF("Found %d I2C device(s)\n", devicesFound);
+  }
+  DEBUG_PRINTLN("Expected: SHT40 at 0x44\n");
 
   // Initialize pins
   initPins();
@@ -65,34 +83,27 @@ void HardwareManager::initPins() {
   // Configure actuator pins as outputs
   pinMode(PIN_SSR_HEATER, OUTPUT);
   pinMode(PIN_MOSFET_HUMIDIFIER, OUTPUT);
-  pinMode(PIN_FAN, OUTPUT);
   pinMode(PIN_STATUS_LED, OUTPUT);
 
   // Ensure all actuators start OFF
   digitalWrite(PIN_SSR_HEATER, LOW);
   digitalWrite(PIN_MOSFET_HUMIDIFIER, LOW);
-  digitalWrite(PIN_FAN, LOW);
   digitalWrite(PIN_STATUS_LED, LOW);
 
   DEBUG_PRINTLN("Hardware pins initialized");
 }
 
 bool HardwareManager::readSensor(float &temperature, float &humidity) {
-  // Rate limiting
-  if (millis() - lastSensorRead < SENSOR_READ_INTERVAL) {
+  // Rate limiting (bypass on first read)
+  if (lastSensorRead != 0 && millis() - lastSensorRead < SENSOR_READ_INTERVAL) {
     return false;
   }
   lastSensorRead = millis();
 
-  float temp = 0.0f;
-  float hum = 0.0f;
-
 #ifdef SIMULATOR_AVAILABLE
   // Use simulator if active
   if (usingSimulator) {
-    if (!simulator.readSensor(temp, hum)) {
-      temperature = 0.0f;
-      humidity = 0.0f;
+    if (!simulator.readSensor(temperature, humidity)) {
       return false;
     }
   } else {
@@ -101,28 +112,21 @@ bool HardwareManager::readSensor(float &temperature, float &humidity) {
     sensors_event_t humidityEvent, tempEvent;
     sht4.getEvent(&humidityEvent, &tempEvent);
 
-    temp = tempEvent.temperature;
-    hum = humidityEvent.relative_humidity;
+    temperature = tempEvent.temperature;
+    humidity = humidityEvent.relative_humidity;
 #ifdef SIMULATOR_AVAILABLE
   }
 #endif
 
   // Validate reading
-  if (!validateReading(temp, hum)) {
+  if (!validateReading(temperature, humidity)) {
     sensorErrorCount++;
-    DEBUG_PRINTF("Invalid sensor reading: %.1f°C, %.1f%% (errors: %d)\n", temp,
-                 hum, sensorErrorCount);
-
-    // Set output to 0 on error
-    temperature = 0.0f;
-    humidity = 0.0f;
+    DEBUG_PRINTF("Invalid sensor reading: %.1f°C, %.1f%% (errors: %d)\n",
+                 temperature, humidity, sensorErrorCount);
     return false;
   }
 
   // Successful read
-  temperature = temp;
-  humidity = hum;
-
   sensorErrorCount = 0;
   lastSuccessfulRead = millis();
 
@@ -163,28 +167,24 @@ bool HardwareManager::isSensorHealthy() {
 }
 
 void HardwareManager::setHeater(bool state) {
-  heaterState = state;
-  digitalWrite(PIN_SSR_HEATER, state ? HIGH : LOW);
-  DEBUG_PRINTF("Heater: %s\n", state ? "ON" : "OFF");
+  if (heaterState != state) {
+    heaterState = state;
+    digitalWrite(PIN_SSR_HEATER, state ? HIGH : LOW);
+    DEBUG_PRINTF("Heater: %s\n", state ? "ON" : "OFF");
+  }
 }
 
 void HardwareManager::setHumidifier(bool state) {
-  humidifierState = state;
-  digitalWrite(PIN_MOSFET_HUMIDIFIER, state ? HIGH : LOW);
-  DEBUG_PRINTF("Humidifier: %s\n", state ? "ON" : "OFF");
-}
-
-void HardwareManager::setFan(bool state) {
-  fanState = state;
-  digitalWrite(PIN_FAN, state ? HIGH : LOW);
-  DEBUG_PRINTF("Fan: %s\n", state ? "ON" : "OFF");
+  if (humidifierState != state) {
+    humidifierState = state;
+    digitalWrite(PIN_MOSFET_HUMIDIFIER, state ? HIGH : LOW);
+    DEBUG_PRINTF("Humidifier: %s\n", state ? "ON" : "OFF");
+  }
 }
 
 bool HardwareManager::getHeaterState() { return heaterState; }
 
 bool HardwareManager::getHumidifierState() { return humidifierState; }
-
-bool HardwareManager::getFanState() { return fanState; }
 
 uint8_t HardwareManager::getErrorCount() { return sensorErrorCount; }
 

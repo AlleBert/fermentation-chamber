@@ -203,19 +203,22 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
 }
 
 void MqttManager::publishStatus(float temp, float hum, bool heater,
-                                bool humidifier, bool fan, const char *mode) {
+                                bool humidifier, const char *mode) {
   if (!_mqttClient.connected())
     return;
 
   if (millis() - _lastStatusPublish > MQTT_STATUS_INTERVAL) {
     _lastStatusPublish = millis();
 
+    // Heartbeat: Ensure availability is always correct
+    String availTopic = String("chamber/") + DEVICE_ID + "/availability";
+    _mqttClient.publish(availTopic.c_str(), "online", true);
+
     StaticJsonDocument<256> doc;
     doc["temp"] = temp;
     doc["hum"] = hum;
     doc["heater"] = heater;
     doc["humidifier"] = humidifier;
-    doc["fan"] = fan;
     doc["mode"] = mode;
     doc["device_id"] = DEVICE_ID;
     doc["uptime"] = millis() / 1000;

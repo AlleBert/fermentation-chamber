@@ -169,7 +169,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
             <div className="controls-section" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
 
                 {/* Temperature Card */}
-                <div className="card control-card">
+                <div className={`card control-card ${status?.heater ? 'heating' : ''}`}>
                     <div className="card-header-toggle">
                         <div className="label-group">
                             <span className="icon-box md primary"><Flame size={20} /></span>
@@ -187,7 +187,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         pointerEvents: tempEnabled ? 'auto' : 'none'
                     }}>
                         <SliderControl
-                            label={`Target: ${tempTarget.toFixed(1)}°C`}
+                            label={tempEnabled ? `Target: ${tempTarget.toFixed(1)}°C` : 'Target: --'}
                             value={tempTarget}
                             onChange={setTempTarget}
                             min={10}
@@ -207,7 +207,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                 </div>
 
                 {/* Humidity Card */}
-                <div className="card control-card">
+                <div className={`card control-card ${status?.humidifier ? 'humidifying' : ''}`}>
                     <div className="card-header-toggle">
                         <div className="label-group">
                             <span className="icon-box md secondary"><Wind size={20} /></span>
@@ -225,7 +225,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         pointerEvents: humEnabled ? 'auto' : 'none'
                     }}>
                         <SliderControl
-                            label={`Target: ${humTarget}%`}
+                            label={humEnabled ? `Target: ${humTarget}%` : 'Target: --'}
                             value={humTarget}
                             onChange={setHumTarget}
                             min={40}

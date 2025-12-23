@@ -29,12 +29,10 @@ public:
   // Actuator control
   void setHeater(bool state);
   void setHumidifier(bool state);
-  void setFan(bool state);
 
   // Status queries
   bool getHeaterState();
   bool getHumidifierState();
-  bool getFanState();
 
   // Error handling
   uint8_t getErrorCount();
@@ -54,7 +52,6 @@ private:
   // Actuator states
   bool heaterState;
   bool humidifierState;
-  bool fanState;
 
   // Error tracking
   uint8_t sensorErrorCount;
