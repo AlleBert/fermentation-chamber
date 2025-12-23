@@ -127,9 +127,14 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   }
   Serial.println();
 
+  // Create a null-terminated string from payload for safe parsing
+  char jsonBuffer[length + 1];
+  memcpy(jsonBuffer, payload, length);
+  jsonBuffer[length] = '\0';
+
   // Parse JSON
-  StaticJsonDocument<200> doc;
-  DeserializationError error = deserializeJson(doc, payload, length);
+  StaticJsonDocument<512> doc;
+  DeserializationError error = deserializeJson(doc, jsonBuffer);
 
   if (error) {
     DEBUG_PRINT("MQTT JSON Error: ");
@@ -137,12 +142,19 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     return;
   }
 
-  DEBUG_PRINTLN("Command received via MQTT");
+  // Debug: Print all received keys
+  DEBUG_PRINTLN("--- MQTT Command Debug ---");
+  JsonObject root = doc.as<JsonObject>();
+  for (JsonPair p : root) {
+    DEBUG_PRINTF("Key: '%s' | Value: '%s'\n", p.key().c_str(),
+                 p.value().as<String>().c_str());
+  }
+  DEBUG_PRINTLN("---------------------------");
 
-  // Handle commands
-  // Example: {"mode": "manual", "heater": true} or {"setpoint_temp": 25.5}
+  // Handle mode
   if (doc.containsKey("mode")) {
     const char *mode = doc["mode"];
+    DEBUG_PRINTF("Target Mode: %s\n", mode);
     if (strcmp(mode, "auto") == 0) {
       _control->setMode(MODE_AUTO);
       publishLog("info", "System", "Mode set to AUTO");
@@ -152,8 +164,10 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     }
   }
 
+  // Handle temperature
   if (doc.containsKey("temperature")) {
     float setpoint = doc["temperature"];
+    DEBUG_PRINTF("Parsed Temperature Setpoint: %.1f\n", setpoint);
     _control->setTemperatureSetpoint(setpoint);
 
     char msg[64];
@@ -165,12 +179,16 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     }
   } else if (doc.containsKey("setpoint_temp")) {
     float setpoint = doc["setpoint_temp"];
+    DEBUG_PRINTF("Parsed setpoint_temp: %.1f\n", setpoint);
     _control->setTemperatureSetpoint(setpoint);
-    // ... same log or just keep it simple
+  } else {
+    DEBUG_PRINTLN("No temperature key found in MQTT message");
   }
 
+  // Handle humidity
   if (doc.containsKey("humidity")) {
     float setpoint = doc["humidity"];
+    DEBUG_PRINTF("Parsed Humidity Setpoint: %.1f\n", setpoint);
     _control->setHumiditySetpoint(setpoint);
 
     char msg[64];
@@ -182,6 +200,7 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     }
   } else if (doc.containsKey("setpoint_hum")) {
     float setpoint = doc["setpoint_hum"];
+    DEBUG_PRINTF("Parsed setpoint_hum: %.1f\n", setpoint);
     _control->setHumiditySetpoint(setpoint);
   }
 

@@ -33,16 +33,30 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     const { publish, isConfigured, disconnect } = useMqtt();
     const deviceId = 'chamber-001';
 
-    // Update local state when status becomes available (e.g. initial load)
+    // Track if we've just interacted to ignore external sync briefly
+    const [lastInteraction, setLastInteraction] = useState(0);
+
+    // Update local state when status becomes available
     useEffect(() => {
+        // Skip sync if we just clicked something (give MQTT 2s to catch up)
+        if (Date.now() - lastInteraction < 2000) return;
+
         if (status) {
-            // Only update if we haven't touched them yet? 
-            // Actually, for persistence across navigation, we WANT to respect the incoming status
-            // as the source of truth when mounting.
-            setTempEnabled(status.setpoints.temperature > 0);
-            setHumEnabled(status.setpoints.humidity > 0);
+            const isTempOn = status.setpoints.temperature > 0.1;
+            const isHumOn = status.setpoints.humidity > 0.1;
+
+            if (isTempOn !== tempEnabled) setTempEnabled(isTempOn);
+            if (isHumOn !== humEnabled) setHumEnabled(isHumOn);
+
+            // Also sync slider values if they are active and different
+            if (isTempOn && status.setpoints.temperature !== tempTarget) {
+                setTempTarget(status.setpoints.temperature);
+            }
+            if (isHumOn && status.setpoints.humidity !== humTarget) {
+                setHumTarget(status.setpoints.humidity);
+            }
         }
-    }, [status?.setpoints.temperature, status?.setpoints.humidity]);
+    }, [status?.setpoints.temperature, status?.setpoints.humidity, lastInteraction]);
 
     const commitSettings = async (type: 'temp' | 'hum' | 'both', forceTempEnabled?: boolean, forceHumEnabled?: boolean) => {
         setLoading(true);
@@ -87,19 +101,17 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     const toggleTemp = () => {
         const newState = !tempEnabled;
         setTempEnabled(newState);
-        // If turning off, send 0 immediately
-        if (!newState) {
-            commitSettings('temp', false, humEnabled);
-        }
+        setLastInteraction(Date.now());
+        // Immediately commit the state
+        commitSettings('temp', newState, humEnabled);
     };
 
     const toggleHum = () => {
         const newState = !humEnabled;
         setHumEnabled(newState);
-        // If turning off, send 0 immediately
-        if (!newState) {
-            commitSettings('hum', tempEnabled, false);
-        }
+        setLastInteraction(Date.now());
+        // Immediately commit the state
+        commitSettings('hum', tempEnabled, newState);
     };
 
     const handleLogout = () => {
@@ -187,9 +199,12 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         pointerEvents: tempEnabled ? 'auto' : 'none'
                     }}>
                         <SliderControl
-                            label={tempEnabled ? `Target: ${tempTarget.toFixed(1)}°C` : 'Target: --'}
+                            label={tempEnabled && (status?.setpoints?.temperature ?? 0) > 0 ? `Target: ${tempTarget.toFixed(1)}°C` : 'Target: --'}
                             value={tempTarget}
-                            onChange={setTempTarget}
+                            onChange={(val) => {
+                                setTempTarget(val);
+                                setLastInteraction(Date.now());
+                            }}
                             min={10}
                             max={40}
                             unit="°C"
@@ -198,7 +213,10 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         <button
                             className="btn btn-sm btn-primary"
                             style={{ marginTop: '12px', width: '100%' }}
-                            onClick={() => commitSettings('temp')}
+                            onClick={() => {
+                                setLastInteraction(Date.now());
+                                commitSettings('temp');
+                            }}
                             disabled={loading}
                         >
                             {loading ? '...' : 'Aggiorna Temperatura'}
@@ -225,9 +243,12 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         pointerEvents: humEnabled ? 'auto' : 'none'
                     }}>
                         <SliderControl
-                            label={humEnabled ? `Target: ${humTarget}%` : 'Target: --'}
+                            label={humEnabled && (status?.setpoints?.humidity ?? 0) > 0 ? `Target: ${humTarget}%` : 'Target: --'}
                             value={humTarget}
-                            onChange={setHumTarget}
+                            onChange={(val) => {
+                                setHumTarget(val);
+                                setLastInteraction(Date.now());
+                            }}
                             min={40}
                             max={90}
                             unit="%"
@@ -236,7 +257,10 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         <button
                             className="btn btn-sm btn-primary"
                             style={{ marginTop: '12px', width: '100%' }}
-                            onClick={() => commitSettings('hum')}
+                            onClick={() => {
+                                setLastInteraction(Date.now());
+                                commitSettings('hum');
+                            }}
                             disabled={loading}
                         >
                             {loading ? '...' : 'Aggiorna Umidità'}
