@@ -132,10 +132,12 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   DeserializationError error = deserializeJson(doc, payload, length);
 
   if (error) {
-    DEBUG_PRINT("deserializeJson() failed: ");
+    DEBUG_PRINT("MQTT JSON Error: ");
     DEBUG_PRINTLN(error.c_str());
     return;
   }
+
+  DEBUG_PRINTLN("Command received via MQTT");
 
   // Handle commands
   // Example: {"mode": "manual", "heater": true} or {"setpoint_temp": 25.5}
@@ -221,7 +223,7 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     String availTopic = String("chamber/") + DEVICE_ID + "/availability";
     _mqttClient.publish(availTopic.c_str(), "online", true);
 
-    StaticJsonDocument<256> doc;
+    StaticJsonDocument<512> doc;
     doc["temperature"] = temp;
     doc["humidity"] = hum;
     doc["heater"] = heater;
@@ -230,7 +232,11 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     doc["device_id"] = DEVICE_ID;
     doc["uptime"] = millis() / 1000;
 
-    char buffer[256];
+    JsonObject setpoints = doc.createNestedObject("setpoints");
+    setpoints["temperature"] = _control->getTemperatureSetpoint();
+    setpoints["humidity"] = _control->getHumiditySetpoint();
+
+    char buffer[512];
     serializeJson(doc, buffer);
 
     String topic = String("chamber/") + DEVICE_ID + "/status";

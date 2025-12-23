@@ -79,7 +79,7 @@ function App() {
                 mode: telemetry.mode as 'auto' | 'manual',
                 uptime: telemetry.uptime,
                 // These might be missing from telemetry, keep previous or default
-                setpoints: prev?.setpoints || { temperature: 0, humidity: 0 },
+                setpoints: telemetry.setpoints || prev?.setpoints || { temperature: 0, humidity: 0 },
                 errors: [],
                 wifi: { rssi: 0, ip: prev?.ip || '', ssid: '' },
                 ip: prev?.ip,

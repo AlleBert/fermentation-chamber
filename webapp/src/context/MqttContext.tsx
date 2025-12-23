@@ -10,6 +10,10 @@ interface TelemetryData {
     mode: string;
     device_id: string;
     uptime: number;
+    setpoints: {
+        temperature: number;
+        humidity: number;
+    };
 }
 
 interface MqttContextType {

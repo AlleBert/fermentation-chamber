@@ -122,8 +122,9 @@ void loop() {
     static unsigned long lastLog = 0;
     if (millis() - lastLog > 10000) {
       DEBUG_PRINTLN("\n--- Status Update ---");
-      DEBUG_PRINTF("Temperature: %.1f°C | Humidity: %.1f%%\n",
-                   currentTemperature, currentHumidity);
+      DEBUG_PRINTF("Temp: %.1f°C (Target: %.1f) | Hum: %.1f%% (Target: %.1f)\n",
+                   currentTemperature, control.getTemperatureSetpoint(),
+                   currentHumidity, control.getHumiditySetpoint());
       DEBUG_PRINTF("Heater: %s | Humidifier: %s\n", heaterOutput ? "ON" : "OFF",
                    humidifierOutput ? "ON" : "OFF");
       DEBUG_PRINTF("Mode: %s | Uptime: %lu s\n",
