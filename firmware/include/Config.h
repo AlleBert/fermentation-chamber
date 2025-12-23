@@ -66,11 +66,12 @@
 // ============================================
 // Safety Parameters
 // ============================================
-#define TEMP_SAFETY_MAX 45.0f      // Emergency shutdown temperature
-#define TEMP_SAFETY_MIN 10.0f      // Emergency shutdown minimum
-#define SENSOR_ERROR_THRESHOLD 5   // Number of consecutive errors before alarm
-#define WATCHDOG_TIMEOUT_MS 30000  // Watchdog timer timeout
-#define MAX_HEATER_ON_TIME 3600000 // Max continuous heater time (1 hour)
+#define TEMP_SAFETY_MAX 45.0f       // Emergency shutdown temperature
+#define TEMP_SAFETY_MIN 10.0f       // Emergency shutdown minimum
+#define SENSOR_ERROR_THRESHOLD 5    // Number of consecutive errors before alarm
+#define SENSOR_HEALTH_TIMEOUT 10000 // ms - wait 10s before health alarm
+#define WATCHDOG_TIMEOUT_MS 30000   // Watchdog timer timeout
+#define MAX_HEATER_ON_TIME 3600000  // Max continuous heater time (1 hour)
 
 // ============================================
 // Timing Parameters

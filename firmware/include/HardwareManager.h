@@ -25,6 +25,8 @@ public:
   // Sensor reading
   bool readSensor(float &temperature, float &humidity);
   bool isSensorHealthy();
+  void
+  refreshHealthCheck(); // Reset timers after WiFi delay to avoid false timeout
 
   // Actuator control
   void setHeater(bool state);

@@ -158,12 +158,21 @@ bool HardwareManager::isSensorHealthy() {
     return false;
   }
 
-  // Check if we've had a successful read recently (within 10 seconds)
-  if (millis() - lastSuccessfulRead > 10000 && lastSuccessfulRead > 0) {
+  // Check if we've had a successful read recently
+  if (millis() - lastSuccessfulRead > SENSOR_HEALTH_TIMEOUT &&
+      lastSuccessfulRead > 0) {
     return false;
   }
 
   return true;
+}
+
+void HardwareManager::refreshHealthCheck() {
+  // Update both timers after a long blocking operation (like WiFi connection)
+  // to prevent false "Sensor communication failed" error at start.
+  lastSuccessfulRead = millis();
+  lastSensorRead = millis();
+  DEBUG_PRINTLN("Sensor health timers refreshed");
 }
 
 void HardwareManager::setHeater(bool state) {

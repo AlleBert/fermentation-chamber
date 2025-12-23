@@ -25,6 +25,7 @@ float currentTemperature = 0.0f;
 float currentHumidity = 0.0f;
 bool heaterOutput = false;
 bool humidifierOutput = false;
+bool systemOperational = false;
 
 void setup() {
   // Initialize serial communication
@@ -67,13 +68,10 @@ void setup() {
   mqtt.begin();
 
   DEBUG_PRINTLN("\n========================================");
-  DEBUG_PRINTLN("  System Ready!");
-  DEBUG_PRINTLN("========================================");
-  DEBUG_PRINTLN("Web Interface: http://" + network.getIPAddress());
-  DEBUG_PRINTLN("WebSocket: ws://" + network.getIPAddress() + "/ws");
-  DEBUG_PRINTLN("MQTT Broker: " + String(MQTT_BROKER_URL));
+  DEBUG_PRINTLN("  System Ready (Waiting for first sensor read)...");
   DEBUG_PRINTLN("========================================\n");
 
+  // Initial read is done in Step 1/5, but we wait for loop to confirm stability
   // Feed watchdog
   safety.feedWatchdog();
 }
@@ -137,8 +135,9 @@ void loop() {
       DEBUG_PRINTLN("--------------------\n");
       lastLog = millis();
     }
-  } else {
+  } else if (systemOperational) {
     // Sensor hardware communication failure - safely force outputs OFF
+    // Only triggers AFTER the system has become operational
     hardware.setHeater(false);
     hardware.setHumidifier(false);
     safety.updateHeaterRuntime(false);
@@ -150,6 +149,11 @@ void loop() {
       mqtt.publishLog("error", "SHT40", "Hardware Communication Error");
       lastErrorLog = millis();
     }
+  } else if (newReading) {
+    // First successful reading after setup - enable operational mode
+    systemOperational = true;
+    hardware.refreshHealthCheck();
+    DEBUG_PRINTLN("System Transition: Operational mode enabled.");
   }
 
   // 4. Update Web Server & MQTT
