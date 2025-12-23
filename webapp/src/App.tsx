@@ -59,8 +59,8 @@ function App() {
             setChartData(prev => {
                 const newData = [...prev, {
                     time: timeStr,
-                    temperature: telemetry.temp,
-                    humidity: telemetry.hum,
+                    temperature: telemetry.temperature,
+                    humidity: telemetry.humidity,
                 }];
 
                 // Keep only last 60 data points (1 minute at 1 second intervals)
@@ -71,8 +71,8 @@ function App() {
             // This maps telemetry back to the SystemStatus shape
             setStatus(prev => ({
                 ...prev!,
-                temperature: telemetry.temp,
-                humidity: telemetry.hum,
+                temperature: telemetry.temperature,
+                humidity: telemetry.humidity,
                 heater: telemetry.heater,
                 humidifier: telemetry.humidifier,
                 fan: telemetry.fan,

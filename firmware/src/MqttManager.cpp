@@ -150,8 +150,8 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     }
   }
 
-  if (doc.containsKey("setpoint_temp")) {
-    float setpoint = doc["setpoint_temp"];
+  if (doc.containsKey("temperature")) {
+    float setpoint = doc["temperature"];
     _control->setTemperatureSetpoint(setpoint);
 
     char msg[64];
@@ -161,10 +161,14 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       snprintf(msg, sizeof(msg), "Temperature Setpoint: %.1f degC", setpoint);
       publishLog("info", "Control", msg);
     }
+  } else if (doc.containsKey("setpoint_temp")) {
+    float setpoint = doc["setpoint_temp"];
+    _control->setTemperatureSetpoint(setpoint);
+    // ... same log or just keep it simple
   }
 
-  if (doc.containsKey("setpoint_hum")) {
-    float setpoint = doc["setpoint_hum"];
+  if (doc.containsKey("humidity")) {
+    float setpoint = doc["humidity"];
     _control->setHumiditySetpoint(setpoint);
 
     char msg[64];
@@ -174,6 +178,9 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       snprintf(msg, sizeof(msg), "Humidity Setpoint: %.1f %%", setpoint);
       publishLog("info", "Control", msg);
     }
+  } else if (doc.containsKey("setpoint_hum")) {
+    float setpoint = doc["setpoint_hum"];
+    _control->setHumiditySetpoint(setpoint);
   }
 
   // Manual control commands (only if in manual mode)
@@ -215,8 +222,8 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     _mqttClient.publish(availTopic.c_str(), "online", true);
 
     StaticJsonDocument<256> doc;
-    doc["temp"] = temp;
-    doc["hum"] = hum;
+    doc["temperature"] = temp;
+    doc["humidity"] = hum;
     doc["heater"] = heater;
     doc["humidifier"] = humidifier;
     doc["mode"] = mode;

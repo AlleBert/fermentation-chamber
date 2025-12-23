@@ -2,8 +2,8 @@ import React, { createContext, useContext, useEffect, useState, ReactNode } from
 import mqtt, { MqttClient } from 'mqtt';
 
 interface TelemetryData {
-    temp: number;
-    hum: number;
+    temperature: number;
+    humidity: number;
     heater: boolean;
     humidifier: boolean;
     fan: boolean;

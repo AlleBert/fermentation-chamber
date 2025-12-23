@@ -54,10 +54,10 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
             const hEnabled = forceHumEnabled ?? humEnabled;
 
             if (type === 'temp' || type === 'both') {
-                payload.setpoint_temp = tEnabled ? tempTarget : 0;
+                payload.temperature = tEnabled ? tempTarget : 0;
             }
             if (type === 'hum' || type === 'both') {
-                payload.setpoint_hum = hEnabled ? humTarget : 0;
+                payload.humidity = hEnabled ? humTarget : 0;
             }
 
             // Always ensure we are in Auto mode if we are setting targets
@@ -66,11 +66,11 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
             if (isConfigured) {
                 publish(`chamber/${deviceId}/set`, JSON.stringify(payload));
             } else {
-                if (payload.setpoint_temp !== undefined && payload.setpoint_hum !== undefined) {
-                    await apiClient.setSetpoints(payload.setpoint_temp, payload.setpoint_hum);
+                if (payload.temperature !== undefined && payload.humidity !== undefined) {
+                    await apiClient.setSetpoints(payload.temperature, payload.humidity);
                 } else {
-                    const t = payload.setpoint_temp ?? status?.setpoints.temperature ?? 0;
-                    const h = payload.setpoint_hum ?? status?.setpoints.humidity ?? 0;
+                    const t = payload.temperature ?? status?.setpoints.temperature ?? 0;
+                    const h = payload.humidity ?? status?.setpoints.humidity ?? 0;
                     await apiClient.setSetpoints(t, h);
                 }
                 await apiClient.setMode('auto');

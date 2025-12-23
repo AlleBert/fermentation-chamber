@@ -34,8 +34,8 @@
 #define I2C_SCL 22
 
 // Actuator control pins
-#define PIN_SSR_HEATER 25        // SSR for 230V heating element
-#define PIN_MOSFET_HUMIDIFIER 26 // MOSFET for 5V humidifier
+#define PIN_SSR_HEATER 26        // SSR for 230V heating element
+#define PIN_MOSFET_HUMIDIFIER 25 // MOSFET for 5V humidifier
 
 // Status LED (optional)
 #define PIN_STATUS_LED 2 // Moved from GPIO2 (used by display DC)

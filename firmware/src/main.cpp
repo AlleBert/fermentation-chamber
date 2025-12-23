@@ -88,18 +88,16 @@ void loop() {
   bool newReading = hardware.readSensor(currentTemperature, currentHumidity);
 
   // 3. Process safety and control logic
-  // If sensor is unhealthy, we don't even try the safety check to avoid log
-  // flooding. We also ensure we have at least one valid reading > 0 (or a
-  // successful read) before triggering safety low-temp warnings.
-  if (hardware.isSensorHealthy() && (newReading || currentTemperature > 0.1f)) {
+  // We run this every loop (ControlLogic has internal 2s rate limiting)
+  // but only if the sensor is healthy and the system is operational.
+  if (systemOperational && hardware.isSensorHealthy()) {
     // Check safety conditions (manager will trigger emergency if needed)
     bool safetyOk =
         safety.checkSafety(currentTemperature, currentHumidity, true);
 
     // Only process control logic and apply hardware outputs if safety is OK
-    // AND we are not in a permanent emergency shutdown state.
     if (safetyOk && !safety.isEmergencyShutdown()) {
-      // Update control logic
+      // Update control logic (internally rate-limited to 2s)
       control.update(currentTemperature, currentHumidity, heaterOutput,
                      humidifierOutput);
 
@@ -115,8 +113,7 @@ void loop() {
 
       static unsigned long lastInhibitLog = 0;
       if (millis() - lastInhibitLog > 10000) {
-        DEBUG_PRINTLN("SAFETY INHIBIT: All hardware outputs forced OFF due to "
-                      "safety violation");
+        DEBUG_PRINTLN("SAFETY INHIBIT: All hardware outputs forced OFF");
         lastInhibitLog = millis();
       }
     }
@@ -135,9 +132,8 @@ void loop() {
       DEBUG_PRINTLN("--------------------\n");
       lastLog = millis();
     }
-  } else if (systemOperational) {
+  } else if (systemOperational && !hardware.isSensorHealthy()) {
     // Sensor hardware communication failure - safely force outputs OFF
-    // Only triggers AFTER the system has become operational
     hardware.setHeater(false);
     hardware.setHumidifier(false);
     safety.updateHeaterRuntime(false);
@@ -149,7 +145,7 @@ void loop() {
       mqtt.publishLog("error", "SHT40", "Hardware Communication Error");
       lastErrorLog = millis();
     }
-  } else if (newReading) {
+  } else if (!systemOperational && newReading) {
     // First successful reading after setup - enable operational mode
     systemOperational = true;
     hardware.refreshHealthCheck();
