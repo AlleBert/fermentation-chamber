@@ -51,6 +51,10 @@ export function LiveChart({ data }: LiveChartProps) {
                                 borderRadius: '12px',
                                 boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)'
                             }}
+                            formatter={(value: number, name: string) => [
+                                `${value.toFixed(1).replace('.', ',')}${name === 'Temp' ? '°C' : '%'}`,
+                                name
+                            ]}
                         />
                         <Legend verticalAlign="top" height={36} />
                         <Line
