@@ -1,5 +1,6 @@
 .pio/build/esp32dev/FrameworkArduino/esp32-hal-i2c-slave.c.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp32-hal-i2c-slave.c \
+ include/User_Setup_ILI9488.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/esp_common/include/esp_attr.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/esp_rom/include/esp32/rom/gpio.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/soc/esp32/include/soc/gpio_sig_map.h \

@@ -1,5 +1,6 @@
 .pio/build/esp32dev/FrameworkArduino/esp32-hal-misc.c.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp32-hal-misc.c \
+ include/User_Setup_ILI9488.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/dio_qspi/include/sdkconfig.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/freertos/include/freertos/FreeRTOS.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/freertos/include/esp_additions/freertos/FreeRTOSConfig.h \

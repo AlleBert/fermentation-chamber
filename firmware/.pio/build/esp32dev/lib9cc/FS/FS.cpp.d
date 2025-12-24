@@ -1,5 +1,6 @@
 .pio/build/esp32dev/lib9cc/FS/FS.cpp.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/FS/src/FS.cpp \
+ include/User_Setup_ILI9488.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/FS/src/FS.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Arduino.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp_arduino_version.h \

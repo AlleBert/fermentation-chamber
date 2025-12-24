@@ -1,5 +1,6 @@
 .pio/build/esp32dev/FrameworkArduino/wiring_pulse.c.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/wiring_pulse.c \
+ include/User_Setup_ILI9488.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/wiring_private.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Arduino.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp_arduino_version.h \

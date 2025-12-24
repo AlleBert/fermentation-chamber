@@ -1,5 +1,6 @@
 .pio/build/esp32dev/FrameworkArduino/esp32-hal-sigmadelta.c.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp32-hal-sigmadelta.c \
+ include/User_Setup_ILI9488.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp32-hal.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/esp_system/include/esp_system.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/esp_common/include/esp_err.h \

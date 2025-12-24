@@ -4,6 +4,7 @@
 #include "APIHandler.h"
 #include "Config.h"
 #include "ControlLogic.h"
+#include "DisplayManager.h"
 #include "HardwareManager.h"
 #include "MqttManager.h"
 #include "NetworkManager.h"
@@ -19,6 +20,7 @@ NetworkManager network;
 APIHandler api(&hardware, &control, &safety);
 WebServerManager webServer(&network, &api);
 MqttManager mqtt(&control, &hardware);
+DisplayManager display;
 
 // System state
 float currentTemperature = 0.0f;
@@ -66,6 +68,9 @@ void setup() {
   // Initialize MQTT
   DEBUG_PRINTLN("Step 5/5: Initializing MQTT...");
   mqtt.begin();
+
+  // Initialize Display
+  display.begin();
 
   DEBUG_PRINTLN("\n========================================");
   DEBUG_PRINTLN("  System Ready (Waiting for first sensor read)...");
@@ -153,8 +158,11 @@ void loop() {
     DEBUG_PRINTLN("System Transition: Operational mode enabled.");
   }
 
-  // 4. Update Web Server & MQTT
+  // 4. Update Web Server, MQTT & Display
   webServer.update(currentTemperature, currentHumidity);
+
+  // Update Display & Touch
+  display.update();
 
   // Update MQTT
   mqtt.update();

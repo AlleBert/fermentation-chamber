@@ -1,5 +1,6 @@
 .pio/build/esp32dev/FrameworkArduino/HardwareSerial.cpp.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/HardwareSerial.cpp \
+ include/User_Setup_ILI9488.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/variants/esp32/pins_arduino.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/io_pin_remap.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Arduino.h \

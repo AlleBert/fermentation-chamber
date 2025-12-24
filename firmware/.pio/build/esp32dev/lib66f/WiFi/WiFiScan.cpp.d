@@ -1,5 +1,6 @@
 .pio/build/esp32dev/lib66f/WiFi/WiFiScan.cpp.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/WiFi/src/WiFiScan.cpp \
+ include/User_Setup_ILI9488.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/WiFi/src/WiFi.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Print.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/WString.h \

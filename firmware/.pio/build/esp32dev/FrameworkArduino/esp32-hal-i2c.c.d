@@ -1,5 +1,6 @@
 .pio/build/esp32dev/FrameworkArduino/esp32-hal-i2c.c.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp32-hal-i2c.c \
+ include/User_Setup_ILI9488.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp32-hal-i2c.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/esp_common/include/esp_err.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/esp_common/include/esp_compiler.h \

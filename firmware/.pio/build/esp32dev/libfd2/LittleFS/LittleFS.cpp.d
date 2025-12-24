@@ -1,5 +1,6 @@
 .pio/build/esp32dev/libfd2/LittleFS/LittleFS.cpp.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/LittleFS/src/LittleFS.cpp \
+ include/User_Setup_ILI9488.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/FS/src/vfs_api.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/FS/src/FS.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Arduino.h \

@@ -1,5 +1,5 @@
 .pio/build/esp32dev/src/SafetyManager.cpp.o: src/SafetyManager.cpp \
- include/SafetyManager.h \
+ include/User_Setup_ILI9488.h include/SafetyManager.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Arduino.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp_arduino_version.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/freertos/include/freertos/FreeRTOS.h \

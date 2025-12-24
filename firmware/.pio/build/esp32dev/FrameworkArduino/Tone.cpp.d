@@ -1,5 +1,6 @@
 .pio/build/esp32dev/FrameworkArduino/Tone.cpp.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Tone.cpp \
+ include/User_Setup_ILI9488.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Arduino.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp_arduino_version.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/freertos/include/freertos/FreeRTOS.h \

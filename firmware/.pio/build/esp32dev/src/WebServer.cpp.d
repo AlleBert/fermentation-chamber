@@ -1,5 +1,6 @@
 .pio/build/esp32dev/src/WebServer.cpp.o: src/WebServer.cpp \
- include/WebServer.h include/APIHandler.h include/ControlLogic.h \
+ include/User_Setup_ILI9488.h include/WebServer.h include/APIHandler.h \
+ include/ControlLogic.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Arduino.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp_arduino_version.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/freertos/include/freertos/FreeRTOS.h \
