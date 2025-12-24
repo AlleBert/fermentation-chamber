@@ -24,7 +24,7 @@
 #define MQTT_USERNAME "Elena"
 #define MQTT_PASSWORD "Elena290703"
 #define DEVICE_ID "chamber-001"
-#define MQTT_STATUS_INTERVAL 2000 // ms
+#define MQTT_STATUS_INTERVAL 5000 // ms - Synced with SENSOR_READ_INTERVAL
 
 // ============================================
 // Hardware Pin Definitions
@@ -76,7 +76,7 @@
 // ============================================
 // Timing Parameters
 // ============================================
-#define SENSOR_READ_INTERVAL 10000    // ms - how often to read sensor
+#define SENSOR_READ_INTERVAL 5000     // ms - how often to read sensor
 #define CONTROL_UPDATE_INTERVAL 1000  // ms - how often to update control
 #define WS_BROADCAST_INTERVAL 1000    // ms - WebSocket update frequency
 #define STATUS_LED_BLINK_INTERVAL 500 // ms

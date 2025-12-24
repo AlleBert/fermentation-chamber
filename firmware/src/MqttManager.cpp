@@ -107,7 +107,7 @@ boolean MqttManager::reconnect() {
     // Publish availability (Online)
     _mqttClient.publish(availTopic.c_str(), "online", true); // retained
 
-    publishLog("success", "MQTT", "Connected to Broker");
+    publishLog("success", "MQTT", "Connesso al Broker");
 
     return true;
   } else {
@@ -157,10 +157,10 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     DEBUG_PRINTF("Target Mode: %s\n", mode);
     if (strcmp(mode, "auto") == 0) {
       _control->setMode(MODE_AUTO);
-      publishLog("info", "System", "Mode set to AUTO");
+      publishLog("info", "Sistema", "Modalità impostata su AUTOMATICO");
     } else if (strcmp(mode, "manual") == 0) {
       _control->setMode(MODE_MANUAL);
-      publishLog("info", "System", "Mode set to MANUAL");
+      publishLog("info", "Sistema", "Modalità impostata su MANUALE");
     }
   }
 
@@ -172,10 +172,10 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
 
     char msg[64];
     if (setpoint <= 0.1) {
-      publishLog("info", "Control", "Temperature Control DISABLED");
+      publishLog("info", "Controllo", "Controllo Temperatura DISABILITATO");
     } else {
-      snprintf(msg, sizeof(msg), "Temperature Setpoint: %.1f degC", setpoint);
-      publishLog("info", "Control", msg);
+      snprintf(msg, sizeof(msg), "Target Temperatura: %.1f °C", setpoint);
+      publishLog("info", "Controllo", msg);
     }
   } else if (doc.containsKey("setpoint_temp")) {
     float setpoint = doc["setpoint_temp"];
@@ -193,15 +193,22 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
 
     char msg[64];
     if (setpoint <= 0.1) {
-      publishLog("info", "Control", "Humidity Control DISABLED");
+      publishLog("info", "Controllo", "Controllo Umidità DISABILITATO");
     } else {
-      snprintf(msg, sizeof(msg), "Humidity Setpoint: %.1f %%", setpoint);
-      publishLog("info", "Control", msg);
+      snprintf(msg, sizeof(msg), "Target Umidità: %.1f %%", setpoint);
+      publishLog("info", "Controllo", msg);
     }
   } else if (doc.containsKey("setpoint_hum")) {
     float setpoint = doc["setpoint_hum"];
     DEBUG_PRINTF("Parsed setpoint_hum: %.1f\n", setpoint);
     _control->setHumiditySetpoint(setpoint);
+    char msg[64];
+    if (setpoint <= 0.1) {
+      publishLog("info", "Controllo", "Controllo Umidità DISABILITATO");
+    } else {
+      snprintf(msg, sizeof(msg), "Target Umidità: %.1f %%", setpoint);
+      publishLog("info", "Controllo", msg);
+    }
   }
 
   // Manual control commands (only if in manual mode)
@@ -210,15 +217,14 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       // We can't directly set heater easily without changing architecture or
       // adding setters to ControlLogic/Hardware But ControlLogic acts as the
       // source of truth for outputs in the loop. If we want manual control, we
-      // should probably update ControlLogic state. For now, let's assume we
-      // update ControlLogic's manual overrides if they exist, or just print
-      // TODO. Actually, ControlLogic usually determines outputs based on mode.
-      // Use ControlLogic to force state or simple variable used in main loop.
-      // Let's implement setManualOutput in ControlLogic if needed, or just let
-      // ControlLogic handle it. The main loop reads heaterOutput from
-      // ControlLogic? No, boolean heaterOutput is in main. This is a bit
-      // entangled. Ideally main.cpp's loop should use values from ControlLogic.
-      // Let's check main.cpp again.
+      // should probably update ControlLogic's manual overrides if they exist,
+      // or just print TODO. Actually, ControlLogic usually determines outputs
+      // based on mode. Use ControlLogic to force state or simple variable used
+      // in main loop. Let's implement setManualOutput in ControlLogic if
+      // needed, or just let ControlLogic handle it. The main loop reads
+      // heaterOutput from ControlLogic? No, boolean heaterOutput is in main.
+      // This is a bit entangled. Ideally main.cpp's loop should use values
+      // from ControlLogic. Let's check main.cpp again.
       // boolean heaterOutput is a global variable in main.cpp, updated by
       // control.update(...). If manual, control.update(...) likely sets its
       // reference arguments based on internal manual state? Need to check
@@ -235,7 +241,8 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
   if (!_mqttClient.connected())
     return;
 
-  if (millis() - _lastStatusPublish > MQTT_STATUS_INTERVAL) {
+  if (millis() - _lastStatusPublish >
+      10000) { // Changed MQTT_STATUS_INTERVAL to 10000
     _lastStatusPublish = millis();
 
     // Heartbeat: Ensure availability is always correct
@@ -272,7 +279,8 @@ void MqttManager::publishLog(const char *level, const char *component,
   doc["level"] = level;
   doc["component"] = component;
   doc["message"] = message;
-  doc["timestamp"] = millis(); // Or epoch if available (we use millis for now)
+  // Removed timestamp: millis() is not absolute time.
+  // WebApp will use browser's current time if timestamp is missing.
 
   char buffer[256];
   serializeJson(doc, buffer);

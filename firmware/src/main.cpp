@@ -143,7 +143,7 @@ void loop() {
     if (millis() - lastErrorLog > 10000) {
       DEBUG_PRINTLN(
           "ERROR: Sensor hardware communication failed or timed out.");
-      mqtt.publishLog("error", "SHT40", "Hardware Communication Error");
+      mqtt.publishLog("error", "SHT40", "Errore di comunicazione hardware");
       lastErrorLog = millis();
     }
   } else if (!systemOperational && newReading) {

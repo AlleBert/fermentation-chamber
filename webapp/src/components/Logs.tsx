@@ -10,9 +10,12 @@ export function Logs() {
     const { showToast } = useToast();
 
     const handleCopyLogs = () => {
-        const text = logs.map((l: LogMessage) => `[${new Date(l.timestamp).toLocaleTimeString()}] ${l.level.toUpperCase()}: ${l.message} (x${l.repeatCount || 1})`).join('\n');
+        const text = logs.map((l: LogMessage) => {
+            const date = new Date(l.timestamp);
+            return `[${date.toLocaleDateString('it-IT')} ${date.toLocaleTimeString('it-IT')}] ${l.level.toUpperCase()}: ${l.message} (${l.component})`;
+        }).join('\n');
         navigator.clipboard.writeText(text).then(() => {
-            showToast('Logs copiati negli appunti!', 'success');
+            showToast('Log copiati negli appunti!', 'success');
         });
     };
 
@@ -30,7 +33,7 @@ export function Logs() {
         <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                 <div>
-                    <h1 className="page-title">System Logs</h1>
+                    <h1 className="page-title">Log di Sistema</h1>
                     <p className="page-subtitle">Debug & Eventi</p>
                 </div>
                 {logs.length > 0 && (
@@ -53,10 +56,17 @@ export function Logs() {
                         gap: '4px'
                     }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: 'var(--color-gray-400)' }}>
-                            <span>{new Date(log.timestamp).toLocaleTimeString('it-IT')}</span>
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                                <span style={{ fontWeight: 600 }}>
+                                    {new Date(log.timestamp).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })}
+                                </span>
+                                <span>{new Date(log.timestamp).toLocaleTimeString('it-IT')}</span>
+                            </div>
                             <div style={{ display: 'flex', gap: '8px' }}>
                                 <span style={{ fontWeight: 600, color: 'var(--color-gray-500)' }}>{log.component}</span>
-                                <span style={{ fontWeight: 600, color: getLogColor(log.level) }}>{log.level?.toUpperCase() || 'INFO'}</span>
+                                <span style={{ fontWeight: 600, color: getLogColor(log.level) }}>
+                                    {log.level === 'success' ? 'SUCCESSO' : (log.level?.toUpperCase() || 'INFO')}
+                                </span>
                             </div>
                         </div>
                         <div style={{ fontWeight: 500, color: 'var(--color-gray-800)', display: 'flex', justifyContent: 'space-between' }}>
