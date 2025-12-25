@@ -40,6 +40,10 @@
 // Status LED (optional)
 #define PIN_STATUS_LED 2 // Moved from GPIO2 (used by display DC)
 
+// Display dimensions
+#define DISP_WIDTH 480
+#define DISP_HEIGHT 320
+
 // ============================================
 // Control Parameters
 // ============================================
@@ -98,7 +102,7 @@
 #if ENABLE_DEBUG_LOGS
 #define DEBUG_PRINT(x) Serial.print(x)
 #define DEBUG_PRINTLN(x) Serial.println(x)
-#define DEBUG_PRINTF(fmt, ...) Serial.printf(fmt, ##__VA_ARGS__)
+#define DEBUG_PRINTF(...) Serial.printf(__VA_ARGS__)
 #else
 #define DEBUG_PRINT(x)
 #define DEBUG_PRINTLN(x)

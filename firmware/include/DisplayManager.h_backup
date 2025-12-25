@@ -1,0 +1,57 @@
+#ifndef DISPLAY_MANAGER_H
+#define DISPLAY_MANAGER_H
+
+#include "Config.h"
+#include <TFT_eSPI.h>
+
+// Palette colori dal prototipo
+#define CLR_ROSE 0xD46C       // #D48C9E
+#define CLR_ROSE_LIGHT 0xFEF9 // #FCEFF2
+#define CLR_SAND 0xB451       // #B08968
+#define CLR_CREAM 0xFFFB      // #FDFBF7
+#define CLR_GRAY_800 0x2128   // #1F2937
+#define CLR_GRAY_500 0x6B6A   // #6B7280
+#define CLR_SUCCESS 0x15C9    // #10B981
+#define CLR_ERROR 0xEF44      // #EF4444
+
+struct TouchArea {
+  uint16_t x, y, w, h;
+  bool contains(uint16_t tx, uint16_t ty) {
+    return (tx >= x && tx <= x + w && ty >= y && ty <= y + h);
+  }
+};
+
+enum DisplayView { DASHBOARD, LOGS };
+
+class DisplayManager {
+public:
+  DisplayManager();
+  void begin();
+  void update();
+  void setData(float temp, float hum, float targetTemp, float targetHum,
+               bool heater, bool humidifier, bool systemOn, bool wifi,
+               const char *mode);
+  void addLog(const char *msg, const char *type = "info");
+  void calibrate();
+  void testRedScreen();
+
+private:
+  TFT_eSPI tft;
+  DisplayView currentView = DASHBOARD;
+
+  // Stato corrente per aggiornamento parziale
+  float _temp, _hum, _tTemp, _tHum;
+  bool _heater, _humidifier, _systemOn, _wifi;
+  char _mode[16];
+
+  void drawDashboard(bool force = false);
+  void drawHeader();
+  void drawCard(bool isTemp, bool force = false);
+  void drawFooter();
+  void drawLogsView();
+
+  bool getTouch(uint16_t &x, uint16_t &y);
+  void handleTouch(uint16_t x, uint16_t y);
+};
+
+#endif // DISPLAY_MANAGER_H

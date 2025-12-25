@@ -1,4 +1,4 @@
-#include "WebServer.h"
+#include "WebSrv.h"
 
 WebServerManager::WebServerManager(NetworkManager *network, APIHandler *api)
     : network(network), api(api), server(WEB_SERVER_PORT), ws("/ws"),

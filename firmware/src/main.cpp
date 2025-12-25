@@ -9,7 +9,7 @@
 #include "MqttManager.h"
 #include "NetworkManager.h"
 #include "SafetyManager.h"
-#include "WebServer.h"
+#include "WebSrv.h"
 #include <Arduino.h>
 
 // Global component instances
@@ -160,6 +160,13 @@ void loop() {
 
   // 4. Update Web Server, MQTT & Display
   webServer.update(currentTemperature, currentHumidity);
+
+  // Feed real-time data to display
+  display.setData(currentTemperature, currentHumidity,
+                  control.getTemperatureSetpoint(),
+                  control.getHumiditySetpoint(), heaterOutput, humidifierOutput,
+                  systemOperational, network.isConnected(),
+                  control.getMode() == MODE_AUTO ? "auto" : "manual");
 
   // Update Display & Touch
   display.update();

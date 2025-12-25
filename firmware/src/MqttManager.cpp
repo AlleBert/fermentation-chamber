@@ -1,4 +1,7 @@
 #include "MqttManager.h"
+#include "DisplayManager.h"
+
+extern DisplayManager display;
 #include "ControlLogic.h"
 #include "HardwareManager.h"
 #include <ArduinoJson.h>
@@ -288,4 +291,7 @@ void MqttManager::publishLog(const char *level, const char *component,
   String topic = String("chamber/") + DEVICE_ID + "/log";
   _mqttClient.publish(topic.c_str(), buffer,
                       false); // NOT retained, it's a stream
+
+  // Also show on physical display
+  display.addLog(message, level);
 }

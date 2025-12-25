@@ -1,0 +1,259 @@
+#include "DisplayManager.h"
+#include "ControlLogic.h"
+#include <Arduino.h>
+#include <vector>
+
+struct LogEntry {
+  String msg;
+  String type;
+  String time;
+};
+
+// Storage per i log (globale al file o statico)
+static std::vector<LogEntry> systemLogs;
+
+DisplayManager::DisplayManager() : tft(TFT_eSPI()) {}
+
+void DisplayManager::begin() {
+  DEBUG_PRINTLN("Inizializzazione Display ILI9488...");
+  tft.init();
+  tft.setRotation(1); // Landscape
+
+  // Applicazione dati calibrazione ricevuti
+  uint16_t calData[5] = {313, 3587, 305, 3431, 7};
+  tft.setTouch(calData);
+
+  // Initial test
+  testRedScreen();
+
+  DEBUG_PRINTLN("Display e Touch inizializzati (Calibrati).");
+}
+
+void DisplayManager::calibrate() {
+  uint16_t calData[5];
+  tft.fillScreen(TFT_BLACK);
+  tft.setCursor(20, 20);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextSize(2);
+  tft.println("Calibrazione Touch...");
+  tft.setCursor(20, 50);
+  tft.setTextSize(1);
+  tft.println("Tocca i 4 angoli seguendo il mirino.");
+
+  tft.calibrateTouch(calData, TFT_WHITE, TFT_RED, 15);
+
+  DEBUG_PRINTLN("\n--- DATI CALIBRAZIONE TOUCH ---");
+  DEBUG_PRINT("Copia ed inviami questi 5 numeri: ");
+  for (uint8_t i = 0; i < 5; i++) {
+    DEBUG_PRINTF("%d, ", calData[i]);
+  }
+  DEBUG_PRINTLN("\n-------------------------------");
+
+  tft.fillScreen(TFT_BLACK);
+  tft.setCursor(20, 20);
+  tft.println("Calibrazione completata!");
+  delay(1000);
+}
+
+void DisplayManager::setData(float temp, float hum, float targetTemp,
+                             float targetHum, bool heater, bool humidifier,
+                             bool systemOn, bool wifi, const char *mode) {
+  bool force = (systemOn != _systemOn);
+
+  if (force) {
+    _systemOn = systemOn;
+    tft.fillScreen(CLR_ROSE_LIGHT);
+    drawDashboard(true);
+  }
+
+  bool updateTemp = (force || (int)temp != (int)_temp || targetTemp != _tTemp ||
+                     heater != _heater);
+  bool updateHum = (force || (int)hum != (int)_hum || targetHum != _tHum ||
+                    humidifier != _humidifier);
+  bool updateHeader = (force || wifi != _wifi);
+
+  _temp = temp;
+  _hum = hum;
+  _tTemp = targetTemp;
+  _tHum = targetHum;
+  _heater = heater;
+  _humidifier = humidifier;
+  _wifi = wifi;
+  strncpy(_mode, mode, sizeof(_mode) - 1);
+
+  if (currentView == DASHBOARD) {
+    if (updateHeader)
+      drawHeader();
+    if (updateTemp)
+      drawCard(true, force);
+    if (updateHum)
+      drawCard(false, force);
+  }
+}
+
+void DisplayManager::addLog(const char *msg, const char *type) {
+  LogEntry entry;
+  entry.msg = msg;
+  entry.type = type;
+  entry.time = String(millis() / 1000) + "s";
+  systemLogs.push_back(entry);
+  if (systemLogs.size() > 50)
+    systemLogs.erase(systemLogs.begin());
+
+  if (currentView == LOGS)
+    drawLogsView();
+}
+
+void DisplayManager::update() {
+  uint16_t x, y;
+  if (getTouch(x, y)) {
+    handleTouch(x, y);
+    delay(150);
+  }
+}
+
+void DisplayManager::drawDashboard(bool force) {
+  if (force) {
+    drawHeader();
+    drawFooter();
+  }
+  drawCard(true, force);
+  drawCard(false, force);
+}
+
+void DisplayManager::drawHeader() {
+  tft.fillRect(0, 0, 480, 45, CLR_ROSE_LIGHT);
+
+  tft.setFreeFont(&FreeSansBold9pt7b);
+  tft.setTextColor(CLR_GRAY_800);
+  tft.setCursor(15, 30);
+  tft.print("Climate Control");
+
+  uint16_t wifiCol = _wifi ? CLR_SUCCESS : CLR_GRAY_500;
+  tft.fillCircle(450, 25, 8, wifiCol);
+}
+
+void DisplayManager::drawCard(bool isTemp, bool force) {
+  int x = isTemp ? 12 : 246;
+  int y = 55;
+  int w = 222;
+  int h = 215;
+
+  if (force) {
+    tft.fillRoundRect(x + 2, y + 2, w, h, 14, CLR_ROSE);
+    tft.fillRoundRect(x, y, w, h, 14, CLR_CREAM);
+
+    tft.setFreeFont(&FreeSans9pt7b);
+    tft.setTextColor(CLR_GRAY_500);
+    tft.setCursor(x + 15, y + 25);
+    tft.print(isTemp ? "TEMPERATURE" : "HUMIDITY");
+  }
+
+  tft.fillRect(x + 10, y + 40, w - 20, 70, CLR_CREAM);
+
+  tft.setFreeFont(&FreeSansBold24pt7b);
+  tft.setTextColor(CLR_GRAY_800);
+  tft.setCursor(x + 25, y + 95);
+  tft.print(isTemp ? (int)_temp : (int)_hum);
+
+  tft.setFreeFont(&FreeSans12pt7b);
+  tft.setTextColor(CLR_GRAY_500);
+  tft.print(isTemp ? "  C" : "  %");
+
+  int sw = 160;
+  int sx = x + (w - sw) / 2;
+  int sy = y + 120;
+
+  if (force) {
+    tft.setTextColor(CLR_GRAY_500);
+    tft.setFreeFont(&FreeSans9pt7b);
+    tft.setCursor(x + 75, sy - 5);
+    tft.print("SETPOINT");
+
+    tft.fillRoundRect(sx, sy, sw, 35, 10, CLR_ROSE_LIGHT);
+    tft.drawRoundRect(sx, sy, sw, 35, 10, CLR_ROSE);
+  }
+
+  tft.fillRect(sx + 40, sy + 5, sw - 80, 25, CLR_ROSE_LIGHT);
+  tft.setFreeFont(&FreeSansBold12pt7b);
+  tft.setTextColor(CLR_SAND);
+  tft.setCursor(sx + 55, sy + 25);
+  tft.printf("%.1f", isTemp ? _tTemp : _tHum);
+
+  bool active = isTemp ? _heater : _humidifier;
+  tft.fillCircle(x + w - 30, y + 25, 10,
+                 active ? (isTemp ? CLR_ROSE : CLR_SAND) : CLR_GRAY_500);
+}
+
+void DisplayManager::drawFooter() {
+  tft.fillRect(0, 280, 480, 40, CLR_ROSE_LIGHT);
+
+  tft.fillRoundRect(140, 285, 90, 32, 16, TFT_WHITE);
+  tft.drawRoundRect(140, 285, 90, 32, 16, CLR_GRAY_500);
+  tft.setFreeFont(&FreeSansBold9pt7b);
+  tft.setTextColor(CLR_GRAY_800);
+  tft.setCursor(162, 307);
+  tft.print("LOGS");
+
+  tft.fillRoundRect(250, 285, 90, 32, 16, _systemOn ? CLR_SUCCESS : CLR_ERROR);
+  tft.setTextColor(TFT_WHITE);
+  tft.setCursor(278, 307);
+  tft.print(_systemOn ? "ON" : "OFF");
+}
+
+void DisplayManager::handleTouch(uint16_t x, uint16_t y) {
+  extern ControlLogic control;
+  extern bool systemOperational;
+
+  if (y > 175 && y < 210) {
+    if (x > 60 && x < 100)
+      control.setTemperatureSetpoint(control.getTemperatureSetpoint() - 0.5f);
+    if (x > 180 && x < 220)
+      control.setTemperatureSetpoint(control.getTemperatureSetpoint() + 0.5f);
+
+    if (x > 295 && x < 335)
+      control.setHumiditySetpoint(control.getHumiditySetpoint() - 1.0f);
+    if (x > 415 && x < 455)
+      control.setHumiditySetpoint(control.getHumiditySetpoint() + 1.0f);
+  }
+
+  if (x > 250 && x < 340 && y > 280) {
+    systemOperational = !systemOperational;
+    drawFooter();
+  }
+
+  if (x > 140 && x < 230 && y > 280) {
+    currentView = (currentView == DASHBOARD) ? LOGS : DASHBOARD;
+    tft.fillScreen(CLR_ROSE_LIGHT);
+    if (currentView == DASHBOARD)
+      drawDashboard(true);
+    else
+      drawLogsView();
+  }
+}
+
+void DisplayManager::drawLogsView() {
+  tft.setFreeFont(&FreeSansBold12pt7b);
+  tft.setTextColor(CLR_GRAY_800);
+  tft.setCursor(15, 35);
+  tft.print("System Logs");
+  tft.drawFastHLine(0, 45, 480, CLR_GRAY_500);
+
+  int ly = 70;
+  tft.setFreeFont(&FreeSans9pt7b);
+  for (auto &log : systemLogs) {
+    tft.setTextColor(log.type == "error" ? CLR_ERROR : CLR_GRAY_800);
+    tft.setCursor(10, ly);
+    tft.printf("[%s] %s", log.time.c_str(), log.msg.c_str());
+    ly += 20;
+    if (ly > 270)
+      break;
+  }
+  drawFooter();
+}
+
+void DisplayManager::testRedScreen() { tft.fillScreen(TFT_RED); }
+
+bool DisplayManager::getTouch(uint16_t &x, uint16_t &y) {
+  return tft.getTouch(&x, &y);
+}
