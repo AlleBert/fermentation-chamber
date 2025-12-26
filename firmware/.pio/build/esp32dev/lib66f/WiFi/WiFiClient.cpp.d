@@ -1,6 +1,6 @@
 .pio/build/esp32dev/lib66f/WiFi/WiFiClient.cpp.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/WiFi/src/WiFiClient.cpp \
- include/User_Setup_ILI9488.h \
+ include/User_Setup.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/WiFi/src/WiFiClient.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Arduino.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp_arduino_version.h \

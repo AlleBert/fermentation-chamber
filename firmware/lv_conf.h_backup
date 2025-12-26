@@ -688,9 +688,11 @@
 #define LV_CONF_SKIP
 #endif
 
-/*Set a non-default name for the `lv_conf.h` include guard*/
-#ifdef LV_CONF_INCLUDE_SIMPLE
-#define LV_CONF_H_INCLUDE_SIMPLE
-#endif
+#define LV_USE_DRAW_SW_ASM 0
+#define LV_USE_DRAW_SW_ASM_HELIUM 0
+#define LV_USE_DRAW_SW_ASM_NEON 0
+#define LV_DRAW_SW 1
+#define LV_DRAW_SW_ASM 0
+#define LV_DRAW_SW_HELIUM 0
 
 #endif /*LV_CONF_H*/

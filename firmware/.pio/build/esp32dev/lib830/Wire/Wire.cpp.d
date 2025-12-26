@@ -1,6 +1,6 @@
 .pio/build/esp32dev/lib830/Wire/Wire.cpp.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/Wire/src/Wire.cpp \
- include/User_Setup_ILI9488.h \
+ include/User_Setup.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp32-hal-i2c.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/esp_common/include/esp_err.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/esp_common/include/esp_compiler.h \

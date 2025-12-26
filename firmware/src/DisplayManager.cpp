@@ -1,14 +1,25 @@
-// FORZA INCLUSIONE DI lv_conf.h
-#ifndef LV_CONF_H
-#define LV_CONF_H
-#endif
-
 #define LV_CONF_INCLUDE_SIMPLE 1
 #include "DisplayManager.h"
 #include "ControlLogic.h"
-#include "lv_conf.h"
 #include <Arduino.h>
 #include <time.h>
+
+extern "C" {
+LV_FONT_DECLARE(lv_font_montserrat_8);
+LV_FONT_DECLARE(lv_font_montserrat_10);
+LV_FONT_DECLARE(lv_font_montserrat_12);
+LV_FONT_DECLARE(lv_font_montserrat_14);
+LV_FONT_DECLARE(lv_font_montserrat_18);
+LV_FONT_DECLARE(lv_font_montserrat_48);
+}
+
+// Alias locali
+#define FONT_8 &lv_font_montserrat_8
+#define FONT_10 &lv_font_montserrat_10
+#define FONT_12 &lv_font_montserrat_12
+#define FONT_14 &lv_font_montserrat_14
+#define FONT_18 &lv_font_montserrat_18
+#define FONT_48 &lv_font_montserrat_48
 
 // Dichiarazioni delle variabili statiche
 lv_display_t *DisplayManager::disp = nullptr;
@@ -171,7 +182,7 @@ void DisplayManager::addLog(const char *msg, const char *type) {
   snprintf(time_str, sizeof(time_str), "%lus", millis() / 1000);
   lv_label_set_text(log_time, time_str);
   lv_obj_set_style_text_color(log_time, COLOR_GRAY_400, 0);
-  lv_obj_set_style_text_font(log_time, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(log_time, &lv_font_montserrat_10, 0);
   lv_obj_set_style_min_width(log_time, 45, 0);
 
   // Messaggio
@@ -179,16 +190,7 @@ void DisplayManager::addLog(const char *msg, const char *type) {
   lv_label_set_text(log_msg, msg);
 
   // Colore in base al tipo
-  if (strcmp(type, "warn") == 0) {
-    lv_obj_set_style_text_color(log_msg, COLOR_ROSE, 0);
-    lv_obj_set_style_text_font(log_msg, &lv_font_montserrat_14, 0);
-  } else if (strcmp(type, "error") == 0) {
-    lv_obj_set_style_text_color(log_msg, COLOR_ERROR, 0);
-    lv_obj_set_style_text_font(log_msg, &lv_font_montserrat_14, 0);
-  } else {
-    lv_obj_set_style_text_color(log_msg, COLOR_SAND_DARK, 0);
-    lv_obj_set_style_text_font(log_msg, &lv_font_montserrat_14, 0);
-  }
+  lv_obj_set_style_text_font(log_msg, &lv_font_montserrat_12, 0);
 
   // Scroll automatico
   lv_obj_scroll_to_view(log_item, LV_ANIM_ON);
@@ -218,6 +220,9 @@ void DisplayManager::init_styles() {
   lv_style_set_shadow_opa(&style_glass_bg, LV_OPA_20);
   lv_style_set_shadow_width(&style_glass_bg, 10);
   lv_style_set_shadow_ofs_y(&style_glass_bg, 5);
+  lv_style_init(&style_setpoint_value);
+  lv_style_set_text_color(&style_setpoint_value, COLOR_SAND_DARK);
+  lv_style_set_text_font(&style_setpoint_value, &lv_font_montserrat_14);
 
   // Stile glass border
   lv_style_init(&style_glass_border);
@@ -253,12 +258,12 @@ void DisplayManager::init_styles() {
   // Stile valore grande
   lv_style_init(&style_value_large);
   lv_style_set_text_color(&style_value_large, COLOR_GRAY_800);
-  lv_style_set_text_font(&style_value_large, &lv_font_montserrat_14);
+  lv_style_set_text_font(&style_value_large, &lv_font_montserrat_48);
 
   // Stile unità
   lv_style_init(&style_unit);
   lv_style_set_text_color(&style_unit, COLOR_GRAY_500);
-  lv_style_set_text_font(&style_unit, &lv_font_montserrat_14);
+  lv_style_set_text_font(&style_unit, &lv_font_montserrat_18);
 
   // Stile log item
   lv_style_init(&style_log_item);
@@ -328,13 +333,13 @@ void DisplayManager::create_header(lv_obj_t *parent) {
   clock_time = lv_label_create(time_container);
   lv_label_set_text(clock_time, "12:30");
   lv_obj_set_style_text_color(clock_time, COLOR_GRAY_800, 0);
-  lv_obj_set_style_text_font(clock_time, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(clock_time, &lv_font_montserrat_10, 0);
 
   // Data
   clock_date = lv_label_create(time_container);
   lv_label_set_text(clock_date, "18/12");
   lv_obj_set_style_text_color(clock_date, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(clock_date, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(clock_date, &lv_font_montserrat_8, 0);
 }
 
 ControlCard DisplayManager::create_control_card(lv_obj_t *parent,
@@ -369,7 +374,7 @@ ControlCard DisplayManager::create_control_card(lv_obj_t *parent,
   card.label = lv_label_create(card_header);
   lv_label_set_text(card.label, title);
   lv_obj_set_style_text_color(card.label, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(card.label, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(card.label, &lv_font_montserrat_12, 0);
   lv_obj_set_style_text_letter_space(card.label, 1, 0);
 
   // Toggle power button
@@ -411,7 +416,7 @@ ControlCard DisplayManager::create_control_card(lv_obj_t *parent,
   lv_obj_t *setpoint_label = lv_label_create(card.card);
   lv_label_set_text(setpoint_label, "SETPOINT");
   lv_obj_set_style_text_color(setpoint_label, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(setpoint_label, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(setpoint_label, &lv_font_montserrat_10, 0);
   lv_obj_set_style_text_opa(setpoint_label, LV_OPA_80, 0);
   lv_obj_align(setpoint_label, LV_ALIGN_TOP_MID, 0, 125);
 
@@ -448,7 +453,7 @@ ControlCard DisplayManager::create_control_card(lv_obj_t *parent,
   lv_label_set_text(card.setpoint_value,
                     (strcmp(type, "temp") == 0) ? "25.0°" : "65%");
   lv_obj_set_style_text_color(card.setpoint_value, COLOR_SAND_DARK, 0);
-  lv_obj_set_style_text_font(card.setpoint_value, &lv_font_montserrat_14, 0);
+  lv_obj_add_style(card.setpoint_value, &style_setpoint_value, 0);
   lv_obj_set_style_min_width(card.setpoint_value, 48, 0);
 
   // Pulsante più
@@ -488,7 +493,7 @@ ControlCard DisplayManager::create_control_card(lv_obj_t *parent,
   lv_label_set_text(card.mode_text,
                     (strcmp(type, "temp") == 0) ? "HEAT" : "HUMID");
   lv_obj_set_style_text_color(card.mode_text, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(card.mode_text, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(card.mode_text, &lv_font_montserrat_10, 0);
 
   return card;
 }
@@ -535,7 +540,7 @@ void DisplayManager::create_footer(lv_obj_t *parent) {
   lv_obj_t *logs_label = lv_label_create(logs_container);
   lv_label_set_text(logs_label, "LOGS");
   lv_obj_set_style_text_color(logs_label, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(logs_label, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(logs_label, &lv_font_montserrat_10, 0);
   lv_obj_set_style_text_letter_space(logs_label, 1, 0);
 
   lv_obj_add_event(btn_logs, toggle_view_cb, LV_EVENT_CLICKED,
@@ -567,7 +572,7 @@ void DisplayManager::create_footer(lv_obj_t *parent) {
   standby_label = lv_label_create(standby_container);
   lv_label_set_text(standby_label, "OFF");
   lv_obj_set_style_text_color(standby_label, COLOR_WHITE, 0);
-  lv_obj_set_style_text_font(standby_label, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(standby_label, &lv_font_montserrat_10, 0);
   lv_obj_set_style_text_letter_space(standby_label, 1, 0);
 
   lv_obj_add_event(standby_btn, toggle_global_standby_cb, LV_EVENT_CLICKED,

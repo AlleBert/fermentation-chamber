@@ -18,6 +18,9 @@
 
 #define TOUCH_XPT2046 // Abilita supporto touch XPT2046
 
+#define TFT_WIDTH 320
+#define TFT_HEIGHT 480
+
 // Fonts
 #define LOAD_GLCD
 #define LOAD_FONT2
@@ -27,9 +30,18 @@
 #define LOAD_FONT8
 #define LOAD_GFXFF
 
-#define SMOOTH_FONT
+// #define SMOOTH_FONT
 
 // SPI Frequencies
 #define SPI_FREQUENCY 27000000
 #define SPI_READ_FREQUENCY 20000000
 #define SPI_TOUCH_FREQUENCY 2500000
+
+// --- Disable SPIFFS usage in TFT_eSPI (ESP32 core 3.x fix)
+#define DISABLE_ALL_LIBRARY_WARNINGS
+// #define TFT_NO_SPIFFS
+
+// Disabilita tutto il codice assembly LVGL per ESP32
+#define LV_USE_DRAW_SW_ASM 0
+#define LV_USE_DRAW_SW_ASM_HELIUM 0
+#define LV_USE_DRAW_SW_ASM_NEON 0

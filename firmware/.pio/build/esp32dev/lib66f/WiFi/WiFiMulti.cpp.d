@@ -1,6 +1,6 @@
 .pio/build/esp32dev/lib66f/WiFi/WiFiMulti.cpp.o: \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/WiFi/src/WiFiMulti.cpp \
- include/User_Setup_ILI9488.h \
+ include/User_Setup.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/WiFi/src/WiFiMulti.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/libraries/WiFi/src/WiFi.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Print.h \

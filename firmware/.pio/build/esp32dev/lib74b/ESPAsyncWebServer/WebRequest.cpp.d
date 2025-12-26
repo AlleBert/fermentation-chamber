@@ -1,6 +1,6 @@
 .pio/build/esp32dev/lib74b/ESPAsyncWebServer/WebRequest.cpp.o: \
  .pio/libdeps/esp32dev/ESPAsyncWebServer/src/WebRequest.cpp \
- include/User_Setup_ILI9488.h \
+ include/User_Setup.h \
  .pio/libdeps/esp32dev/ESPAsyncWebServer/src/ESPAsyncWebServer.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Arduino.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp_arduino_version.h \

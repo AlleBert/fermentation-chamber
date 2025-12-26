@@ -1,6 +1,6 @@
 .pio/build/esp32dev/lib60f/Adafruit\ BusIO/Adafruit_GenericDevice.cpp.o: \
  .pio/libdeps/esp32dev/Adafruit\ BusIO/Adafruit_GenericDevice.cpp \
- include/User_Setup_ILI9488.h \
+ include/User_Setup.h \
  .pio/libdeps/esp32dev/Adafruit\ BusIO/Adafruit_GenericDevice.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/Arduino.h \
  C:/Users/aless/.platformio/packages/framework-arduinoespressif32/cores/esp32/esp_arduino_version.h \
