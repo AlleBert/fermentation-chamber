@@ -18,8 +18,8 @@
 
 #define TOUCH_XPT2046 // Abilita supporto touch XPT2046
 
-#define TFT_WIDTH 480
-#define TFT_HEIGHT 320
+// #define TFT_WIDTH 480
+// #define TFT_HEIGHT 320
 
 // Fonts
 #define LOAD_GLCD

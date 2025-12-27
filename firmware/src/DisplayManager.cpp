@@ -1,878 +1,539 @@
-#define LV_CONF_INCLUDE_SIMPLE 1
 #include "DisplayManager.h"
 #include "ControlLogic.h"
+#include "Icons.h" // Include delle icone XBM e vettoriali
 #include <Arduino.h>
+#include <vector>
+
+// Struttura per i log
+struct LogEntry {
+  String msg;
+  String type;
+  String time;
+};
+
+// Storage per i log
+static std::vector<LogEntry> systemLogs;
+
+// Colori personalizzati basati sul prototipo (RGB565 Calcolati)
+#define CLR_ROSE 0xD473       // #D48C9E
+#define CLR_ROSE_LIGHT 0xF7BE // #FCEFF2
+#define CLR_SAND 0xB44D       // #B08968
+#define CLR_SAND_DARK 0x938A  // #967253
+#define CLR_CREAM 0xFFDF      // #FDFBF7
+#define CLR_GRAY_800 0x1946   // #1F2937
+#define CLR_GRAY_500 0x6B8F   // #6B7280
+#define CLR_GRAY_400 0x9D15   // #9CA3AF
+#define CLR_SUCCESS 0x15D0    // #10B981
+#define CLR_ERROR 0xEA28      // #EF4444
+#define CLR_WHITE 0xFFFF
+#define CLR_BLACK 0x0000
+#define CLR_GLASS_BG 0xFFFF
+#define CLR_GLASS_BORDER 0xFFFF
+
 #include <time.h>
 
-extern "C" {
-LV_FONT_DECLARE(lv_font_montserrat_8);
-LV_FONT_DECLARE(lv_font_montserrat_10);
-LV_FONT_DECLARE(lv_font_montserrat_12);
-LV_FONT_DECLARE(lv_font_montserrat_14);
-LV_FONT_DECLARE(lv_font_montserrat_18);
-LV_FONT_DECLARE(lv_font_montserrat_48);
-}
+static unsigned long _lastMinuteUpdate = 0;
 
-// Alias locali
-#define FONT_8 &lv_font_montserrat_8
-#define FONT_10 &lv_font_montserrat_10
-#define FONT_12 &lv_font_montserrat_12
-#define FONT_14 &lv_font_montserrat_14
-#define FONT_18 &lv_font_montserrat_18
-#define FONT_48 &lv_font_montserrat_48
-
-// Dichiarazioni delle variabili statiche
-lv_display_t *DisplayManager::disp = nullptr;
-lv_indev_t *DisplayManager::touch_indev = nullptr;
-lv_color_t *DisplayManager::buf1 = nullptr;
-lv_color_t *DisplayManager::buf2 = nullptr;
-
-DisplayManager::DisplayManager() : tft(TFT_eSPI()), initialized(false) {
-  // Inizializza stato UI
-  ui_state.systemOn = false;
-  ui_state.wifiConnected = false;
-  ui_state.temp = {false, 24.5f, 25.0f, false};
-  ui_state.hum = {false, 60.0f, 65.0f, false};
-}
-
-// Driver di flush per LVGL 9.x
-void DisplayManager::disp_flush(lv_display_t *disp, const lv_area_t *area,
-                                uint8_t *px_map) {
-  uint32_t w = (area->x2 - area->x1 + 1);
-  uint32_t h = (area->y2 - area->y1 + 1);
-
-  display.tft.startWrite();
-  display.tft.setAddrWindow(area->x1, area->y1, w, h);
-
-  // Usa pushColors invece di pushPixelsDMA
-  display.tft.pushColors((uint16_t *)px_map, w * h, true);
-
-  display.tft.endWrite();
-
-  // Notifica LVGL che il flush è completo
-  lv_display_flush_ready(disp);
-}
-
-// Driver di lettura touch per LVGL 9.x
-void DisplayManager::touchpad_read(lv_indev_t *indev, lv_indev_data_t *data) {
-  uint16_t touchX, touchY;
-  bool touched = display.tft.getTouch(&touchX, &touchY, 600);
-
-  if (!touched) {
-    data->state = LV_INDEV_STATE_RELEASED;
-  } else {
-    data->state = LV_INDEV_STATE_PRESSED;
-    data->point.x = touchX;
-    data->point.y = touchY;
-  }
-}
+DisplayManager::DisplayManager() : tft(TFT_eSPI()) {}
 
 void DisplayManager::begin() {
-  DEBUG_PRINTLN("Inizializzazione LVGL 9.x...");
-
-  // Inizializza TFT
+  DEBUG_PRINTLN("Inizializzazione Display ILI9844...");
   tft.init();
-  tft.setRotation(1);
+  tft.setRotation(1); // Landscape 480x320
 
-  // Calibrazione touch
+  // Touch calibration (dati già calcolati)
   uint16_t calData[5] = {313, 3587, 305, 3431, 7};
   tft.setTouch(calData);
 
-  // Inizializza LVGL
-  lv_init();
+  // Imposta font di base
+  tft.setTextFont(1);
 
-  // Inizializza buffer di rendering
-  if (!buf1) {
-    buf1 = new lv_color_t[buffer_size];
-    if (!buf1) {
-      DEBUG_PRINTLN("ERRORE: Fallita allocazione buf1!");
-      return;
-    }
-  }
-
-  if (!buf2) {
-    buf2 = new lv_color_t[buffer_size];
-    if (!buf2) {
-      DEBUG_PRINTLN("ERRORE: Fallita allocazione buf2!");
-      delete[] buf1;
-      buf1 = nullptr;
-      return;
-    }
-  }
-
-  // Crea display LVGL 9.x
-  disp = lv_display_create(DISP_WIDTH, DISP_HEIGHT);
-  lv_display_set_flush_cb(disp, disp_flush);
-  lv_display_set_buffers(disp, buf1, buf2, buffer_size * sizeof(lv_color_t),
-                         LV_DISPLAY_RENDER_MODE_PARTIAL);
-
-  // Crea dispositivo input touch
-  touch_indev = lv_indev_create();
-  lv_indev_set_type(touch_indev, LV_INDEV_TYPE_POINTER);
-  lv_indev_set_read_cb(touch_indev, touchpad_read);
-
-  // Inizializza stili
-  init_styles();
-
-  // Setup UI
-  setup_ui();
-  update_display();
-
-  initialized = true;
-  DEBUG_PRINTLN("LVGL 9.x pronto.");
-}
-
-void DisplayManager::update() {
-  if (!initialized)
-    return;
-
-  static uint32_t last_clock_update = 0;
-  uint32_t now = millis();
-
-  // Aggiorna orologio ogni secondo
-  if (now - last_clock_update > 1000) {
-    last_clock_update = now;
-    update_clock();
-  }
-
-  // Gestione LVGL
-  lv_timer_handler();
+  DEBUG_PRINTLN("Display e Touch inizializzati.");
 }
 
 void DisplayManager::setData(float temp, float hum, float targetTemp,
                              float targetHum, bool heater, bool humidifier,
                              bool systemOn, bool wifi, const char *mode) {
-  if (!initialized)
-    return;
+  // Aggiorna solo se necessario per performance
+  bool forceRedraw = (systemOn != _systemOn || strcmp(mode, _mode) != 0);
 
-  ui_state.systemOn = systemOn;
-  ui_state.wifiConnected = wifi;
+  if (forceRedraw) {
+    _systemOn = systemOn;
+    strncpy(_mode, mode, sizeof(_mode) - 1);
+    drawDashboard(true);
+  }
 
-  ui_state.temp.current = temp;
-  ui_state.temp.setpoint = targetTemp;
-  ui_state.temp.active = heater;
-  ui_state.temp.enabled = (targetTemp > 0 && systemOn);
+  // Controlla cambiamenti significativi
+  bool tempChanged = (abs(temp - _temp) >= 0.1) || (targetTemp != _tTemp) ||
+                     (heater != _heater);
+  bool humChanged = (abs(hum - _hum) >= 0.5) || (targetHum != _tHum) ||
+                    (humidifier != _humidifier);
+  bool wifiChanged = (wifi != _wifi);
 
-  ui_state.hum.current = hum;
-  ui_state.hum.setpoint = targetHum;
-  ui_state.hum.active = humidifier;
-  ui_state.hum.enabled = (targetHum > 0 && systemOn);
+  if (tempChanged || humChanged || wifiChanged) {
+    _temp = temp;
+    _hum = hum;
+    _tTemp = targetTemp;
+    _tHum = targetHum;
+    _heater = heater;
+    _humidifier = humidifier;
+    _wifi = wifi;
 
-  update_display();
+    if (currentView == DASHBOARD) {
+      if (wifiChanged)
+        drawHeader();
+      if (tempChanged)
+        drawCard(true, false);
+      if (humChanged)
+        drawCard(false, false);
+    }
+  }
 }
 
 void DisplayManager::addLog(const char *msg, const char *type) {
-  if (!initialized || !logs_list)
-    return;
+  // Crea nuovo log entry
+  LogEntry entry;
+  entry.msg = msg;
+  entry.type = type;
 
-  // Crea elemento log
-  lv_obj_t *log_item = lv_obj_create(logs_list);
-  lv_obj_set_size(log_item, 440, 30);
-  lv_obj_remove_flag(log_item, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_style(log_item, &style_log_item, 0);
-  lv_obj_set_flex_flow(log_item, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(log_item, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
-                        LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_all(log_item, 0, 0);
-  lv_obj_set_style_pad_column(log_item, 8, 0);
+  // Formatta il tempo in secondi da accensione
+  unsigned long seconds = millis() / 1000;
+  entry.time = String(seconds) + "s";
 
-  // Timestamp
-  lv_obj_t *log_time = lv_label_create(log_item);
-  char time_str[10];
-  snprintf(time_str, sizeof(time_str), "%lus", millis() / 1000);
-  lv_label_set_text(log_time, time_str);
-  lv_obj_set_style_text_color(log_time, COLOR_GRAY_400, 0);
-  lv_obj_set_style_text_font(log_time, &lv_font_montserrat_10, 0);
-  lv_obj_set_style_min_width(log_time, 45, 0);
+  // Aggiungi e mantieni max 50 log
+  systemLogs.push_back(entry);
+  if (systemLogs.size() > 50) {
+    systemLogs.erase(systemLogs.begin());
+  }
 
-  // Messaggio
-  lv_obj_t *log_msg = lv_label_create(log_item);
-  lv_label_set_text(log_msg, msg);
-
-  // Colore in base al tipo
-  lv_obj_set_style_text_font(log_msg, &lv_font_montserrat_12, 0);
-
-  // Scroll automatico
-  lv_obj_scroll_to_view(log_item, LV_ANIM_ON);
-
-  // Limita numero di log
-  if (lv_obj_get_child_cnt(logs_list) > 20) {
-    lv_obj_del(lv_obj_get_child(logs_list, 0));
+  // Aggiorna vista se attiva
+  if (currentView == LOGS) {
+    drawLogsView();
   }
 }
 
-void DisplayManager::clearLogs() {
-  if (!initialized || !logs_list)
+void DisplayManager::update() {
+  uint16_t x, y;
+
+  // Aggiorna orologio  // L'aggiornamento dell'ora avviene ora dinamicamente in
+  // drawHeader()
+  if (millis() - _lastMinuteUpdate > 60000) {
+    _lastMinuteUpdate = millis();
+    drawHeader();
+  }
+
+  if (getTouch(x, y)) {
+    handleTouch(x, y);
+    delay(150); // Debounce
+  }
+}
+
+// ========== FUNZIONI DI DISEGNO ==========
+
+void DisplayManager::drawDashboard(bool force) {
+  if (force) {
+    // Sfondo principale
+    tft.fillScreen(CLR_ROSE_LIGHT);
+
+    drawHeader();
+    drawFooter();
+  }
+
+  drawCard(true, force);
+  drawCard(false, force);
+}
+
+void DisplayManager::drawHeader() {
+  // Aumentiamo l'altezza dell'header a 45px per ospitare due righe
+  int headerH = 45;
+  tft.fillRect(0, 0, 480, headerH, CLR_ROSE_LIGHT);
+
+  // Titolo "Climate Control" - Più elegante
+  tft.setFreeFont(&FreeSansBold9pt7b);
+  tft.setTextColor(CLR_GRAY_800);
+  tft.setCursor(12, 28);
+  tft.print("Climate Control");
+
+  // --- SEZIONE DATA E ORA REALI (Destra) ---
+  int rightMargin = 45; // Spazio per icona WiFi
+
+  time_t now;
+  struct tm timeinfo;
+  time(&now);
+  localtime_r(&now, &timeinfo);
+
+  // Data (Riga superiore - dd/MM/yyyy)
+  tft.setFreeFont(&FreeSans9pt7b);
+  tft.setTextColor(CLR_GRAY_500);
+
+  char dateStr[16];
+  strftime(dateStr, sizeof(dateStr), "%d/%m/%Y", &timeinfo);
+  int dateW = tft.textWidth(dateStr);
+  tft.setCursor(480 - rightMargin - dateW - 10, 20);
+  tft.print(dateStr);
+
+  // Orologio (Riga inferiore - Più grande e Bold)
+  tft.setTextColor(CLR_GRAY_800);
+  tft.setFreeFont(&FreeSansBold12pt7b);
+
+  char timeStr[9];
+  strftime(timeStr, sizeof(timeStr), "%H:%M", &timeinfo);
+  int timeW = tft.textWidth(timeStr);
+  tft.setCursor(480 - rightMargin - timeW - 10, 40);
+  tft.print(timeStr);
+
+  // Icona WiFi (Bitmap) posizionata centralmente rispetto all'header più alto
+  drawWiFiIcon(448, (headerH / 2) - 12, _wifi);
+}
+
+void DisplayManager::drawWiFiIcon(int x, int y, bool connected) {
+  uint16_t color = connected ? CLR_SUCCESS : CLR_ERROR;
+
+  if (connected) {
+    tft.drawXBitmap(x, y, icon_wifi_connected_bits, 24, 24, color);
+  } else {
+    tft.drawXBitmap(x, y, icon_wifi_disconnected_bits, 24, 24, color);
+  }
+}
+
+void DisplayManager::drawCard(bool isTemp, bool force) {
+  int x = isTemp ? 12 : 246; // Due card affiancate con gap
+  int y = 30;                // Sotto l'header
+  int w = 222;               // Larghezza card
+  int h = 215;               // Altezza card
+
+  // Disegna sfondo card se forzato
+  if (force) {
+    // Card con effetto glass (simulato)
+    tft.fillRoundRect(x, y, w, h, 14, CLR_CREAM);
+    tft.drawRoundRect(x, y, w, h, 14, CLR_WHITE);
+
+    // Etichetta sensore (Header Card)
+    tft.setFreeFont(&FreeSans9pt7b);
+    tft.setTextColor(CLR_GRAY_500);
+    // Disegna icona piccola nell'header della card
+    if (isTemp) {
+      tft.drawXBitmap(x + 12, y + 12, icon_fire_bits, 16, 16, CLR_ROSE);
+    } else {
+      tft.drawXBitmap(x + 12, y + 12, icon_drop_bits, 16, 16, CLR_SAND);
+    }
+    tft.setCursor(x + 35, y + 24);
+    tft.print(isTemp ? "TEMPERATURE" : "HUMIDITY");
+  }
+
+  // === MAIN VALUE SECTION ===
+  // Pulisci area valore (più ampia per evitare flickering sui decimali)
+  tft.fillRect(x + 10, y + 50, w - 20, 60, CLR_CREAM);
+
+  tft.setFreeFont(&FreeSansBold24pt7b);
+  tft.setTextColor(CLR_GRAY_800);
+
+  String valStr;
+  if (isTemp) {
+    char buf[10];
+    sprintf(buf, "%.1f", _temp); // 1 Decimale per Temp
+    valStr = String(buf);
+  } else {
+    valStr = String((int)_hum); // Intero per Umidità
+  }
+
+  int valW = tft.textWidth(valStr);
+  int centerX = x + (w / 2);
+
+  // Posiziona cursore per centrare (approssimativo)
+  tft.setCursor(centerX - (valW / 2) - 10, y + 100);
+  tft.print(valStr);
+
+  // Simbolo unità
+  tft.setFreeFont(&FreeSans12pt7b);
+  tft.setTextColor(CLR_GRAY_500);
+  tft.print(isTemp ? " C" : " %");
+
+  // === CONTROL FOOTER SECTION ===
+  int footerY =
+      y + 155; // Abbassiamo un po' per usare meglio lo spazio verticale
+
+  // Pulisci area footer
+  tft.fillRect(x + 10, footerY - 5, w - 20, 60, CLR_CREAM);
+
+  // Bottoni - e + (Disegno grafico)
+  int btnY = footerY;
+  int btnSize = 42; // Ingrandito da 30 a 42
+  int minusX = x + 15;
+  int plusX = x + w - 15 - btnSize;
+
+  // Bottone Meno [-]
+  tft.fillRoundRect(minusX, btnY, btnSize, btnSize, 8, CLR_ROSE_LIGHT);
+  tft.drawRoundRect(minusX, btnY, btnSize, btnSize, 8, CLR_ROSE);
+  tft.setTextColor(CLR_ROSE);
+  tft.setFreeFont(&FreeSansBold12pt7b);
+
+  int minusW = tft.textWidth("-");
+  tft.setCursor(minusX + (btnSize - minusW) / 2, btnY + (btnSize / 2) + 8);
+  tft.print("-");
+
+  // Bottone Più [+]
+  tft.fillRoundRect(plusX, btnY, btnSize, btnSize, 8, CLR_ROSE_LIGHT);
+  tft.drawRoundRect(plusX, btnY, btnSize, btnSize, 8, CLR_ROSE);
+  tft.setTextColor(CLR_ROSE);
+
+  int plusW = tft.textWidth("+");
+  tft.setCursor(plusX + (btnSize - plusW) / 2, btnY + (btnSize / 2) + 9);
+  tft.print("+");
+
+  // Valore Target (Centrale)
+  tft.setTextColor(CLR_SAND_DARK);
+  tft.setFreeFont(&FreeSansBold12pt7b);
+
+  String targetVal;
+  if (isTemp) {
+    char buf[10];
+    sprintf(buf, "%.1f", _tTemp); // Decimale anche qui
+    targetVal = String(buf);
+  } else {
+    targetVal = String((int)_tHum);
+  }
+
+  // Scritta "Target" piccola sopra il valore
+  tft.setFreeFont(&FreeSans9pt7b);
+  int targetLabelW = tft.textWidth("Target");
+  tft.setCursor(centerX - (targetLabelW / 2), btnY + 12);
+  tft.print("Target");
+
+  // Valore target sotto la label
+  tft.setFreeFont(&FreeSansBold12pt7b);
+  int targetW = tft.textWidth(targetVal);
+  tft.setCursor(centerX - (targetW / 2), btnY + 35);
+  tft.print(targetVal);
+
+  // === INDICATORE STATO ===
+  // (Angolo in alto a destra, come prima ma più pulito)
+  int indicatorX = x + w - 25;
+  int indicatorY = y + 20;
+
+  // Pulisci
+  tft.fillCircle(indicatorX, indicatorY, 12, CLR_CREAM);
+
+  bool active = isTemp ? _heater : _humidifier;
+
+  if (_systemOn && active) {
+    if (isTemp) {
+      tft.drawXBitmap(indicatorX - 8, indicatorY - 8, icon_fire_bits, 16, 16,
+                      CLR_ROSE);
+    } else {
+      tft.drawXBitmap(indicatorX - 8, indicatorY - 8, icon_drop_bits, 16, 16,
+                      CLR_SAND);
+    }
+  } else {
+    // Standby dot
+    tft.fillCircle(indicatorX, indicatorY, 3, CLR_GRAY_400);
+  }
+}
+
+void DisplayManager::drawFooter() {
+  // Footer area (0,280 -> 480,320)
+  tft.fillRect(0, 280, 480, 40, CLR_ROSE_LIGHT);
+
+  int buttonY = 285;
+  int buttonH = 32;
+
+  // Pulsante LOGS
+  int logsX = 140;
+  int logsW = 90;
+
+  tft.fillRoundRect(logsX, buttonY, logsW, buttonH, 16, CLR_WHITE);
+  tft.drawRoundRect(logsX, buttonY, logsW, buttonH, 16, CLR_GRAY_500);
+
+  tft.setFreeFont(&FreeSansBold9pt7b);
+  tft.setTextColor(CLR_GRAY_800);
+  tft.setCursor(logsX + 22, buttonY + 22);
+  tft.print("LOGS");
+
+  // Pulsante ON/OFF
+  int powerX = 250;
+  int powerW = 90;
+
+  uint16_t powerColor = _systemOn ? CLR_SUCCESS : CLR_ERROR;
+  tft.fillRoundRect(powerX, buttonY, powerW, buttonH, 16, powerColor);
+
+  tft.setTextColor(CLR_WHITE);
+
+  // Rimosso l'uso di icon_power_bits per pulizia
+  tft.setCursor(powerX + 30, buttonY + 22);
+  tft.print(_systemOn ? "ON" : "OFF");
+}
+
+void DisplayManager::handleTouch(uint16_t x, uint16_t y) {
+  extern ControlLogic control;
+  extern bool systemOperational;
+
+  // Debug
+  DEBUG_PRINTF("Touch: %d, %d\n", x, y);
+
+  // Se siamo nella vista LOGS, gestisci solo il back button
+  if (currentView == LOGS) {
+    if (x < 80 && y < 40) {
+      currentView = DASHBOARD;
+      drawDashboard(true);
+    }
     return;
-  lv_obj_clean(logs_list);
+  }
+
+  // Controlli setpoint (area footer della card)
+  // Visual Button Y: ~185-227. Touch Y range: 170-240
+  if (y > 170 && y < 240) {
+
+    // --- TEMPERATURA ---
+    // Minus (Visual: 15-57) -> Touch: 10-80
+    if (x > 10 && x < 80) {
+      control.setTemperatureSetpoint(control.getTemperatureSetpoint() - 0.5f);
+      addLog("Temp setpoint -0.5C", "info");
+      drawCard(true, false); // Ridisegna per aggiornare target
+    }
+    // Plus (Visual: 177-219) -> Touch: 160-230
+    if (x > 160 && x < 230) {
+      control.setTemperatureSetpoint(control.getTemperatureSetpoint() + 0.5f);
+      addLog("Temp setpoint +0.5C", "info");
+      drawCard(true, false);
+    }
+
+    // --- UMIDITÀ ---
+    // x per umidità traslato di 234px
+    // Minus (Visual: 246+15=261 to 303) -> Touch: 250-320
+    if (x > 250 && x < 320) {
+      control.setHumiditySetpoint(control.getHumiditySetpoint() - 1.0f);
+      addLog("Hum setpoint -1%", "info");
+      drawCard(false, false);
+    }
+    // Plus (Visual: 246+177=423 to 465) -> Touch: 410-475
+    if (x > 410 && x < 475) {
+      control.setHumiditySetpoint(control.getHumiditySetpoint() + 1.0f);
+      addLog("Hum setpoint +1%", "info");
+      drawCard(false, false);
+    }
+  }
+
+  // Pulsante ON/OFF (footer)
+  if (x > 250 && x < 340 && y > 280 && y < 320) {
+    systemOperational = !systemOperational;
+    addLog(systemOperational ? "System ON" : "System OFF", "info");
+    drawFooter();
+  }
+
+  // Pulsante LOGS (footer)
+  if (x > 140 && x < 230 && y > 280 && y < 320) {
+    currentView = LOGS;
+    drawLogsView();
+  }
+
+  // Toggle WiFi (icona nell'header)
+  if (x > 450 && x < 470 && y > 5 && y < 25) {
+    _wifi = !_wifi;
+    drawWiFiIcon(460, 12, _wifi);
+    addLog(_wifi ? "WiFi connected" : "WiFi disconnected", "info");
+  }
 }
 
-void DisplayManager::init_styles() {
-  // Stile glass background
-  lv_style_init(&style_glass_bg);
-  lv_style_set_bg_color(&style_glass_bg, COLOR_WHITE);
-  lv_style_set_bg_opa(&style_glass_bg, LV_OPA_60);
-  lv_style_set_border_color(&style_glass_bg, COLOR_WHITE);
-  lv_style_set_border_opa(&style_glass_bg, LV_OPA_80);
-  lv_style_set_border_width(&style_glass_bg, 1);
-  lv_style_set_radius(&style_glass_bg, 14);
-  lv_style_set_shadow_color(&style_glass_bg, COLOR_SAND);
-  lv_style_set_shadow_opa(&style_glass_bg, LV_OPA_20);
-  lv_style_set_shadow_width(&style_glass_bg, 10);
-  lv_style_set_shadow_ofs_y(&style_glass_bg, 5);
-  lv_style_init(&style_setpoint_value);
-  lv_style_set_text_color(&style_setpoint_value, COLOR_SAND_DARK);
-  lv_style_set_text_font(&style_setpoint_value, &lv_font_montserrat_14);
+void DisplayManager::drawLogsView() {
+  // Sfondo
+  tft.fillScreen(CLR_ROSE_LIGHT);
 
-  // Stile glass border
-  lv_style_init(&style_glass_border);
-  lv_style_set_border_color(&style_glass_border, COLOR_WHITE);
-  lv_style_set_border_opa(&style_glass_border, LV_OPA_80);
-  lv_style_set_border_width(&style_glass_border, 1);
-
-  // Stile bottoni
-  lv_style_init(&style_btn);
-  lv_style_set_bg_color(&style_btn, COLOR_WHITE);
-  lv_style_set_bg_opa(&style_btn, LV_OPA_COVER);
-  lv_style_set_radius(&style_btn, LV_RADIUS_CIRCLE);
-  lv_style_set_shadow_color(&style_btn, lv_color_black());
-  lv_style_set_shadow_opa(&style_btn, LV_OPA_20);
-  lv_style_set_shadow_width(&style_btn, 2);
-
-  // Stile standby ON
-  lv_style_init(&style_btn_standby_on);
-  lv_style_set_bg_color(&style_btn_standby_on, COLOR_SUCCESS);
-  lv_style_set_bg_opa(&style_btn_standby_on, LV_OPA_COVER);
-  lv_style_set_shadow_color(&style_btn_standby_on, COLOR_SUCCESS);
-  lv_style_set_shadow_opa(&style_btn_standby_on, LV_OPA_20);
-  lv_style_set_shadow_width(&style_btn_standby_on, 2);
-
-  // Stile standby OFF
-  lv_style_init(&style_btn_standby_off);
-  lv_style_set_bg_color(&style_btn_standby_off, COLOR_ERROR);
-  lv_style_set_bg_opa(&style_btn_standby_off, LV_OPA_COVER);
-  lv_style_set_shadow_color(&style_btn_standby_off, COLOR_ERROR);
-  lv_style_set_shadow_opa(&style_btn_standby_off, LV_OPA_20);
-  lv_style_set_shadow_width(&style_btn_standby_off, 2);
-
-  // Stile valore grande
-  lv_style_init(&style_value_large);
-  lv_style_set_text_color(&style_value_large, COLOR_GRAY_800);
-  lv_style_set_text_font(&style_value_large, &lv_font_montserrat_48);
-
-  // Stile unità
-  lv_style_init(&style_unit);
-  lv_style_set_text_color(&style_unit, COLOR_GRAY_500);
-  lv_style_set_text_font(&style_unit, &lv_font_montserrat_18);
-
-  // Stile log item
-  lv_style_init(&style_log_item);
-  lv_style_set_border_side(&style_log_item, LV_BORDER_SIDE_BOTTOM);
-  lv_style_set_border_color(&style_log_item, lv_color_black());
-  lv_style_set_border_opa(&style_log_item, LV_OPA_10);
-  lv_style_set_border_width(&style_log_item, 1);
-  lv_style_set_bg_opa(&style_log_item, LV_OPA_TRANSP);
-}
-
-lv_obj_t *DisplayManager::create_glass_container(lv_obj_t *parent, int width,
-                                                 int height, int radius) {
-  lv_obj_t *container = lv_obj_create(parent);
-  lv_obj_set_size(container, width, height);
-  lv_obj_remove_flag(container, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_style(container, &style_glass_bg, 0);
-  lv_obj_set_style_radius(container, radius, 0);
-
-  return container;
-}
-
-void DisplayManager::create_header(lv_obj_t *parent) {
-  lv_obj_t *header = lv_obj_create(parent);
-  lv_obj_set_size(header, 456, 24);
-  lv_obj_remove_flag(header, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(header, 0, 0);
-  lv_obj_set_style_pad_all(header, 0, 0);
-  lv_obj_align(header, LV_ALIGN_TOP_MID, 0, 0);
-  lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(header, LV_FLEX_ALIGN_SPACE_BETWEEN,
-                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-  // Titolo
-  lv_obj_t *title = lv_label_create(header);
-  lv_label_set_text(title, "Climate Control");
-  lv_obj_set_style_text_color(title, COLOR_GRAY_800, 0);
-  lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
-
-  // Container status bar
-  lv_obj_t *status_bar = lv_obj_create(header);
-  lv_obj_set_size(status_bar, 100, 24);
-  lv_obj_remove_flag(status_bar, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_opa(status_bar, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(status_bar, 0, 0);
-  lv_obj_set_flex_flow(status_bar, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(status_bar, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER,
-                        LV_FLEX_ALIGN_CENTER);
-
-  // WiFi icon
-  wifi_icon = lv_label_create(status_bar);
-  lv_label_set_text(wifi_icon, LV_SYMBOL_WIFI);
-  lv_obj_set_style_text_color(wifi_icon, COLOR_ERROR, 0);
-  lv_obj_set_style_text_font(wifi_icon, &lv_font_montserrat_14, 0);
-
-  // Container orologio
-  lv_obj_t *time_container = lv_obj_create(status_bar);
-  lv_obj_set_size(time_container, 45, 24);
-  lv_obj_remove_flag(time_container, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_opa(time_container, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(time_container, 0, 0);
-  lv_obj_set_flex_flow(time_container, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(time_container, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER,
-                        LV_FLEX_ALIGN_CENTER);
-
-  // Ora
-  clock_time = lv_label_create(time_container);
-  lv_label_set_text(clock_time, "12:30");
-  lv_obj_set_style_text_color(clock_time, COLOR_GRAY_800, 0);
-  lv_obj_set_style_text_font(clock_time, &lv_font_montserrat_10, 0);
-
-  // Data
-  clock_date = lv_label_create(time_container);
-  lv_label_set_text(clock_date, "18/12");
-  lv_obj_set_style_text_color(clock_date, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(clock_date, &lv_font_montserrat_8, 0);
-}
-
-ControlCard DisplayManager::create_control_card(lv_obj_t *parent,
-                                                const char *type,
-                                                const char *title) {
-  ControlCard card;
-  card.type = type;
-
-  // Inizializza stili della card
-  lv_style_init(&card.style_card);
-  lv_style_init(&card.style_card_disabled);
-  lv_style_init(&card.style_mode_active);
-  lv_style_init(&card.style_mode_standby);
-
-  // Card principale
-  card.card = create_glass_container(parent, 218, 180, 14);
-  lv_obj_set_style_pad_all(card.card, 10, 0);
-
-  // Header card
-  lv_obj_t *card_header = lv_obj_create(card.card);
-  lv_obj_set_size(card_header, 198, 18);
-  lv_obj_remove_flag(card_header, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_opa(card_header, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(card_header, 0, 0);
-  lv_obj_set_style_pad_all(card_header, 0, 0);
-  lv_obj_align(card_header, LV_ALIGN_TOP_MID, 0, 0);
-  lv_obj_set_flex_flow(card_header, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(card_header, LV_FLEX_ALIGN_SPACE_BETWEEN,
-                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-  // Label sensore
-  card.label = lv_label_create(card_header);
-  lv_label_set_text(card.label, title);
-  lv_obj_set_style_text_color(card.label, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(card.label, &lv_font_montserrat_12, 0);
-  lv_obj_set_style_text_letter_space(card.label, 1, 0);
-
-  // Toggle power button
-  card.power_btn = lv_button_create(card_header);
-  lv_obj_set_size(card.power_btn, 16, 16);
-  lv_obj_set_style_bg_opa(card.power_btn, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(card.power_btn, 0, 0);
-
-  lv_obj_t *power_icon = lv_label_create(card.power_btn);
-  lv_label_set_text(power_icon, LV_SYMBOL_POWER);
-  lv_obj_set_style_text_color(power_icon, COLOR_GRAY_400, 0);
-  lv_obj_set_style_text_font(power_icon, &lv_font_montserrat_14, 0);
-  lv_obj_center(power_icon);
-  lv_obj_add_event(card.power_btn, toggle_card_cb, LV_EVENT_CLICKED,
-                   (void *)type);
-
-  // Container valore
-  lv_obj_t *value_container = lv_obj_create(card.card);
-  lv_obj_set_size(value_container, 198, 80);
-  lv_obj_remove_flag(value_container, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_opa(value_container, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(value_container, 0, 0);
-  lv_obj_align(value_container, LV_ALIGN_CENTER, 0, 0);
-
-  // Valore grande
-  card.value_large = lv_label_create(value_container);
-  lv_label_set_text(card.value_large,
-                    (strcmp(type, "temp") == 0) ? "24.5" : "60");
-  lv_obj_add_style(card.value_large, &style_value_large, 0);
-  lv_obj_align(card.value_large, LV_ALIGN_CENTER, 0, 0);
-
-  // Unità
-  card.unit = lv_label_create(value_container);
-  lv_label_set_text(card.unit, (strcmp(type, "temp") == 0) ? "°C" : "%");
-  lv_obj_add_style(card.unit, &style_unit, 0);
-  lv_obj_align_to(card.unit, card.value_large, LV_ALIGN_OUT_RIGHT_MID, 2, 0);
-
-  // Label SETPOINT
-  lv_obj_t *setpoint_label = lv_label_create(card.card);
-  lv_label_set_text(setpoint_label, "SETPOINT");
-  lv_obj_set_style_text_color(setpoint_label, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(setpoint_label, &lv_font_montserrat_10, 0);
-  lv_obj_set_style_text_opa(setpoint_label, LV_OPA_80, 0);
-  lv_obj_align(setpoint_label, LV_ALIGN_TOP_MID, 0, 125);
-
-  // Controllo setpoint
-  lv_obj_t *setpoint_control = lv_obj_create(card.card);
-  lv_obj_set_size(setpoint_control, 198, 32);
-  lv_obj_set_style_radius(setpoint_control, 8, 0);
-  lv_obj_set_style_bg_color(setpoint_control, COLOR_WHITE, 0);
-  lv_obj_set_style_bg_opa(setpoint_control, LV_OPA_50, 0);
-  lv_obj_set_style_border_color(setpoint_control, COLOR_WHITE, 0);
-  lv_obj_set_style_border_opa(setpoint_control, LV_OPA_60, 0);
-  lv_obj_set_style_border_width(setpoint_control, 1, 0);
-  lv_obj_align(setpoint_control, LV_ALIGN_TOP_MID, 0, 140);
-  lv_obj_set_flex_flow(setpoint_control, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(setpoint_control, LV_FLEX_ALIGN_SPACE_BETWEEN,
-                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_hor(setpoint_control, 5, 0);
-
-  // Pulsante meno
-  card.btn_minus = lv_button_create(setpoint_control);
-  lv_obj_set_size(card.btn_minus, 24, 24);
-  lv_obj_add_style(card.btn_minus, &style_btn, 0);
-
-  lv_obj_t *minus_label = lv_label_create(card.btn_minus);
-  lv_label_set_text(minus_label, "-");
-  lv_obj_set_style_text_color(minus_label, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(minus_label, &lv_font_montserrat_14, 0);
-  lv_obj_center(minus_label);
-  lv_obj_add_event(card.btn_minus, adjust_setpoint_cb, LV_EVENT_CLICKED,
-                   (void *)(strcmp(type, "temp") == 0 ? "t-0.5" : "h-5"));
-
-  // Valore setpoint
-  card.setpoint_value = lv_label_create(setpoint_control);
-  lv_label_set_text(card.setpoint_value,
-                    (strcmp(type, "temp") == 0) ? "25.0°" : "65%");
-  lv_obj_set_style_text_color(card.setpoint_value, COLOR_SAND_DARK, 0);
-  lv_obj_add_style(card.setpoint_value, &style_setpoint_value, 0);
-  lv_obj_set_style_min_width(card.setpoint_value, 48, 0);
-
-  // Pulsante più
-  card.btn_plus = lv_button_create(setpoint_control);
-  lv_obj_set_size(card.btn_plus, 24, 24);
-  lv_obj_add_style(card.btn_plus, &style_btn, 0);
-
-  lv_obj_t *plus_label = lv_label_create(card.btn_plus);
-  lv_label_set_text(plus_label, "+");
-  lv_obj_set_style_text_color(plus_label, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(plus_label, &lv_font_montserrat_14, 0);
-  lv_obj_center(plus_label);
-  lv_obj_add_event(card.btn_plus, adjust_setpoint_cb, LV_EVENT_CLICKED,
-                   (void *)(strcmp(type, "temp") == 0 ? "t0.5" : "h5"));
-
-  // Indicatore modalità
-  card.mode_indicator = lv_obj_create(card.card);
-  lv_obj_set_size(card.mode_indicator, 198, 26);
-  lv_obj_set_style_radius(card.mode_indicator, 12, 0);
-  lv_obj_set_style_bg_color(card.mode_indicator, COLOR_WHITE, 0);
-  lv_obj_set_style_bg_opa(card.mode_indicator, LV_OPA_30, 0);
-  lv_obj_set_style_border_width(card.mode_indicator, 0, 0);
-  lv_obj_align(card.mode_indicator, LV_ALIGN_BOTTOM_MID, 0, -10);
-  lv_obj_set_flex_flow(card.mode_indicator, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(card.mode_indicator, LV_FLEX_ALIGN_CENTER,
-                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_hor(card.mode_indicator, 12, 0);
-  lv_obj_set_style_pad_column(card.mode_indicator, 6, 0);
-
-  // Icona modalità
-  card.mode_icon = lv_label_create(card.mode_indicator);
-  lv_label_set_text(card.mode_icon, (strcmp(type, "temp") == 0) ? "🔥" : "💧");
-  lv_obj_set_style_text_font(card.mode_icon, &lv_font_montserrat_14, 0);
-
-  // Testo modalità
-  card.mode_text = lv_label_create(card.mode_indicator);
-  lv_label_set_text(card.mode_text,
-                    (strcmp(type, "temp") == 0) ? "HEAT" : "HUMID");
-  lv_obj_set_style_text_color(card.mode_text, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(card.mode_text, &lv_font_montserrat_10, 0);
-
-  return card;
-}
-
-void DisplayManager::create_footer(lv_obj_t *parent) {
-  lv_obj_t *footer = lv_obj_create(parent);
-  lv_obj_set_size(footer, 456, 24);
-  lv_obj_remove_flag(footer, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_opa(footer, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(footer, 0, 0);
-  lv_obj_set_flex_flow(footer, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(footer, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
-                        LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_all(footer, 0, 0);
-  lv_obj_set_style_pad_column(footer, 15, 0);
-  lv_obj_align(footer, LV_ALIGN_BOTTOM_MID, 0, 0);
-
-  // LOGS Button
-  lv_obj_t *btn_logs = lv_button_create(footer);
-  lv_obj_set_size(btn_logs, 80, 22);
-  lv_obj_set_style_radius(btn_logs, 20, 0);
-  lv_obj_set_style_bg_color(btn_logs, COLOR_WHITE, 0);
-  lv_obj_set_style_bg_opa(btn_logs, LV_OPA_50, 0);
-  lv_obj_set_style_border_color(btn_logs, COLOR_WHITE, 0);
-  lv_obj_set_style_border_opa(btn_logs, LV_OPA_60, 0);
-  lv_obj_set_style_border_width(btn_logs, 1, 0);
-
-  lv_obj_t *logs_container = lv_obj_create(btn_logs);
-  lv_obj_set_size(logs_container, 80, 22);
-  lv_obj_set_style_bg_opa(logs_container, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(logs_container, 0, 0);
-  lv_obj_set_flex_flow(logs_container, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(logs_container, LV_FLEX_ALIGN_CENTER,
-                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_all(logs_container, 0, 0);
-  lv_obj_set_style_pad_column(logs_container, 6, 0);
-  lv_obj_center(logs_container);
-
-  lv_obj_t *logs_icon = lv_label_create(logs_container);
-  lv_label_set_text(logs_icon, LV_SYMBOL_LIST);
-  lv_obj_set_style_text_color(logs_icon, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(logs_icon, &lv_font_montserrat_14, 0);
-
-  lv_obj_t *logs_label = lv_label_create(logs_container);
-  lv_label_set_text(logs_label, "LOGS");
-  lv_obj_set_style_text_color(logs_label, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(logs_label, &lv_font_montserrat_10, 0);
-  lv_obj_set_style_text_letter_space(logs_label, 1, 0);
-
-  lv_obj_add_event(btn_logs, toggle_view_cb, LV_EVENT_CLICKED,
-                   (void *)"to_logs");
-
-  // STANDBY Button
-  standby_btn = lv_button_create(footer);
-  lv_obj_set_size(standby_btn, 80, 22);
-  lv_obj_set_style_radius(standby_btn, 20, 0);
-  lv_obj_add_style(standby_btn, &style_btn_standby_off, 0);
-  lv_obj_set_style_border_width(standby_btn, 0, 0);
-
-  lv_obj_t *standby_container = lv_obj_create(standby_btn);
-  lv_obj_set_size(standby_container, 80, 22);
-  lv_obj_set_style_bg_opa(standby_container, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(standby_container, 0, 0);
-  lv_obj_set_flex_flow(standby_container, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(standby_container, LV_FLEX_ALIGN_CENTER,
-                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_all(standby_container, 0, 0);
-  lv_obj_set_style_pad_column(standby_container, 6, 0);
-  lv_obj_center(standby_container);
-
-  lv_obj_t *standby_icon = lv_label_create(standby_container);
-  lv_label_set_text(standby_icon, LV_SYMBOL_POWER);
-  lv_obj_set_style_text_color(standby_icon, COLOR_WHITE, 0);
-  lv_obj_set_style_text_font(standby_icon, &lv_font_montserrat_14, 0);
-
-  standby_label = lv_label_create(standby_container);
-  lv_label_set_text(standby_label, "OFF");
-  lv_obj_set_style_text_color(standby_label, COLOR_WHITE, 0);
-  lv_obj_set_style_text_font(standby_label, &lv_font_montserrat_10, 0);
-  lv_obj_set_style_text_letter_space(standby_label, 1, 0);
-
-  lv_obj_add_event(standby_btn, toggle_global_standby_cb, LV_EVENT_CLICKED,
-                   NULL);
-}
-
-void DisplayManager::create_logs_view(lv_obj_t *parent) {
-  view_logs = lv_obj_create(parent);
-  lv_obj_set_size(view_logs, 480, 320);
-  lv_obj_add_flag(view_logs, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_set_style_pad_all(view_logs, 5, 0);
-  lv_obj_set_style_pad_top(view_logs, 12, 0);
-
-  // Header logs
-  lv_obj_t *logs_header = lv_obj_create(view_logs);
-  lv_obj_set_size(logs_header, 456, 32);
-  lv_obj_remove_flag(logs_header, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_opa(logs_header, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(logs_header, 0, 0);
-  lv_obj_set_style_border_side(logs_header, LV_BORDER_SIDE_BOTTOM, 0);
-  lv_obj_set_style_border_color(logs_header, lv_color_black(), 0);
-  lv_obj_set_style_border_opa(logs_header, LV_OPA_10, 0);
-  lv_obj_set_style_border_width(logs_header, 1, 0);
-  lv_obj_align(logs_header, LV_ALIGN_TOP_MID, 0, 0);
+  // Header con back button
+  tft.fillRect(0, 0, 480, 40, CLR_ROSE_LIGHT);
 
   // Back button
-  lv_obj_t *btn_back = lv_button_create(logs_header);
-  lv_obj_set_size(btn_back, 70, 25);
-  lv_obj_set_style_radius(btn_back, 8, 0);
-  lv_obj_set_style_bg_color(btn_back, COLOR_WHITE, 0);
-  lv_obj_set_style_bg_opa(btn_back, LV_OPA_50, 0);
-  lv_obj_set_style_border_color(btn_back, COLOR_WHITE, 0);
-  lv_obj_set_style_border_opa(btn_back, LV_OPA_60, 0);
-  lv_obj_set_style_border_width(btn_back, 1, 0);
-  lv_obj_set_flex_flow(btn_back, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(btn_back, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
-                        LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_hor(btn_back, 8, 0);
-  lv_obj_set_style_pad_column(btn_back, 4, 0);
-  lv_obj_align(btn_back, LV_ALIGN_LEFT_MID, 0, 0);
+  tft.fillRoundRect(10, 8, 60, 24, 12, CLR_WHITE);
+  tft.drawRoundRect(10, 8, 60, 24, 12, CLR_GRAY_500);
 
-  lv_obj_t *back_icon = lv_label_create(btn_back);
-  lv_label_set_text(back_icon, LV_SYMBOL_LEFT);
-  lv_obj_set_style_text_color(back_icon, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(back_icon, &lv_font_montserrat_14, 0);
+  // Icona Back
+  tft.drawXBitmap(18, 14, icon_back_bits, 12, 12, CLR_GRAY_500);
 
-  lv_obj_t *back_label = lv_label_create(btn_back);
-  lv_label_set_text(back_label, "BACK");
-  lv_obj_set_style_text_color(back_label, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(back_label, &lv_font_montserrat_14, 0);
+  tft.setFreeFont(&FreeSans9pt7b);
+  tft.setTextColor(CLR_GRAY_500);
+  tft.setCursor(35, 25);
+  tft.print("BACK");
 
-  lv_obj_add_event(btn_back, toggle_view_cb, LV_EVENT_CLICKED,
-                   (void *)"to_dashboard");
+  // Titolo
+  tft.setCursor(200, 25);
+  tft.setTextColor(CLR_GRAY_500);
+  tft.print("SYSTEM LOGS");
+  tft.drawFastHLine(0, 45, 480, CLR_GRAY_400);
 
-  // Title
-  lv_obj_t *logs_title = lv_label_create(logs_header);
-  lv_label_set_text(logs_title, "SYSTEM LOGS");
-  lv_obj_set_style_text_color(logs_title, COLOR_GRAY_500, 0);
-  lv_obj_set_style_text_font(logs_title, &lv_font_montserrat_14, 0);
-  lv_obj_align(logs_title, LV_ALIGN_CENTER, 0, 0);
+  // Area log
+  int logY = 55;
+  int maxLogs = 10;
+  tft.setFreeFont(&FreeSans9pt7b);
+  int startIdx = systemLogs.size() > maxLogs ? systemLogs.size() - maxLogs : 0;
 
-  // Logs list
-  logs_list = lv_obj_create(view_logs);
-  lv_obj_set_size(logs_list, 456, 260);
-  lv_obj_set_style_radius(logs_list, 12, 0);
-  lv_obj_set_style_bg_color(logs_list, COLOR_WHITE, 0);
-  lv_obj_set_style_bg_opa(logs_list, LV_OPA_40, 0);
-  lv_obj_set_style_border_color(logs_list, COLOR_WHITE, 0);
-  lv_obj_set_style_border_opa(logs_list, LV_OPA_50, 0);
-  lv_obj_set_style_border_width(logs_list, 1, 0);
-  lv_obj_align(logs_list, LV_ALIGN_TOP_MID, 0, 40);
-  lv_obj_set_flex_flow(logs_list, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_all(logs_list, 8, 0);
+  for (int i = startIdx; i < systemLogs.size(); i++) {
+    if (logY > 270)
+      break;
+    const LogEntry &log = systemLogs[i];
+    uint16_t textColor = CLR_GRAY_800;
+    if (log.type == "error")
+      textColor = CLR_ERROR;
+    else if (log.type == "warning")
+      textColor = CLR_ROSE;
+    else if (log.type == "info")
+      textColor = CLR_SAND_DARK;
+
+    tft.setTextColor(textColor);
+    tft.setCursor(10, logY);
+    tft.print("[");
+    tft.print(log.time);
+    tft.print("]");
+    String displayMsg = log.msg;
+    if (displayMsg.length() > 30)
+      displayMsg = displayMsg.substring(0, 27) + "...";
+    tft.setCursor(70, logY);
+    tft.print(displayMsg);
+    logY += 20;
+  }
+
+  tft.fillRect(0, 280, 480, 40, CLR_ROSE_LIGHT);
+  tft.setTextColor(CLR_GRAY_500);
+  tft.setCursor(10, 300);
+  tft.printf("Logs: %d/%d", systemLogs.size(), 50);
 }
 
-void DisplayManager::setup_ui() {
-  lv_obj_t *scr = lv_screen_active();
-
-  // Gradient
-  static lv_style_t style_bg;
-  lv_style_init(&style_bg);
-  lv_style_set_bg_color(&style_bg, COLOR_ROSE_LIGHT);
-  lv_obj_add_style(scr, &style_bg, 0);
-
-  // Dashboard View
-  view_dashboard = lv_obj_create(scr);
-  lv_obj_set_size(view_dashboard, 480, 320);
-  lv_obj_set_style_bg_opa(view_dashboard, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(view_dashboard, 0, 0);
-  lv_obj_set_style_pad_all(view_dashboard, 5, 0);
-  lv_obj_set_style_pad_top(view_dashboard, 12, 0);
-
-  create_header(view_dashboard);
-
-  // Main content grid
-  lv_obj_t *main_content = lv_obj_create(view_dashboard);
-  lv_obj_set_size(main_content, 456, 230);
-  lv_obj_remove_flag(main_content, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_opa(main_content, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(main_content, 0, 0);
-  lv_obj_set_flex_flow(main_content, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(main_content, LV_FLEX_ALIGN_SPACE_BETWEEN,
-                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_all(main_content, 0, 0);
-  lv_obj_align(main_content, LV_ALIGN_TOP_MID, 0, 30);
-
-  // Create cards
-  temp_card = create_control_card(main_content, "temp", "Temperature");
-  hum_card = create_control_card(main_content, "hum", "Humidity");
-
-  create_footer(view_dashboard);
-
-  // Logs View
-  create_logs_view(scr);
+void DisplayManager::calibrateTouch() {
+  uint16_t calData[5];
+  tft.fillScreen(CLR_BLACK);
+  tft.setTextColor(CLR_WHITE, CLR_BLACK);
+  tft.setFreeFont(&FreeSansBold12pt7b);
+  tft.setCursor(50, 50);
+  tft.print("Touch Calibration");
+  tft.calibrateTouch(calData, CLR_WHITE, CLR_ROSE, 15);
+  tft.fillScreen(CLR_BLACK);
+  tft.setCursor(20, 50);
+  tft.print("Calibration Data:");
+  String calStr = "";
+  for (uint8_t i = 0; i < 5; i++) {
+    calStr += String(calData[i]);
+    if (i < 4)
+      calStr += ", ";
+  }
+  tft.setCursor(20, 150);
+  tft.print(calStr);
+  delay(3000);
 }
 
-void DisplayManager::update_display() {
-  if (!initialized)
-    return;
-
-  // Sistema globale
-  if (ui_state.systemOn) {
-    lv_obj_remove_style(standby_btn, &style_btn_standby_off, 0);
-    lv_obj_add_style(standby_btn, &style_btn_standby_on, 0);
-    lv_label_set_text(standby_label, "ON");
-  } else {
-    lv_obj_remove_style(standby_btn, &style_btn_standby_on, 0);
-    lv_obj_add_style(standby_btn, &style_btn_standby_off, 0);
-    lv_label_set_text(standby_label, "OFF");
-  }
-
-  // WiFi
-  lv_obj_set_style_text_color(
-      wifi_icon, ui_state.wifiConnected ? COLOR_SUCCESS : COLOR_ERROR, 0);
-
-  // Aggiorna card
-  update_card_state(temp_card, ui_state.temp, true);
-  update_card_state(hum_card, ui_state.hum, false);
-
-  // Valori numerici
-  lv_label_set_text_fmt(temp_card.value_large, "%.1f", ui_state.temp.current);
-  lv_label_set_text_fmt(temp_card.setpoint_value, "%.1f°",
-                        ui_state.temp.setpoint);
-
-  lv_label_set_text_fmt(hum_card.value_large, "%.0f", ui_state.hum.current);
-  lv_label_set_text_fmt(hum_card.setpoint_value, "%.0f%%",
-                        ui_state.hum.setpoint);
+bool DisplayManager::getTouch(uint16_t &x, uint16_t &y) {
+  return tft.getTouch(&x, &y);
 }
 
-void DisplayManager::update_card_state(ControlCard &card,
-                                       const CardState &state, bool is_temp) {
-  // Logica identica a HTML/JavaScript originale
-  if (!state.enabled || !ui_state.systemOn) {
-    // Card disabilitata
-    lv_obj_set_style_bg_opa(card.card, LV_OPA_60, 0);
-    lv_obj_set_style_bg_opa(card.mode_indicator, LV_OPA_30, 0);
-    lv_obj_set_style_bg_color(card.mode_indicator, COLOR_WHITE, 0);
-    lv_obj_set_style_border_color(card.mode_indicator, lv_color_black(), 0);
-    lv_obj_set_style_border_opa(card.mode_indicator, LV_OPA_10, 0);
-    lv_obj_set_style_border_width(card.mode_indicator, 1, 0);
-
-    if (!ui_state.systemOn) {
-      lv_label_set_text(card.mode_text, "SYSTEM OFF");
-    } else {
-      lv_label_set_text(card.mode_text, "STAND-BY");
-    }
-    lv_obj_set_style_text_color(card.mode_text, COLOR_GRAY_400, 0);
-  } else {
-    // Card abilitata
-    lv_obj_set_style_bg_opa(card.card, LV_OPA_COVER, 0);
-
-    // Controlla se attivo
-    bool isActive = false;
-    if (is_temp) {
-      isActive = state.current < state.setpoint - 0.3;
-      lv_label_set_text(card.mode_text, isActive ? "HEATING" : "STAND-BY");
-    } else {
-      isActive = state.current < state.setpoint - 2;
-      lv_label_set_text(card.mode_text, isActive ? "HUMIDIFY" : "STAND-BY");
-    }
-
-    if (isActive) {
-      // Modalità attiva
-      lv_obj_set_style_bg_color(card.mode_indicator, COLOR_WHITE, 0);
-      lv_obj_set_style_bg_opa(card.mode_indicator, LV_OPA_COVER, 0);
-      lv_obj_set_style_border_color(card.mode_indicator, lv_color_black(), 0);
-      lv_obj_set_style_border_opa(card.mode_indicator, LV_OPA_10, 0);
-      lv_obj_set_style_border_width(card.mode_indicator, 1, 0);
-      lv_obj_set_style_shadow_color(card.mode_indicator, lv_color_black(), 0);
-      lv_obj_set_style_shadow_opa(card.mode_indicator, LV_OPA_10, 0);
-      lv_obj_set_style_shadow_width(card.mode_indicator, 4, 0);
-
-      lv_obj_set_style_text_color(card.mode_text,
-                                  is_temp ? COLOR_ROSE : COLOR_SAND, 0);
-    } else {
-      // Modalità standby
-      lv_obj_set_style_bg_opa(card.mode_indicator, LV_OPA_30, 0);
-      lv_obj_set_style_bg_color(card.mode_indicator, COLOR_WHITE, 0);
-      lv_obj_set_style_border_color(card.mode_indicator, lv_color_black(), 0);
-      lv_obj_set_style_border_opa(card.mode_indicator, LV_OPA_10, 0);
-      lv_obj_set_style_border_width(card.mode_indicator, 1, 0);
-      lv_obj_set_style_text_color(card.mode_text, COLOR_GRAY_500, 0);
-    }
+void DisplayManager::testDisplay() {
+  tft.fillScreen(CLR_ERROR);
+  delay(500);
+  for (int i = 0; i < 320; i++) {
+    int color = tft.color565(255, i / 320.0 * 255, 0);
+    tft.drawFastHLine(0, i, 480, color);
   }
-
-  // Colore pulsante power
-  lv_obj_t *power_icon = lv_obj_get_child(card.power_btn, 0);
-  if (power_icon) {
-    lv_obj_set_style_text_color(
-        power_icon,
-        (state.enabled && ui_state.systemOn) ? COLOR_SUCCESS : COLOR_GRAY_400,
-        0);
-  }
+  delay(500);
+  tft.fillScreen(CLR_CREAM);
+  tft.setFreeFont(&FreeSansBold18pt7b);
+  tft.setTextColor(CLR_GRAY_800);
+  tft.setCursor(100, 150);
+  tft.print("ILI9844 Ready");
+  delay(1000);
 }
-
-void DisplayManager::update_clock() {
-  static uint8_t hour = 12, minute = 30, day = 18, month = 12;
-
-  // Simulazione orologio - sostituire con RTC reale
-  minute++;
-  if (minute >= 60) {
-    minute = 0;
-    hour = (hour + 1) % 24;
-  }
-
-  if (clock_time) {
-    lv_label_set_text_fmt(clock_time, "%02d:%02d", hour, minute);
-  }
-
-  if (clock_date) {
-    lv_label_set_text_fmt(clock_date, "%02d/%02d", day, month);
-  }
-}
-
-// ==================== CALLBACKS STATICHE ====================
-
-extern bool systemOperational;
-extern ControlLogic control;
-
-void DisplayManager::toggle_global_standby_cb(lv_event_t *e) {
-  systemOperational = !systemOperational;
-
-  // Safety: Reset sensors when system goes to standby
-  if (!systemOperational) {
-    display.ui_state.temp.enabled = false;
-    display.ui_state.hum.enabled = false;
-  }
-
-  display.ui_state.systemOn = systemOperational;
-  display.update_display();
-}
-
-void DisplayManager::toggle_view_cb(lv_event_t *e) {
-  const char *action = (const char *)lv_event_get_user_data(e);
-
-  if (strcmp(action, "to_logs") == 0) {
-    lv_obj_remove_flag(display.view_logs, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(display.view_dashboard, LV_OBJ_FLAG_HIDDEN);
-  } else { // "to_dashboard"
-    lv_obj_add_flag(display.view_logs, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_remove_flag(display.view_dashboard, LV_OBJ_FLAG_HIDDEN);
-  }
-}
-
-void DisplayManager::toggle_card_cb(lv_event_t *e) {
-  if (!display.ui_state.systemOn)
-    return;
-
-  const char *type = (const char *)lv_event_get_user_data(e);
-
-  if (strcmp(type, "temp") == 0) {
-    display.ui_state.temp.enabled = !display.ui_state.temp.enabled;
-  } else if (strcmp(type, "hum") == 0) {
-    display.ui_state.hum.enabled = !display.ui_state.hum.enabled;
-  }
-
-  display.update_display();
-}
-
-void DisplayManager::adjust_setpoint_cb(lv_event_t *e) {
-  if (!display.ui_state.systemOn)
-    return;
-
-  const char *data = (const char *)lv_event_get_user_data(e);
-  char type = data[0];
-  float delta = atof(data + 1);
-
-  if (type == 't') {
-    if (!display.ui_state.temp.enabled)
-      return;
-    control.setTemperatureSetpoint(control.getTemperatureSetpoint() + delta);
-    display.ui_state.temp.setpoint = control.getTemperatureSetpoint();
-  } else if (type == 'h') {
-    if (!display.ui_state.hum.enabled)
-      return;
-    control.setHumiditySetpoint(control.getHumiditySetpoint() + delta);
-    display.ui_state.hum.setpoint = control.getHumiditySetpoint();
-  }
-
-  display.update_display();
-}
-
-void DisplayManager::debugPrint(const char *message) { DEBUG_PRINTLN(message); }

@@ -32,6 +32,12 @@ bool NetworkManager::connect() {
   DEBUG_PRINT("IP Address: ");
   DEBUG_PRINTLN(WiFi.localIP());
 
+  // Initialize NTP
+  DEBUG_PRINTLN("Initializing NTP...");
+  configTime(0, 0, NTP_SERVER);
+  setenv("TZ", TZ_INFO, 1);
+  tzset();
+
   return true;
 }
 

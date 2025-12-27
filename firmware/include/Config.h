@@ -14,6 +14,12 @@
 #define WIFI_HOSTNAME "fermentation-chamber"
 #define WIFI_TIMEOUT_MS 15000
 
+// ============================================
+// Time/NTP Configuration
+// ============================================
+#define NTP_SERVER "pool.ntp.org"
+#define TZ_INFO "CET-1CEST,M3.5.0,M10.5.0/3" // Italy Timezone
+
 #define FIRMWARE_VERSION "1.0.3"
 
 // ============================================

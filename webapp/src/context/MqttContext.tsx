@@ -25,6 +25,7 @@ interface MqttContextType {
     connect: (brokerUrl: string, options: any) => void;
     disconnect: () => void;
     publish: (topic: string, message: string) => void;
+    clearLogs: () => void;
     isConfigured: boolean;
 }
 
@@ -164,8 +165,12 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         }
     };
 
+    const clearLogs = () => {
+        setLogs([]);
+    };
+
     return (
-        <MqttContext.Provider value={{ client, connectionStatus, deviceAvailability, telemetry, logs, connect, disconnect, publish, isConfigured }}>
+        <MqttContext.Provider value={{ client, connectionStatus, deviceAvailability, telemetry, logs, connect, disconnect, publish, clearLogs, isConfigured }}>
             {children}
         </MqttContext.Provider>
     );

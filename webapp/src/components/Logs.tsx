@@ -6,7 +6,7 @@ import { LogMessage } from '../../../shared/types';
 import { useToast } from '../context/ToastContext';
 
 export function Logs() {
-    const { logs } = useMqtt();
+    const { logs, clearLogs } = useMqtt();
     const { showToast } = useToast();
 
     const handleCopyLogs = () => {
@@ -37,9 +37,14 @@ export function Logs() {
                     <p className="page-subtitle">Debug & Eventi</p>
                 </div>
                 {logs.length > 0 && (
-                    <button className="btn btn-sm btn-secondary" onClick={handleCopyLogs}>
-                        📋 Copia
-                    </button>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                        <button className="btn btn-sm btn-secondary" onClick={handleCopyLogs}>
+                            📋 Copia
+                        </button>
+                        <button className="btn btn-sm btn-outline-error" onClick={clearLogs} style={{ borderColor: 'var(--color-error)', color: 'var(--color-error)' }}>
+                            🗑️ Pulisci
+                        </button>
+                    </div>
                 )}
             </div>
 
