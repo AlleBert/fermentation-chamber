@@ -38,11 +38,22 @@ export function Logs() {
                 </div>
                 {logs.length > 0 && (
                     <div style={{ display: 'flex', gap: '8px' }}>
-                        <button className="btn btn-sm btn-secondary" onClick={handleCopyLogs}>
+                        <button className="btn btn-sm btn-secondary" onClick={handleCopyLogs} title="Copia Log">
                             📋 Copia
                         </button>
-                        <button className="btn btn-sm btn-outline-error" onClick={clearLogs} style={{ borderColor: 'var(--color-error)', color: 'var(--color-error)' }}>
-                            🗑️ Pulisci
+                        <button
+                            className="btn btn-sm"
+                            onClick={clearLogs}
+                            title="Pulisci Log"
+                            style={{
+                                background: 'transparent',
+                                border: '1.5px solid var(--color-error-soft)',
+                                color: 'var(--color-error-soft)',
+                                padding: '8px',
+                                minWidth: '40px'
+                            }}
+                        >
+                            🗑️
                         </button>
                     </div>
                 )}
