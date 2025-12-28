@@ -88,7 +88,7 @@ boolean MqttManager::reconnect() {
   String clientId = "ESP32-Fermentation-";
   clientId += String(random(0xffff), HEX);
 
-  // Set Keep Alive to 15 seconds for faster failure detection
+  // Set Keep Alive for faster failure detection
   _mqttClient.setKeepAlive(10);
 
   // LWT Topic & Message
@@ -244,8 +244,7 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
   if (!_mqttClient.connected())
     return;
 
-  if (millis() - _lastStatusPublish >
-      10000) { // Changed MQTT_STATUS_INTERVAL to 10000
+  if (millis() - _lastStatusPublish > MQTT_STATUS_INTERVAL) {
     _lastStatusPublish = millis();
 
     // Heartbeat: Ensure availability is always correct
@@ -291,7 +290,4 @@ void MqttManager::publishLog(const char *level, const char *component,
   String topic = String("chamber/") + DEVICE_ID + "/log";
   _mqttClient.publish(topic.c_str(), buffer,
                       false); // NOT retained, it's a stream
-
-  // Also show on physical display
-  display.addLog(message, level);
 }

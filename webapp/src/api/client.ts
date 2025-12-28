@@ -1,69 +1,53 @@
-// API Client for Fermentation Chamber
-// Handles all REST API communication with ESP32
-
+import axios, { AxiosInstance } from 'axios';
 import type { SystemStatus, SetpointsRequest, ToggleRequest, ModeRequest, ApiResponse } from '../../../shared/types';
 
 const API_BASE = window.location.origin;
 
 class ApiClient {
-    private async fetchJson<T>(endpoint: string, options?: RequestInit): Promise<T> {
-        const response = await fetch(`${API_BASE}${endpoint}`, {
-            ...options,
+    public instance: AxiosInstance;
+
+    constructor() {
+        this.instance = axios.create({
+            baseURL: API_BASE,
             headers: {
                 'Content-Type': 'application/json',
-                ...options?.headers,
             },
         });
-
-        if (!response.ok) {
-            throw new Error(`API Error: ${response.statusText}`);
-        }
-
-        return response.json();
     }
 
     async getStatus(): Promise<SystemStatus> {
-        return this.fetchJson<SystemStatus>('/api/status');
+        const response = await this.instance.get<SystemStatus>('/api/status');
+        return response.data;
     }
 
     async setSetpoints(temperature: number, humidity: number): Promise<ApiResponse> {
         const body: SetpointsRequest = { temperature, humidity };
-        return this.fetchJson<ApiResponse>('/api/setpoints', {
-            method: 'POST',
-            body: JSON.stringify(body),
-        });
+        const response = await this.instance.post<ApiResponse>('/api/setpoints', body);
+        return response.data;
     }
 
     async setHeater(state: boolean): Promise<ApiResponse> {
         const body: ToggleRequest = { state };
-        return this.fetchJson<ApiResponse>('/api/heater', {
-            method: 'POST',
-            body: JSON.stringify(body),
-        });
+        const response = await this.instance.post<ApiResponse>('/api/heater', body);
+        return response.data;
     }
 
     async setHumidifier(state: boolean): Promise<ApiResponse> {
         const body: ToggleRequest = { state };
-        return this.fetchJson<ApiResponse>('/api/humidifier', {
-            method: 'POST',
-            body: JSON.stringify(body),
-        });
+        const response = await this.instance.post<ApiResponse>('/api/humidifier', body);
+        return response.data;
     }
 
     async setMode(mode: 'auto' | 'manual'): Promise<ApiResponse> {
         const body: ModeRequest = { mode };
-        return this.fetchJson<ApiResponse>('/api/mode', {
-            method: 'POST',
-            body: JSON.stringify(body),
-        });
+        const response = await this.instance.post<ApiResponse>('/api/mode', body);
+        return response.data;
     }
 
     async setPID(kp: number, ki: number, kd: number): Promise<ApiResponse> {
         const body = { kp, ki, kd };
-        return this.fetchJson<ApiResponse>('/api/pid', {
-            method: 'POST',
-            body: JSON.stringify(body),
-        });
+        const response = await this.instance.post<ApiResponse>('/api/pid', body);
+        return response.data;
     }
 }
 

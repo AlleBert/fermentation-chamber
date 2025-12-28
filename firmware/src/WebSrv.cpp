@@ -1,4 +1,5 @@
 #include "WebSrv.h"
+#include <Update.h>
 
 WebServerManager::WebServerManager(NetworkManager *network, APIHandler *api)
     : network(network), api(api), server(WEB_SERVER_PORT), ws("/ws"),
@@ -44,6 +45,52 @@ void WebServerManager::setupRoutes() {
     String json = api->getStatusJson(network);
     request->send(200, "application/json", json);
   });
+
+  // API: OTA Firmware Update
+  // This endpoint handles both the POST request and the multi-part data stream
+  server.on(
+      "/api/ota", HTTP_POST,
+      [](AsyncWebServerRequest *request) {
+        // Final response after upload completes
+        bool success = !Update.hasError();
+        AsyncWebServerResponse *response = request->beginResponse(
+            success ? 200 : 500, "application/json",
+            success ? "{\"success\":true,\"message\":\"Update completato. "
+                      "Riavvio...\"}"
+                    : "{\"success\":false,\"message\":\"Errore durante "
+                      "l'aggiornamento\"}");
+        response->addHeader("Connection", "close");
+        request->send(response);
+
+        if (success) {
+          delay(1000);
+          ESP.restart();
+        }
+      },
+      [this](AsyncWebServerRequest *request, String filename, size_t index,
+             uint8_t *data, size_t len, bool final) {
+        // Chunk handler
+        if (index == 0) {
+          DEBUG_PRINTF("Inizio OTA: %s\n", filename.c_str());
+          // Se non specificato diversamente, usa l'intera flash disponibile
+          // (U_FLASH)
+          if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+            Update.printError(Serial);
+          }
+        }
+
+        if (Update.write(data, len) != len) {
+          Update.printError(Serial);
+        }
+
+        if (final) {
+          if (Update.end(true)) {
+            DEBUG_PRINTF("OTA Success: %u bytes\n", index + len);
+          } else {
+            Update.printError(Serial);
+          }
+        }
+      });
 
   // API: Set Setpoints
   server.on(

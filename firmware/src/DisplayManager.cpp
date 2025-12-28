@@ -4,15 +4,7 @@
 #include <Arduino.h>
 #include <vector>
 
-// Struttura per i log
-struct LogEntry {
-  String msg;
-  String type;
-  String time;
-};
-
-// Storage per i log
-static std::vector<LogEntry> systemLogs;
+// Nessuno storage log sul display per ora
 
 // Colori personalizzati basati sul prototipo (RGB565 Calcolati)
 #define CLR_ROSE 0xD473       // #D48C9E
@@ -23,6 +15,8 @@ static std::vector<LogEntry> systemLogs;
 #define CLR_GRAY_800 0x1946   // #1F2937
 #define CLR_GRAY_500 0x6B8F   // #6B7280
 #define CLR_GRAY_400 0x9D15   // #9CA3AF
+#define CLR_GRAY_200 0xE71C   // #E5E7EB
+#define CLR_GRAY_100 0xF79E   // #F3F4F6
 #define CLR_SUCCESS 0x15D0    // #10B981
 #define CLR_ERROR 0xEA28      // #EF4444
 #define CLR_WHITE 0xFFFF
@@ -54,32 +48,45 @@ void DisplayManager::begin() {
 void DisplayManager::setData(float temp, float hum, float targetTemp,
                              float targetHum, bool heater, bool humidifier,
                              bool systemOn, bool wifi, const char *mode) {
-  // Aggiorna solo se necessario per performance
-  bool forceRedraw = (systemOn != _systemOn || strcmp(mode, _mode) != 0);
+  bool isFirstRun = (_headerH == 0);
 
-  if (forceRedraw) {
-    _systemOn = systemOn;
-    strncpy(_mode, mode, sizeof(_mode) - 1);
-    drawDashboard(true);
+  // Calcolo altezze dinamiche se non ancora fatto
+  if (isFirstRun) {
+    tft.setFreeFont(&FreeSans9pt7b);
+    int dateH = tft.fontHeight();
+    tft.setFreeFont(&FreeSansBold12pt7b);
+    int timeH = tft.fontHeight();
+    _headerH = dateH + timeH + 15; // Padding incluso
+    _footerH = 50;                 // Fisso per i bottoni
   }
 
-  // Controlla cambiamenti significativi
-  bool tempChanged = (abs(temp - _temp) >= 0.1) || (targetTemp != _tTemp) ||
-                     (heater != _heater);
-  bool humChanged = (abs(hum - _hum) >= 0.5) || (targetHum != _tHum) ||
-                    (humidifier != _humidifier);
-  bool wifiChanged = (wifi != _wifi);
+  // Aggiorna solo se necessario per performance
+  bool forceRedraw =
+      isFirstRun || (systemOn != _systemOn || strcmp(mode, _mode) != 0);
 
-  if (tempChanged || humChanged || wifiChanged) {
+  if (forceRedraw || temp != _temp || hum != _hum || targetTemp != _tTemp ||
+      targetHum != _tHum || wifi != _wifi) {
+
+    bool tempChanged = (temp != _temp || targetTemp != _tTemp ||
+                        systemOn != _systemOn || forceRedraw);
+    bool humChanged = (hum != _hum || targetHum != _tHum ||
+                       systemOn != _systemOn || forceRedraw);
+    bool wifiChanged = (wifi != _wifi || forceRedraw);
+
     _temp = temp;
     _hum = hum;
     _tTemp = targetTemp;
     _tHum = targetHum;
+    _systemOn = systemOn;
+    _mode[0] = '\0';
+    strncat(_mode, mode, sizeof(_mode) - 1);
     _heater = heater;
     _humidifier = humidifier;
     _wifi = wifi;
 
-    if (currentView == DASHBOARD) {
+    if (forceRedraw) {
+      drawDashboard(true);
+    } else {
       if (wifiChanged)
         drawHeader();
       if (tempChanged)
@@ -90,33 +97,10 @@ void DisplayManager::setData(float temp, float hum, float targetTemp,
   }
 }
 
-void DisplayManager::addLog(const char *msg, const char *type) {
-  // Crea nuovo log entry
-  LogEntry entry;
-  entry.msg = msg;
-  entry.type = type;
-
-  // Formatta il tempo in secondi da accensione
-  unsigned long seconds = millis() / 1000;
-  entry.time = String(seconds) + "s";
-
-  // Aggiungi e mantieni max 50 log
-  systemLogs.push_back(entry);
-  if (systemLogs.size() > 50) {
-    systemLogs.erase(systemLogs.begin());
-  }
-
-  // Aggiorna vista se attiva
-  if (currentView == LOGS) {
-    drawLogsView();
-  }
-}
-
 void DisplayManager::update() {
   uint16_t x, y;
 
-  // Aggiorna orologio  // L'aggiornamento dell'ora avviene ora dinamicamente in
-  // drawHeader()
+  // L'aggiornamento dell'ora avviene ora dinamicamente in drawHeader()
   if (millis() - _lastMinuteUpdate > 60000) {
     _lastMinuteUpdate = millis();
     drawHeader();
@@ -132,21 +116,18 @@ void DisplayManager::update() {
 
 void DisplayManager::drawDashboard(bool force) {
   if (force) {
-    // Sfondo principale
-    tft.fillScreen(CLR_ROSE_LIGHT);
-
+    tft.fillScreen(CLR_CREAM);
     drawHeader();
     drawFooter();
   }
 
-  drawCard(true, force);
-  drawCard(false, force);
+  // Le card occupano il resto dello spazio
+  drawCard(true, force);  // Temp
+  drawCard(false, force); // Hum
 }
 
 void DisplayManager::drawHeader() {
-  // Aumentiamo l'altezza dell'header a 45px per ospitare due righe
-  int headerH = 45;
-  tft.fillRect(0, 0, 480, headerH, CLR_ROSE_LIGHT);
+  tft.fillRect(0, 0, 480, _headerH, CLR_ROSE_LIGHT);
 
   // Titolo "Climate Control" - Più elegante
   tft.setFreeFont(&FreeSansBold9pt7b);
@@ -182,48 +163,47 @@ void DisplayManager::drawHeader() {
   tft.setCursor(480 - rightMargin - timeW - 10, 40);
   tft.print(timeStr);
 
-  // Icona WiFi (Bitmap) posizionata centralmente rispetto all'header più alto
-  drawWiFiIcon(448, (headerH / 2) - 12, _wifi);
+  // Icona Stato al posto del WiFi
+  drawStatusDot(465, _headerH / 2, _wifi);
 }
 
-void DisplayManager::drawWiFiIcon(int x, int y, bool connected) {
-  uint16_t color = connected ? CLR_SUCCESS : CLR_ERROR;
-
-  if (connected) {
-    tft.drawXBitmap(x, y, icon_wifi_connected_bits, 24, 24, color);
-  } else {
-    tft.drawXBitmap(x, y, icon_wifi_disconnected_bits, 24, 24, color);
-  }
+void DisplayManager::drawStatusDot(int x, int y, bool connected) {
+  tft.fillCircle(x, y, 6, connected ? CLR_SUCCESS : CLR_ERROR);
+  // Un piccolo bordo per renderlo più "Apple-ish"
+  tft.drawCircle(x, y, 7, CLR_WHITE);
 }
 
 void DisplayManager::drawCard(bool isTemp, bool force) {
-  int x = isTemp ? 12 : 246; // Due card affiancate con gap
-  int y = 30;                // Sotto l'header
-  int w = 222;               // Larghezza card
-  int h = 215;               // Altezza card
+  // Proporzioni Responsive
+  int cardW = (480 * 46) / 100; // 46% della larghezza
+  int marginX = (480 - (2 * cardW)) / 3;
+  int x = isTemp ? marginX : (2 * marginX + cardW);
+  int y = _headerH + 12; // Un po' di padding sotto l'header
+  int w = cardW;
+  int h = 320 - _headerH - _footerH - 24; // Spazio restante meno paddings
 
-  // Disegna sfondo card se forzato
   if (force) {
-    // Card con effetto glass (simulato)
-    tft.fillRoundRect(x, y, w, h, 14, CLR_CREAM);
-    tft.drawRoundRect(x, y, w, h, 14, CLR_WHITE);
-
-    // Etichetta sensore (Header Card)
-    tft.setFreeFont(&FreeSans9pt7b);
-    tft.setTextColor(CLR_GRAY_500);
-    // Disegna icona piccola nell'header della card
-    if (isTemp) {
-      tft.drawXBitmap(x + 12, y + 12, icon_fire_bits, 16, 16, CLR_ROSE);
-    } else {
-      tft.drawXBitmap(x + 12, y + 12, icon_drop_bits, 16, 16, CLR_SAND);
-    }
-    tft.setCursor(x + 35, y + 24);
-    tft.print(isTemp ? "TEMPERATURE" : "HUMIDITY");
+    tft.fillRoundRect(x, y, w, h, 20, CLR_WHITE);
+    tft.drawRoundRect(x, y, w, h, 20, CLR_GRAY_200);
   }
+
+  int centerX = x + w / 2;
+
+  // === CARD HEADER ===
+  // Pulisci solo header per icone/titolo (proporzionale)
+  tft.fillRect(x + 10, y + 10, w - 20, 30, CLR_WHITE);
+
+  tft.drawXBitmap(x + 15, y + 15, isTemp ? icon_fire_bits : icon_drop_bits, 16,
+                  16, isTemp ? CLR_ERROR : CLR_SUCCESS);
+
+  tft.setFreeFont(&FreeSans9pt7b);
+  tft.setTextColor(CLR_GRAY_500);
+  tft.setCursor(x + 40, y + 28);
+  tft.print(isTemp ? "TEMP" : "HUMIDITY");
 
   // === MAIN VALUE SECTION ===
   // Pulisci area valore (più ampia per evitare flickering sui decimali)
-  tft.fillRect(x + 10, y + 50, w - 20, 60, CLR_CREAM);
+  tft.fillRect(x + 10, y + 50, w - 20, 60, CLR_WHITE);
 
   tft.setFreeFont(&FreeSansBold24pt7b);
   tft.setTextColor(CLR_GRAY_800);
@@ -238,7 +218,6 @@ void DisplayManager::drawCard(bool isTemp, bool force) {
   }
 
   int valW = tft.textWidth(valStr);
-  int centerX = x + (w / 2);
 
   // Posiziona cursore per centrare (approssimativo)
   tft.setCursor(centerX - (valW / 2) - 10, y + 100);
@@ -250,15 +229,14 @@ void DisplayManager::drawCard(bool isTemp, bool force) {
   tft.print(isTemp ? " C" : " %");
 
   // === CONTROL FOOTER SECTION ===
-  int footerY =
-      y + 155; // Abbassiamo un po' per usare meglio lo spazio verticale
+  int footerAreaY = y + h - 65; // Dinamico rispetto all'altezza della card
 
   // Pulisci area footer
-  tft.fillRect(x + 10, footerY - 5, w - 20, 60, CLR_CREAM);
+  tft.fillRect(x + 10, footerAreaY - 5, w - 20, 60, CLR_WHITE);
 
   // Bottoni - e + (Disegno grafico)
-  int btnY = footerY;
-  int btnSize = 42; // Ingrandito da 30 a 42
+  int btnY = footerAreaY;
+  int btnSize = 42;
   int minusX = x + 15;
   int plusX = x + w - 15 - btnSize;
 
@@ -312,11 +290,11 @@ void DisplayManager::drawCard(bool isTemp, bool force) {
   int indicatorY = y + 20;
 
   // Pulisci
-  tft.fillCircle(indicatorX, indicatorY, 12, CLR_CREAM);
+  tft.fillCircle(indicatorX, indicatorY, 12, CLR_WHITE);
 
-  bool active = isTemp ? _heater : _humidifier;
+  bool active = _systemOn && (isTemp ? _heater : _humidifier);
 
-  if (_systemOn && active) {
+  if (active) {
     if (isTemp) {
       tft.drawXBitmap(indicatorX - 8, indicatorY - 8, icon_fire_bits, 16, 16,
                       CLR_ROSE);
@@ -331,35 +309,27 @@ void DisplayManager::drawCard(bool isTemp, bool force) {
 }
 
 void DisplayManager::drawFooter() {
-  // Footer area (0,280 -> 480,320)
-  tft.fillRect(0, 280, 480, 40, CLR_ROSE_LIGHT);
+  int y = 320 - _footerH;
+  tft.fillRect(0, y, 480, _footerH, CLR_ROSE_LIGHT);
+  tft.drawFastHLine(0, y, 480, CLR_GRAY_200);
 
-  int buttonY = 285;
-  int buttonH = 32;
-
-  // Pulsante LOGS
-  int logsX = 140;
-  int logsW = 90;
-
-  tft.fillRoundRect(logsX, buttonY, logsW, buttonH, 16, CLR_WHITE);
-  tft.drawRoundRect(logsX, buttonY, logsW, buttonH, 16, CLR_GRAY_500);
-
-  tft.setFreeFont(&FreeSansBold9pt7b);
+  // Info Modalità (Sinistra)
+  tft.setFreeFont(&FreeSans9pt7b);
+  tft.setTextColor(CLR_GRAY_500);
+  tft.setCursor(15, y + 30);
+  tft.print("Mode: ");
   tft.setTextColor(CLR_GRAY_800);
-  tft.setCursor(logsX + 22, buttonY + 22);
-  tft.print("LOGS");
+  tft.print(_mode);
 
-  // Pulsante ON/OFF
-  int powerX = 250;
-  int powerW = 90;
+  // Bottone ON/OFF (Destra) - Proporzionale
+  int powerW = 100;
+  int powerX = 480 - powerW - 15;
+  int powerY = y + (_footerH - 36) / 2;
+  uint16_t powerColor = _systemOn ? CLR_SUCCESS : CLR_GRAY_500;
 
-  uint16_t powerColor = _systemOn ? CLR_SUCCESS : CLR_ERROR;
-  tft.fillRoundRect(powerX, buttonY, powerW, buttonH, 16, powerColor);
-
+  tft.fillRoundRect(powerX, powerY, powerW, 36, 18, powerColor);
   tft.setTextColor(CLR_WHITE);
-
-  // Rimosso l'uso di icon_power_bits per pulizia
-  tft.setCursor(powerX + 30, buttonY + 22);
+  tft.setCursor(powerX + 30, powerY + 24);
   tft.print(_systemOn ? "ON" : "OFF");
 }
 
@@ -370,130 +340,53 @@ void DisplayManager::handleTouch(uint16_t x, uint16_t y) {
   // Debug
   DEBUG_PRINTF("Touch: %d, %d\n", x, y);
 
-  // Se siamo nella vista LOGS, gestisci solo il back button
-  if (currentView == LOGS) {
-    if (x < 80 && y < 40) {
-      currentView = DASHBOARD;
-      drawDashboard(true);
-    }
-    return;
-  }
+  // Calcolo layout speculare a drawCard
+  int cardW = (480 * 46) / 100;
+  int marginX = (480 - (2 * cardW)) / 3;
+  int cardH = 320 - _headerH - _footerH - 24;
+  int cardY = _headerH + 12;
+  int footerAreaY = cardY + cardH - 65;
 
   // Controlli setpoint (area footer della card)
-  // Visual Button Y: ~185-227. Touch Y range: 170-240
-  if (y > 170 && y < 240) {
-
-    // --- TEMPERATURA ---
-    // Minus (Visual: 15-57) -> Touch: 10-80
-    if (x > 10 && x < 80) {
+  if (y > footerAreaY && y < footerAreaY + 50) {
+    // --- TEMPERATURA (Sinistra) ---
+    if (x > marginX && x < marginX + 60) {
       control.setTemperatureSetpoint(control.getTemperatureSetpoint() - 0.5f);
-      addLog("Temp setpoint -0.5C", "info");
-      drawCard(true, false); // Ridisegna per aggiornare target
+      drawCard(true, false);
     }
-    // Plus (Visual: 177-219) -> Touch: 160-230
-    if (x > 160 && x < 230) {
+    if (x > marginX + cardW - 60 && x < marginX + cardW) {
       control.setTemperatureSetpoint(control.getTemperatureSetpoint() + 0.5f);
-      addLog("Temp setpoint +0.5C", "info");
       drawCard(true, false);
     }
 
-    // --- UMIDITÀ ---
-    // x per umidità traslato di 234px
-    // Minus (Visual: 246+15=261 to 303) -> Touch: 250-320
-    if (x > 250 && x < 320) {
+    // --- UMIDITÀ (Destra) ---
+    int humX = 2 * marginX + cardW;
+    if (x > humX && x < humX + 60) {
       control.setHumiditySetpoint(control.getHumiditySetpoint() - 1.0f);
-      addLog("Hum setpoint -1%", "info");
       drawCard(false, false);
     }
-    // Plus (Visual: 246+177=423 to 465) -> Touch: 410-475
-    if (x > 410 && x < 475) {
+    if (x > humX + cardW - 60 && x < humX + cardW) {
       control.setHumiditySetpoint(control.getHumiditySetpoint() + 1.0f);
-      addLog("Hum setpoint +1%", "info");
       drawCard(false, false);
     }
   }
 
-  // Pulsante ON/OFF (footer)
-  if (x > 250 && x < 340 && y > 280 && y < 320) {
+  // Bottone ON/OFF (Footer)
+  int powerW = 100;
+  int powerX = 480 - powerW - 15;
+  int footerTopY = 320 - _footerH;
+  int powerY = footerTopY + (_footerH - 36) / 2;
+
+  if (x > powerX && x < powerX + powerW && y > powerY && y < powerY + 36) {
     systemOperational = !systemOperational;
-    addLog(systemOperational ? "System ON" : "System OFF", "info");
     drawFooter();
   }
 
-  // Pulsante LOGS (footer)
-  if (x > 140 && x < 230 && y > 280 && y < 320) {
-    currentView = LOGS;
-    drawLogsView();
+  // Toggle WiFi / Status Dot (Header Area)
+  if (x > 440 && x < 480 && y < _headerH) {
+    _wifi = !_wifi; // Solo per test visivo
+    drawStatusDot(460, _headerH / 2, _wifi);
   }
-
-  // Toggle WiFi (icona nell'header)
-  if (x > 450 && x < 470 && y > 5 && y < 25) {
-    _wifi = !_wifi;
-    drawWiFiIcon(460, 12, _wifi);
-    addLog(_wifi ? "WiFi connected" : "WiFi disconnected", "info");
-  }
-}
-
-void DisplayManager::drawLogsView() {
-  // Sfondo
-  tft.fillScreen(CLR_ROSE_LIGHT);
-
-  // Header con back button
-  tft.fillRect(0, 0, 480, 40, CLR_ROSE_LIGHT);
-
-  // Back button
-  tft.fillRoundRect(10, 8, 60, 24, 12, CLR_WHITE);
-  tft.drawRoundRect(10, 8, 60, 24, 12, CLR_GRAY_500);
-
-  // Icona Back
-  tft.drawXBitmap(18, 14, icon_back_bits, 12, 12, CLR_GRAY_500);
-
-  tft.setFreeFont(&FreeSans9pt7b);
-  tft.setTextColor(CLR_GRAY_500);
-  tft.setCursor(35, 25);
-  tft.print("BACK");
-
-  // Titolo
-  tft.setCursor(200, 25);
-  tft.setTextColor(CLR_GRAY_500);
-  tft.print("SYSTEM LOGS");
-  tft.drawFastHLine(0, 45, 480, CLR_GRAY_400);
-
-  // Area log
-  int logY = 55;
-  int maxLogs = 10;
-  tft.setFreeFont(&FreeSans9pt7b);
-  int startIdx = systemLogs.size() > maxLogs ? systemLogs.size() - maxLogs : 0;
-
-  for (int i = startIdx; i < systemLogs.size(); i++) {
-    if (logY > 270)
-      break;
-    const LogEntry &log = systemLogs[i];
-    uint16_t textColor = CLR_GRAY_800;
-    if (log.type == "error")
-      textColor = CLR_ERROR;
-    else if (log.type == "warning")
-      textColor = CLR_ROSE;
-    else if (log.type == "info")
-      textColor = CLR_SAND_DARK;
-
-    tft.setTextColor(textColor);
-    tft.setCursor(10, logY);
-    tft.print("[");
-    tft.print(log.time);
-    tft.print("]");
-    String displayMsg = log.msg;
-    if (displayMsg.length() > 30)
-      displayMsg = displayMsg.substring(0, 27) + "...";
-    tft.setCursor(70, logY);
-    tft.print(displayMsg);
-    logY += 20;
-  }
-
-  tft.fillRect(0, 280, 480, 40, CLR_ROSE_LIGHT);
-  tft.setTextColor(CLR_GRAY_500);
-  tft.setCursor(10, 300);
-  tft.printf("Logs: %d/%d", systemLogs.size(), 50);
 }
 
 void DisplayManager::calibrateTouch() {
@@ -520,20 +413,4 @@ void DisplayManager::calibrateTouch() {
 
 bool DisplayManager::getTouch(uint16_t &x, uint16_t &y) {
   return tft.getTouch(&x, &y);
-}
-
-void DisplayManager::testDisplay() {
-  tft.fillScreen(CLR_ERROR);
-  delay(500);
-  for (int i = 0; i < 320; i++) {
-    int color = tft.color565(255, i / 320.0 * 255, 0);
-    tft.drawFastHLine(0, i, 480, color);
-  }
-  delay(500);
-  tft.fillScreen(CLR_CREAM);
-  tft.setFreeFont(&FreeSansBold18pt7b);
-  tft.setTextColor(CLR_GRAY_800);
-  tft.setCursor(100, 150);
-  tft.print("ILI9844 Ready");
-  delay(1000);
 }
