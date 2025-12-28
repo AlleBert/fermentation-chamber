@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { apiClient } from '../api/client';
 import { SliderControl } from './SliderControl';
-import { TriangleAlert, Brain } from 'lucide-react';
+import { TriangleAlert, Brain, Zap, Download } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import type { SystemStatus } from '../../../shared/types';
 
@@ -17,6 +17,36 @@ export function Settings({ status }: SettingsProps) {
     const [loading, setLoading] = useState(false);
 
     const [guardianLevel, setGuardianLevel] = useState(0);
+
+    // Autotune state
+    const [autotuneRunning, setAutotuneRunning] = useState(false);
+    const [autotuneState, setAutotuneState] = useState('Idle');
+    const [autotuneProgress, setAutotuneProgress] = useState(0);
+    const [autotuneResults, setAutotuneResults] = useState<any>(null);
+
+    // Poll autotune status when running
+    useEffect(() => {
+        if (!autotuneRunning) return;
+
+        const interval = setInterval(async () => {
+            try {
+                const response = await apiClient.instance.get('/api/autotune/status');
+                setAutotuneState(response.data.state);
+                setAutotuneProgress(response.data.progress);
+                setAutotuneRunning(response.data.running);
+
+                // If completed, fetch results
+                if (!response.data.running && response.data.progress === 100) {
+                    const resultsResponse = await apiClient.instance.get('/api/autotune/results');
+                    setAutotuneResults(resultsResponse.data);
+                }
+            } catch (error) {
+                console.error('Failed to fetch autotune status:', error);
+            }
+        }, 2000); // Poll every 2 seconds
+
+        return () => clearInterval(interval);
+    }, [autotuneRunning]);
 
     const handleOTAUpdate = async (file: File) => {
         setLoading(true);
@@ -58,6 +88,55 @@ export function Settings({ status }: SettingsProps) {
             showToast('Impossibile aggiornare i parametri PID', 'error');
         } finally {
             setLoading(false);
+        }
+    };
+
+    const handleAutotuneStart = async () => {
+        try {
+            const response = await apiClient.instance.post('/api/autotune/start');
+            if (response.data.success) {
+                setAutotuneRunning(true);
+                showToast('Calibrazione PID avviata', 'success');
+            } else {
+                showToast(response.data.message || 'Impossibile avviare la calibrazione', 'error');
+            }
+        } catch (error) {
+            console.error('Failed to start autotune:', error);
+            showToast('Errore durante l\'avvio della calibrazione', 'error');
+        }
+    };
+
+    const handleAutotuneAbort = async () => {
+        try {
+            const response = await apiClient.instance.post('/api/autotune/abort');
+            if (response.data.success) {
+                setAutotuneRunning(false);
+                showToast('Calibrazione interrotta', 'warning');
+            } else {
+                showToast(response.data.message || 'Impossibile interrompere la calibrazione', 'error');
+            }
+        } catch (error) {
+            console.error('Failed to abort autotune:', error);
+            showToast('Errore durante l\'interruzione', 'error');
+        }
+    };
+
+    const handleDownloadLog = async () => {
+        try {
+            const response = await apiClient.instance.get('/api/autotune/log');
+            const blob = new Blob([response.data], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'autotune_log.csv';
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+            showToast('Log scaricato con successo', 'success');
+        } catch (error) {
+            console.error('Failed to download log:', error);
+            showToast('Impossibile scaricare il log', 'error');
         }
     };
 
@@ -208,6 +287,161 @@ export function Settings({ status }: SettingsProps) {
                             {loading ? 'Aggiornamento...' : 'Salva Parametri PID'}
                         </button>
                     </div>
+
+                    {/* PID Autotune Section */}
+                    <div className="settings-section">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginBottom: 'var(--space-4)' }}>
+                            <Zap size={24} style={{ color: 'var(--color-primary)' }} />
+                            <h2 style={{ margin: 0 }}>Calibrazione Automatica PID</h2>
+                        </div>
+                        <p style={{
+                            fontSize: 'var(--font-size-sm)',
+                            color: 'var(--color-gray-400)',
+                            marginBottom: 'var(--space-5)',
+                            lineHeight: '1.6'
+                        }}>
+                            Il sistema analizzerà la risposta termica della camera e calcolerà automaticamente i parametri PID ottimali.
+                        </p>
+
+                        {/* Warning Box */}
+                        <div style={{
+                            padding: 'var(--space-4)',
+                            backgroundColor: '#fff5f5',
+                            border: '1px solid var(--color-rose)',
+                            borderRadius: 'var(--radius-md)',
+                            marginBottom: 'var(--space-5)'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
+                                <TriangleAlert size={20} style={{ color: 'var(--color-rose)' }} />
+                                <strong style={{ color: 'var(--color-rose)' }}>Requisiti Importanti</strong>
+                            </div>
+                            <ul style={{ margin: 0, paddingLeft: 'var(--space-5)', fontSize: 'var(--font-size-sm)', color: 'var(--color-gray-600)' }}>
+                                <li>La camera deve essere completamente <strong>vuota</strong></li>
+                                <li>Durata stimata: <strong>30-45 minuti</strong></li>
+                                <li>Non aprire la camera durante il processo</li>
+                                <li>L'umidificatore sarà automaticamente disattivato</li>
+                            </ul>
+                        </div>
+
+                        {/* Status Display */}
+                        {autotuneRunning && (
+                            <div style={{
+                                padding: 'var(--space-4)',
+                                backgroundColor: 'var(--color-gray-50)',
+                                borderRadius: 'var(--radius-md)',
+                                marginBottom: 'var(--space-5)'
+                            }}>
+                                <div style={{ marginBottom: 'var(--space-3)' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 'var(--space-2)' }}>
+                                        <span style={{ fontWeight: 600 }}>Stato: {autotuneState}</span>
+                                        <span style={{ color: 'var(--color-primary)' }}>{autotuneProgress}%</span>
+                                    </div>
+                                    <div style={{
+                                        height: '8px',
+                                        backgroundColor: 'var(--color-gray-200)',
+                                        borderRadius: '4px',
+                                        overflow: 'hidden'
+                                    }}>
+                                        <div style={{
+                                            height: '100%',
+                                            width: `${autotuneProgress}%`,
+                                            backgroundColor: 'var(--color-primary)',
+                                            transition: 'width 0.3s ease'
+                                        }}></div>
+                                    </div>
+                                </div>
+                                <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-gray-500)', margin: 0 }}>
+                                    Il processo è in corso. Non interrompere l'alimentazione.
+                                </p>
+                            </div>
+                        )}
+
+                        {/* Results Display */}
+                        {autotuneResults && autotuneResults.success && (
+                            <div style={{
+                                padding: 'var(--space-4)',
+                                backgroundColor: '#f0fdf4',
+                                border: '1px solid var(--color-success)',
+                                borderRadius: 'var(--radius-md)',
+                                marginBottom: 'var(--space-5)'
+                            }}>
+                                <h3 style={{ marginTop: 0, marginBottom: 'var(--space-3)', color: 'var(--color-success)' }}>
+                                    ✓ Calibrazione Completata
+                                </h3>
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-4)' }}>
+                                    <div>
+                                        <div style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-gray-500)' }}>Kp</div>
+                                        <div style={{ fontSize: 'var(--font-size-lg)', fontWeight: 600 }}>{autotuneResults.pid.Kp.toFixed(2)}</div>
+                                    </div>
+                                    <div>
+                                        <div style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-gray-500)' }}>Ki</div>
+                                        <div style={{ fontSize: 'var(--font-size-lg)', fontWeight: 600 }}>{autotuneResults.pid.Ki.toFixed(2)}</div>
+                                    </div>
+                                    <div>
+                                        <div style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-gray-500)' }}>Kd</div>
+                                        <div style={{ fontSize: 'var(--font-size-lg)', fontWeight: 600 }}>{autotuneResults.pid.Kd.toFixed(2)}</div>
+                                    </div>
+                                </div>
+                                {autotuneResults.model && (
+                                    <div style={{ marginTop: 'var(--space-3)', paddingTop: 'var(--space-3)', borderTop: '1px solid var(--color-gray-200)' }}>
+                                        <div style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-gray-600)' }}>
+                                            Dead Time: {autotuneResults.model.deadTime.toFixed(1)}s |
+                                            Time Constant: {autotuneResults.model.timeConstant.toFixed(1)}s |
+                                            Process Gain: {autotuneResults.model.processGain.toFixed(3)}
+                                        </div>
+                                    </div>
+                                )}
+                                <button
+                                    onClick={handleDownloadLog}
+                                    className="btn btn-secondary"
+                                    style={{ marginTop: 'var(--space-3)', display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}
+                                >
+                                    <Download size={16} />
+                                    Scarica Log Dati (CSV)
+                                </button>
+                            </div>
+                        )}
+
+                        {/* Error Display */}
+                        {autotuneResults && !autotuneResults.success && (
+                            <div style={{
+                                padding: 'var(--space-4)',
+                                backgroundColor: '#fef2f2',
+                                border: '1px solid var(--color-error)',
+                                borderRadius: 'var(--radius-md)',
+                                marginBottom: 'var(--space-5)'
+                            }}>
+                                <h3 style={{ marginTop: 0, marginBottom: 'var(--space-2)', color: 'var(--color-error)' }}>
+                                    ✗ Calibrazione Fallita
+                                </h3>
+                                <p style={{ margin: 0, fontSize: 'var(--font-size-sm)' }}>
+                                    {autotuneResults.error || 'Errore sconosciuto'}
+                                </p>
+                            </div>
+                        )}
+
+                        {/* Control Buttons */}
+                        <div style={{ display: 'flex', gap: 'var(--space-3)' }}>
+                            <button
+                                onClick={handleAutotuneStart}
+                                disabled={autotuneRunning}
+                                className={`btn ${autotuneRunning ? 'btn-disabled' : 'btn-primary'}`}
+                                style={{ flex: 1 }}
+                            >
+                                {autotuneRunning ? 'Calibrazione in Corso...' : 'Avvia Calibrazione'}
+                            </button>
+                            {autotuneRunning && (
+                                <button
+                                    onClick={handleAutotuneAbort}
+                                    className="btn btn-secondary"
+                                    style={{ flex: 1 }}
+                                >
+                                    Interrompi
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
 
                     {/* System Information Section (Keep logic but maybe style) */}
 

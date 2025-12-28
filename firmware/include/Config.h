@@ -74,6 +74,19 @@
 #define PID_SAMPLE_TIME 1000 // ms
 
 // ============================================
+// PID Autotune Configuration
+// ============================================
+#define AUTOTUNE_SAMPLE_INTERVAL 5000     // ms - sample every 5 seconds
+#define AUTOTUNE_STABILITY_TIME 120000    // ms - 2 minutes stability check
+#define AUTOTUNE_STABILITY_THRESHOLD 0.1f // °C - max variation for stability
+#define AUTOTUNE_STEP_DELTA 10.0f         // °C - target temperature rise
+#define AUTOTUNE_VALIDATION_TIME 900000   // ms - 15 minutes validation
+#define AUTOTUNE_MAX_OVERSHOOT 0.5f       // °C - max acceptable overshoot
+#define AUTOTUNE_SAFETY_FACTOR 0.7f       // Safety factor for Kp calculation
+#define AUTOTUNE_MAX_DURATION 2700000     // ms - 45 minutes max total time
+#define AUTOTUNE_LOG_FILE "/autotune_log.csv"
+
+// ============================================
 // Safety Parameters
 // ============================================
 #define TEMP_SAFETY_MAX 45.0f       // Emergency shutdown temperature

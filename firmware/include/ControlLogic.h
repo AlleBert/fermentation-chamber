@@ -4,68 +4,80 @@
 #ifndef CONTROL_LOGIC_H
 #define CONTROL_LOGIC_H
 
-#include <Arduino.h>
 #include "Config.h"
+#include <Arduino.h>
 
-enum ControlMode {
-  MODE_AUTO,
-  MODE_MANUAL
-};
+
+enum ControlMode { MODE_AUTO, MODE_MANUAL };
+
+// Forward declaration
+class PIDAutotune;
 
 class ControlLogic {
 public:
   ControlLogic();
-  
+
   // Initialization
   void begin();
-  
+
   // Setpoint management
   void setTemperatureSetpoint(float temp);
   void setHumiditySetpoint(float humidity);
   float getTemperatureSetpoint();
   float getHumiditySetpoint();
-  
+
   // Mode management
   void setMode(ControlMode mode);
   ControlMode getMode();
-  
+
   // Control update (call with current readings)
-  void update(float currentTemp, float currentHumidity, 
-              bool &heaterOutput, bool &humidifierOutput);
-  
+  void update(float currentTemp, float currentHumidity, bool &heaterOutput,
+              bool &humidifierOutput);
+
   // PID tuning
   void setPIDParameters(float kp, float ki, float kd);
   void getPIDParameters(float &kp, float &ki, float &kd);
-  
+
   // Manual control (only works in MANUAL mode)
   bool setManualHeater(bool state);
   bool setManualHumidifier(bool state);
+
+  // Autotune override (used by PIDAutotune class)
+  void setAutotuneOverride(bool enable, bool heaterState = false);
+  bool isAutotuneOverride() const { return autotuneOverride; }
+
+  // Allow PIDAutotune to access private members
+  friend class PIDAutotune;
 
 private:
   // Setpoints
   float tempSetpoint;
   float humiditySetpoint;
-  
+
   // Control mode
   ControlMode mode;
-  
+
   // PID parameters
   float pidKp, pidKi, pidKd;
-  
+
   // PID state
   float pidIntegral;
   float pidLastError;
   unsigned long pidLastTime;
-  
+
   // Manual states
   bool manualHeater;
   bool manualHumidifier;
-  
+
+  // Autotune override
+  bool autotuneOverride;
+  bool autotuneHeaterState;
+
   // Control methods
   bool computeTemperatureControl(float current, float setpoint);
   bool computeHumidityControl(float current, float setpoint);
   float computePID(float current, float setpoint);
-  
+
   // Timing
   unsigned long lastControlUpdate;
 };

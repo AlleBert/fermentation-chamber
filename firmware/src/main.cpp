@@ -8,9 +8,11 @@
 #include "HardwareManager.h"
 #include "MqttManager.h"
 #include "NetworkManager.h"
+#include "PIDAutotune.h"
 #include "SafetyManager.h"
 #include "WebSrv.h"
 #include <Arduino.h>
+#include <SPIFFS.h>
 
 // Global component instances
 HardwareManager hardware;
@@ -21,6 +23,7 @@ APIHandler api(&hardware, &control, &safety);
 WebServerManager webServer(&network, &api);
 MqttManager mqtt(&control, &hardware);
 DisplayManager display;
+PIDAutotune autotune;
 
 // System state
 float currentTemperature = 0.0f;
@@ -72,6 +75,16 @@ void setup() {
   // Initialize Display
   display.begin();
 
+  // Initialize SPIFFS for autotune logging
+  if (!SPIFFS.begin(true)) {
+    DEBUG_PRINTLN("WARNING: SPIFFS Mount Failed - Autotune logging disabled");
+  } else {
+    DEBUG_PRINTLN("SPIFFS mounted successfully");
+  }
+
+  // Initialize PID Autotune
+  autotune.begin();
+
   DEBUG_PRINTLN("\n========================================");
   DEBUG_PRINTLN("  System Ready (Waiting for first sensor read)...");
   DEBUG_PRINTLN("========================================\n");
@@ -100,6 +113,17 @@ void loop() {
         safety.checkSafety(currentTemperature, currentHumidity, true);
 
     if (safetyOk && !safety.isEmergencyShutdown()) {
+      // Update autotune (does nothing if not running)
+      autotune.update(currentTemperature);
+
+      // Check if autotune wants to override heater control
+      bool overrideState;
+      if (autotune.getHeaterOverride(overrideState)) {
+        control.setAutotuneOverride(true, overrideState);
+      } else {
+        control.setAutotuneOverride(false);
+      }
+
       control.update(currentTemperature, currentHumidity, heaterOutput,
                      humidifierOutput);
       hardware.setHeater(heaterOutput);

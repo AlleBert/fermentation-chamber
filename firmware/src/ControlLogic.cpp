@@ -2,16 +2,31 @@
 // PID temperature control and ON/OFF humidity control
 
 #include "ControlLogic.h"
+#include <Preferences.h>
 
 ControlLogic::ControlLogic()
     : tempSetpoint(TEMP_SETPOINT_DEFAULT),
       humiditySetpoint(HUMIDITY_SETPOINT_DEFAULT), mode(MODE_AUTO),
       pidKp(PID_KP), pidKi(PID_KI), pidKd(PID_KD), pidIntegral(0.0f),
       pidLastError(0.0f), pidLastTime(0), manualHeater(false),
-      manualHumidifier(false), lastControlUpdate(0) {}
+      manualHumidifier(false), autotuneOverride(false),
+      autotuneHeaterState(false), lastControlUpdate(0) {}
 
 void ControlLogic::begin() {
   DEBUG_PRINTLN("Initializing Control Logic...");
+
+  // Load PID parameters from Preferences if available
+  Preferences prefs;
+  if (prefs.begin("pid_params", true)) {
+    if (prefs.isKey("Kp")) {
+      pidKp = prefs.getFloat("Kp", PID_KP);
+      pidKi = prefs.getFloat("Ki", PID_KI);
+      pidKd = prefs.getFloat("Kd", PID_KD);
+      DEBUG_PRINTLN("Loaded PID parameters from Preferences");
+    }
+    prefs.end();
+  }
+
   pidLastTime = millis();
   DEBUG_PRINTF("Setpoints: Temp=%.1f°C, Humidity=%.1f%%\n", tempSetpoint,
                humiditySetpoint);
@@ -67,6 +82,13 @@ void ControlLogic::update(float currentTemp, float currentHumidity,
     return;
   }
   lastControlUpdate = millis();
+
+  // Check for autotune override first
+  if (autotuneOverride) {
+    heaterOutput = autotuneHeaterState;
+    humidifierOutput = false; // Always off during autotune
+    return;
+  }
 
   if (mode == MODE_AUTO) {
     // Automatic control
@@ -181,4 +203,16 @@ bool ControlLogic::setManualHumidifier(bool state) {
   manualHumidifier = state;
   DEBUG_PRINTF("Manual humidifier: %s\n", state ? "ON" : "OFF");
   return true;
+}
+
+void ControlLogic::setAutotuneOverride(bool enable, bool heaterState) {
+  autotuneOverride = enable;
+  autotuneHeaterState = heaterState;
+
+  if (enable) {
+    DEBUG_PRINTF("Autotune override enabled - heater: %s\n",
+                 heaterState ? "ON" : "OFF");
+  } else {
+    DEBUG_PRINTLN("Autotune override disabled");
+  }
 }

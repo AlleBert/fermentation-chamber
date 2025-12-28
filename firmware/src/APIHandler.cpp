@@ -1,4 +1,8 @@
 #include "APIHandler.h"
+#include "PIDAutotune.h"
+#include <SPIFFS.h>
+
+extern PIDAutotune autotune;
 
 APIHandler::APIHandler(HardwareManager *hw, ControlLogic *ctrl,
                        SafetyManager *safety)
@@ -190,4 +194,98 @@ String APIHandler::getModeString(ControlMode mode) {
   default:
     return "UNKNOWN";
   }
+}
+
+// ============================================
+// Autotune API Implementation
+// ============================================
+
+String APIHandler::getAutotuneStatusJson() {
+  StaticJsonDocument<512> doc;
+
+  doc["state"] = autotune.getStateString();
+  doc["progress"] = autotune.getProgress();
+  doc["running"] = autotune.isRunning();
+
+  String response;
+  serializeJson(doc, response);
+  return response;
+}
+
+bool APIHandler::handleAutotuneStart(String &responseMsg) {
+  if (autotune.isRunning()) {
+    responseMsg = "Autotune already running";
+    return false;
+  }
+
+  if (autotune.startAutotune()) {
+    responseMsg = "Autotune started successfully";
+    return true;
+  } else {
+    responseMsg = "Failed to start autotune";
+    return false;
+  }
+}
+
+bool APIHandler::handleAutotuneAbort(String &responseMsg) {
+  if (!autotune.isRunning()) {
+    responseMsg = "Autotune not running";
+    return false;
+  }
+
+  autotune.abort();
+  responseMsg = "Autotune aborted";
+  return true;
+}
+
+String APIHandler::getAutotuneResultsJson() {
+  StaticJsonDocument<1024> doc;
+
+  AutotuneResults results = autotune.getResults();
+
+  doc["success"] = results.success;
+  doc["timestamp"] = results.timestamp;
+
+  if (results.success) {
+    JsonObject pid = doc.createNestedObject("pid");
+    pid["Kp"] = results.Kp;
+    pid["Ki"] = results.Ki;
+    pid["Kd"] = results.Kd;
+
+    if (results.model.valid) {
+      JsonObject model = doc.createNestedObject("model");
+      model["deadTime"] = results.model.deadTime;
+      model["timeConstant"] = results.model.timeConstant;
+      model["processGain"] = results.model.processGain;
+    }
+  } else {
+    doc["error"] = results.errorMessage;
+  }
+
+  String response;
+  serializeJson(doc, response);
+  return response;
+}
+
+String APIHandler::getAutotuneLogCsv() {
+  if (!SPIFFS.begin(true)) {
+    return "Error: Failed to mount SPIFFS";
+  }
+
+  if (!SPIFFS.exists(AUTOTUNE_LOG_FILE)) {
+    return "Error: Log file not found";
+  }
+
+  File file = SPIFFS.open(AUTOTUNE_LOG_FILE, FILE_READ);
+  if (!file) {
+    return "Error: Failed to open log file";
+  }
+
+  String csv = "";
+  while (file.available()) {
+    csv += (char)file.read();
+  }
+  file.close();
+
+  return csv;
 }

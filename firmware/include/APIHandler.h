@@ -24,6 +24,13 @@ public:
   bool handleSetMode(uint8_t *data, size_t len, String &responseMsg);
   bool handleSetPID(uint8_t *data, size_t len, String &responseMsg);
 
+  // Autotune API
+  String getAutotuneStatusJson();
+  bool handleAutotuneStart(String &responseMsg);
+  bool handleAutotuneAbort(String &responseMsg);
+  String getAutotuneResultsJson();
+  String getAutotuneLogCsv();
+
 private:
   HardwareManager *hardware;
   ControlLogic *control;

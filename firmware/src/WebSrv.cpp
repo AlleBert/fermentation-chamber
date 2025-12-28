@@ -179,6 +179,57 @@ void WebServerManager::setupRoutes() {
         }
       });
 
+  // ============================================
+  // PID Autotune API Endpoints
+  // ============================================
+
+  // API: Get Autotune Status
+  server.on("/api/autotune/status", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              String json = api->getAutotuneStatusJson();
+              request->send(200, "application/json", json);
+            });
+
+  // API: Start Autotune
+  server.on(
+      "/api/autotune/start", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        String msg;
+        if (api->handleAutotuneStart(msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // API: Abort Autotune
+  server.on(
+      "/api/autotune/abort", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        String msg;
+        if (api->handleAutotuneAbort(msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // API: Get Autotune Results
+  server.on("/api/autotune/results", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              String json = api->getAutotuneResultsJson();
+              request->send(200, "application/json", json);
+            });
+
+  // API: Download Autotune Log (CSV)
+  server.on("/api/autotune/log", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              String csv = api->getAutotuneLogCsv();
+              request->send(200, "text/csv", csv);
+            });
+
   // Handle OTA updates (optional, keeping minimal if it was there, but original
   // didn't show specific OTA routes)
 
