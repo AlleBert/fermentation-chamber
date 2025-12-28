@@ -5,13 +5,14 @@ import { useState, useEffect } from 'react';
 import { Dashboard } from './components/Dashboard';
 import { LiveChart } from './components/LiveChart';
 import { Settings as SettingsPage } from './components/Settings';
+import { Presets } from './components/Presets';
 import { Logs } from './components/Logs';
 // import { useWebSocket } from './hooks/useWebSocket';
 import { useMqtt } from './context/MqttContext';
 import { ConnectionSettings } from './components/ConnectionSettings';
 import { apiClient } from './api/client';
 import type { SystemStatus } from '../../shared/types';
-import { LayoutDashboard, ScrollText, Settings as SettingsIcon } from 'lucide-react';
+import { LayoutDashboard, ScrollText, Settings as SettingsIcon, Utensils } from 'lucide-react';
 import { ToastProvider } from './context/ToastContext';
 import './styles/index.css';
 
@@ -21,7 +22,7 @@ interface DataPoint {
     humidity: number;
 }
 
-type Page = 'dashboard' | 'settings' | 'logs';
+type Page = 'dashboard' | 'presets' | 'logs' | 'settings';
 
 function App() {
     const [status, setStatus] = useState<SystemStatus | null>(() => {
@@ -138,6 +139,10 @@ function App() {
                         <SettingsPage status={status} />
                     )}
 
+                    {activePage === 'presets' && (
+                        <Presets onNavigate={() => setActivePage('dashboard')} />
+                    )}
+
                     {activePage === 'logs' && (
                         <Logs />
                     )}
@@ -148,6 +153,7 @@ function App() {
                     <div className="nav-container">
                         <div className="nav-buttons">
                             <NavButton page="dashboard" icon={<LayoutDashboard size={24} />} label="Dashboard" />
+                            <NavButton page="presets" icon={<Utensils size={24} />} label="Programmi" />
                             <NavButton page="logs" icon={<ScrollText size={24} />} label="Logs" />
                             <NavButton page="settings" icon={<SettingsIcon size={24} />} label="Impostazioni" />
                         </div>
