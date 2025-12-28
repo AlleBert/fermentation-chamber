@@ -56,8 +56,8 @@ void DisplayManager::setData(float temp, float hum, float targetTemp,
     int dateH = tft.fontHeight();
     tft.setFreeFont(&FreeSansBold12pt7b);
     int timeH = tft.fontHeight();
-    _headerH = dateH + timeH + 15; // Padding incluso
-    _footerH = 50;                 // Fisso per i bottoni
+    _headerH = dateH + timeH + 8; // Ridotto padding inferiore
+    _footerH = 50;                // Fisso per i bottoni
   }
 
   // Aggiorna solo se necessario per performance
@@ -150,7 +150,7 @@ void DisplayManager::drawHeader() {
   char dateStr[16];
   strftime(dateStr, sizeof(dateStr), "%d/%m/%Y", &timeinfo);
   int dateW = tft.textWidth(dateStr);
-  tft.setCursor(480 - rightMargin - dateW - 10, 20);
+  tft.setCursor(480 - rightMargin - dateW - 10, 18);
   tft.print(dateStr);
 
   // Orologio (Riga inferiore - Più grande e Bold)
@@ -160,7 +160,7 @@ void DisplayManager::drawHeader() {
   char timeStr[9];
   strftime(timeStr, sizeof(timeStr), "%H:%M", &timeinfo);
   int timeW = tft.textWidth(timeStr);
-  tft.setCursor(480 - rightMargin - timeW - 10, 40);
+  tft.setCursor(480 - rightMargin - timeW - 10, 38);
   tft.print(timeStr);
 
   // Icona Stato al posto del WiFi
@@ -247,7 +247,11 @@ void DisplayManager::drawCard(bool isTemp, bool force) {
   tft.setFreeFont(&FreeSansBold12pt7b);
 
   int minusW = tft.textWidth("-");
-  tft.setCursor(minusX + (btnSize - minusW) / 2, btnY + (btnSize / 2) + 8);
+  int fontH = tft.fontHeight();
+  // Centratura precisa: centro_y - (altezza_font / 2) + offset_baseline
+  // Per FreeSansBold12pt7b, la baseline è circa all'80% dell'altezza font
+  tft.setCursor(minusX + (btnSize - minusW) / 2,
+                btnY + (btnSize / 2) + (fontH / 4));
   tft.print("-");
 
   // Bottone Più [+]
@@ -256,7 +260,8 @@ void DisplayManager::drawCard(bool isTemp, bool force) {
   tft.setTextColor(CLR_ROSE);
 
   int plusW = tft.textWidth("+");
-  tft.setCursor(plusX + (btnSize - plusW) / 2, btnY + (btnSize / 2) + 9);
+  tft.setCursor(plusX + (btnSize - plusW) / 2,
+                btnY + (btnSize / 2) + (fontH / 4));
   tft.print("+");
 
   // Valore Target (Centrale)
@@ -313,23 +318,19 @@ void DisplayManager::drawFooter() {
   tft.fillRect(0, y, 480, _footerH, CLR_ROSE_LIGHT);
   tft.drawFastHLine(0, y, 480, CLR_GRAY_200);
 
-  // Info Modalità (Sinistra)
-  tft.setFreeFont(&FreeSans9pt7b);
-  tft.setTextColor(CLR_GRAY_500);
-  tft.setCursor(15, y + 30);
-  tft.print("Mode: ");
-  tft.setTextColor(CLR_GRAY_800);
-  tft.print(_mode);
+  // Rimosso Info Modalità come richiesto
 
   // Bottone ON/OFF (Destra) - Proporzionale
-  int powerW = 100;
-  int powerX = 480 - powerW - 15;
+  // Bottone ON/OFF (Centrato)
+  int powerW = 120;
+  int powerX = (480 - powerW) / 2;
   int powerY = y + (_footerH - 36) / 2;
   uint16_t powerColor = _systemOn ? CLR_SUCCESS : CLR_GRAY_500;
 
   tft.fillRoundRect(powerX, powerY, powerW, 36, 18, powerColor);
   tft.setTextColor(CLR_WHITE);
-  tft.setCursor(powerX + 30, powerY + 24);
+  int textW = tft.textWidth(_systemOn ? "ON" : "OFF");
+  tft.setCursor(powerX + (powerW - textW) / 2, powerY + 24);
   tft.print(_systemOn ? "ON" : "OFF");
 }
 
@@ -371,9 +372,9 @@ void DisplayManager::handleTouch(uint16_t x, uint16_t y) {
     }
   }
 
-  // Bottone ON/OFF (Footer)
-  int powerW = 100;
-  int powerX = 480 - powerW - 15;
+  // Bottone ON/OFF (Footer - Centrato)
+  int powerW = 120;
+  int powerX = (480 - powerW) / 2;
   int footerTopY = 320 - _footerH;
   int powerY = footerTopY + (_footerH - 36) / 2;
 

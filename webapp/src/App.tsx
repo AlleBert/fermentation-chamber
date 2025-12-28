@@ -82,10 +82,10 @@ function App() {
                 setpoints: telemetry.setpoints || prev?.setpoints || { temperature: 0, humidity: 0 },
                 errors: [],
                 wifi: { rssi: 0, ip: prev?.ip || '', ssid: '' },
-                ip: prev?.ip,
-                version: prev?.version,
-                sensor: prev?.sensor,
-                limits: prev?.limits
+                ip: telemetry.ip || prev?.ip,
+                version: telemetry.version || prev?.version,
+                sensor: telemetry.sensor || prev?.sensor,
+                limits: telemetry.limits || prev?.limits
             }));
         }
     }, [telemetry]);

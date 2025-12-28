@@ -10,9 +10,17 @@ interface TelemetryData {
     mode: string;
     device_id: string;
     uptime: number;
+    ip?: string;
+    version?: string;
+    sensor?: string;
     setpoints: {
         temperature: number;
         humidity: number;
+    };
+    limits?: {
+        tempMax: number;
+        tempMin: number;
+        heaterTimeout: number;
     };
 }
 

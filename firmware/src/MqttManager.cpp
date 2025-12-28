@@ -239,6 +239,8 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   }
 }
 
+#include <WiFi.h>
+
 void MqttManager::publishStatus(float temp, float hum, bool heater,
                                 bool humidifier, const char *mode) {
   if (!_mqttClient.connected())
@@ -251,7 +253,7 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     String availTopic = String("chamber/") + DEVICE_ID + "/availability";
     _mqttClient.publish(availTopic.c_str(), "online", true);
 
-    StaticJsonDocument<512> doc;
+    StaticJsonDocument<1024> doc; // Increased size for more fields
     doc["temperature"] = temp;
     doc["humidity"] = hum;
     doc["heater"] = heater;
@@ -259,12 +261,20 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     doc["mode"] = mode;
     doc["device_id"] = DEVICE_ID;
     doc["uptime"] = millis() / 1000;
+    doc["ip"] = WiFi.localIP().toString();
+    doc["version"] = FIRMWARE_VERSION;
+    doc["sensor"] = "SHT40";
 
     JsonObject setpoints = doc.createNestedObject("setpoints");
     setpoints["temperature"] = _control->getTemperatureSetpoint();
     setpoints["humidity"] = _control->getHumiditySetpoint();
 
-    char buffer[512];
+    JsonObject limits = doc.createNestedObject("limits");
+    limits["tempMax"] = TEMP_SAFETY_MAX;
+    limits["tempMin"] = TEMP_SAFETY_MIN;
+    limits["heaterTimeout"] = MAX_HEATER_ON_TIME / 60000;
+
+    char buffer[1024];
     serializeJson(doc, buffer);
 
     String topic = String("chamber/") + DEVICE_ID + "/status";
