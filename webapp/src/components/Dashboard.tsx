@@ -7,7 +7,8 @@ import { MetricCard } from './MetricCard';
 import { SliderControl } from './SliderControl';
 import { useMqtt } from '../context/MqttContext';
 import { apiClient } from '../api/client';
-import { Wifi, WifiOff, LogOut, Thermometer, Droplets, Flame, Wind, AlertTriangle } from 'lucide-react';
+import { Wifi, WifiOff, LogOut, Thermometer, Droplets, Flame, Wind, AlertTriangle, X, Clock } from 'lucide-react';
+import type { FermentationPreset } from './Presets';
 
 interface DashboardProps {
     status: SystemStatus | null;
@@ -33,13 +34,70 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     const { publish, isConfigured, disconnect } = useMqtt();
     const deviceId = 'chamber-001';
 
+    // Active program state
+    const [activeProgram, setActiveProgram] = useState<(FermentationPreset & { startTime: number }) | null>(null);
+    const [timeRemaining, setTimeRemaining] = useState(0);
+
     // Track if we've just interacted to ignore external sync briefly
     const [lastInteraction, setLastInteraction] = useState(0);
+
+    // Load active program from localStorage
+    useEffect(() => {
+        const stored = localStorage.getItem('active_program');
+        if (stored) {
+            try {
+                const program = JSON.parse(stored);
+                setActiveProgram(program);
+
+                // Apply program setpoints immediately
+                if (program.temperature !== undefined) {
+                    setTempTarget(program.temperature);
+                    setTempEnabled(true);
+                }
+                if (program.humidity !== undefined) {
+                    setHumTarget(program.humidity);
+                    setHumEnabled(true);
+                }
+
+                // Auto-apply settings
+                setTimeout(() => {
+                    commitSettings('both',
+                        program.temperature !== undefined,
+                        program.humidity !== undefined
+                    );
+                }, 500);
+            } catch (e) {
+                console.error('Failed to load active program:', e);
+            }
+        }
+    }, []);
+
+    // Timer countdown
+    useEffect(() => {
+        if (!activeProgram) return;
+
+        const interval = setInterval(() => {
+            const elapsed = Date.now() - activeProgram.startTime;
+            const remaining = (activeProgram.durationMinutes * 60 * 1000) - elapsed;
+
+            if (remaining <= 0) {
+                // Program completed - shutdown
+                handleCancelProgram();
+                clearInterval(interval);
+            } else {
+                setTimeRemaining(Math.floor(remaining / 1000));
+            }
+        }, 1000);
+
+        return () => clearInterval(interval);
+    }, [activeProgram]);
 
     // Update local state when status becomes available
     useEffect(() => {
         // Skip sync if we just clicked something (give MQTT 2s to catch up)
         if (Date.now() - lastInteraction < 2000) return;
+        // Skip sync if active program is running
+        if (activeProgram) return;
 
         if (status) {
             const isTempOn = status.setpoints.temperature > 0.1;
@@ -56,7 +114,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                 setHumTarget(status.setpoints.humidity);
             }
         }
-    }, [status?.setpoints.temperature, status?.setpoints.humidity, lastInteraction]);
+    }, [status?.setpoints.temperature, status?.setpoints.humidity, lastInteraction, activeProgram]);
 
     const commitSettings = async (type: 'temp' | 'hum' | 'both', forceTempEnabled?: boolean, forceHumEnabled?: boolean) => {
         setLoading(true);
@@ -112,6 +170,24 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
         setLastInteraction(Date.now());
         // Immediately commit the state
         commitSettings('hum', tempEnabled, newState);
+    };
+
+    const handleCancelProgram = async () => {
+        // Stop program
+        localStorage.removeItem('active_program');
+        setActiveProgram(null);
+
+        // Turn off everything
+        setTempEnabled(false);
+        setHumEnabled(false);
+        await commitSettings('both', false, false);
+    };
+
+    const formatTime = (seconds: number) => {
+        const h = Math.floor(seconds / 3600);
+        const m = Math.floor((seconds % 3600) / 60);
+        if (h === 0) return `${m}m`;
+        return `${h}h ${m}m`;
     };
 
     const handleLogout = () => {
@@ -198,6 +274,23 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         opacity: tempEnabled ? 1 : 0.5,
                         pointerEvents: tempEnabled ? 'auto' : 'none'
                     }}>
+                        {activeProgram && (
+                            <div style={{
+                                marginBottom: 'var(--space-4)',
+                                padding: 'var(--space-3)',
+                                backgroundColor: 'var(--color-primary-light)',
+                                borderRadius: 'var(--radius-md)',
+                                border: '1px solid var(--color-primary)'
+                            }}>
+                                <div style={{ fontWeight: 600, marginBottom: 'var(--space-2)', color: 'var(--color-primary)' }}>
+                                    Programma: {activeProgram.name}
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontSize: 'var(--font-size-sm)' }}>
+                                    <Clock size={16} />
+                                    <span>Tempo rimanente: {formatTime(timeRemaining)}</span>
+                                </div>
+                            </div>
+                        )}
                         <SliderControl
                             label={tempEnabled && (status?.setpoints?.temperature ?? 0) > 0 ? `Target: ${tempTarget.toFixed(1)}°C` : 'Target: --'}
                             value={tempTarget}
@@ -210,17 +303,37 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                             unit="°C"
                             step={0.5}
                         />
-                        <button
-                            className="btn btn-sm btn-primary"
-                            style={{ marginTop: '12px', width: '100%' }}
-                            onClick={() => {
-                                setLastInteraction(Date.now());
-                                commitSettings('temp');
-                            }}
-                            disabled={loading}
-                        >
-                            {loading ? '...' : 'Aggiorna Temperatura'}
-                        </button>
+                        {activeProgram ? (
+                            <button
+                                className="btn btn-sm"
+                                style={{
+                                    marginTop: '12px',
+                                    width: '100%',
+                                    backgroundColor: 'var(--color-error)',
+                                    color: 'white',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 'var(--space-2)'
+                                }}
+                                onClick={handleCancelProgram}
+                            >
+                                <X size={16} />
+                                Annulla Programma
+                            </button>
+                        ) : (
+                            <button
+                                className="btn btn-sm btn-primary"
+                                style={{ marginTop: '12px', width: '100%' }}
+                                onClick={() => {
+                                    setLastInteraction(Date.now());
+                                    commitSettings('temp');
+                                }}
+                                disabled={loading}
+                            >
+                                {loading ? '...' : 'Aggiorna Temperatura'}
+                            </button>
+                        )}
                     </div>
                 </div>
 
@@ -242,6 +355,23 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         opacity: humEnabled ? 1 : 0.5,
                         pointerEvents: humEnabled ? 'auto' : 'none'
                     }}>
+                        {activeProgram && (
+                            <div style={{
+                                marginBottom: 'var(--space-4)',
+                                padding: 'var(--space-3)',
+                                backgroundColor: '#e0f2fe',
+                                borderRadius: 'var(--radius-md)',
+                                border: '1px solid var(--color-info)'
+                            }}>
+                                <div style={{ fontWeight: 600, marginBottom: 'var(--space-2)', color: 'var(--color-info)' }}>
+                                    Programma: {activeProgram.name}
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontSize: 'var(--font-size-sm)' }}>
+                                    <Clock size={16} />
+                                    <span>Tempo rimanente: {formatTime(timeRemaining)}</span>
+                                </div>
+                            </div>
+                        )}
                         <SliderControl
                             label={humEnabled && (status?.setpoints?.humidity ?? 0) > 0 ? `Target: ${humTarget}%` : 'Target: --'}
                             value={humTarget}
@@ -254,17 +384,37 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                             unit="%"
                             step={1}
                         />
-                        <button
-                            className="btn btn-sm btn-primary"
-                            style={{ marginTop: '12px', width: '100%' }}
-                            onClick={() => {
-                                setLastInteraction(Date.now());
-                                commitSettings('hum');
-                            }}
-                            disabled={loading}
-                        >
-                            {loading ? '...' : 'Aggiorna Umidità'}
-                        </button>
+                        {activeProgram ? (
+                            <button
+                                className="btn btn-sm"
+                                style={{
+                                    marginTop: '12px',
+                                    width: '100%',
+                                    backgroundColor: 'var(--color-error)',
+                                    color: 'white',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 'var(--space-2)'
+                                }}
+                                onClick={handleCancelProgram}
+                            >
+                                <X size={16} />
+                                Annulla Programma
+                            </button>
+                        ) : (
+                            <button
+                                className="btn btn-sm btn-primary"
+                                style={{ marginTop: '12px', width: '100%' }}
+                                onClick={() => {
+                                    setLastInteraction(Date.now());
+                                    commitSettings('hum');
+                                }}
+                                disabled={loading}
+                            >
+                                {loading ? '...' : 'Aggiorna Umidità'}
+                            </button>
+                        )}
                     </div>
                 </div>
 
