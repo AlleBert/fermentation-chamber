@@ -289,3 +289,208 @@ String APIHandler::getAutotuneLogCsv() {
 
   return csv;
 }
+
+// ============================================
+// Preset Management API Implementation
+// ============================================
+
+#define PRESETS_FILE "/presets.json"
+
+bool APIHandler::loadPresets(JsonDocument &doc) {
+  if (!SPIFFS.begin(true)) {
+    return false;
+  }
+
+  if (!SPIFFS.exists(PRESETS_FILE)) {
+    // Create empty array if file doesn't exist
+    JsonArray arr = doc.to<JsonArray>();
+    return true;
+  }
+
+  File file = SPIFFS.open(PRESETS_FILE, FILE_READ);
+  if (!file) {
+    return false;
+  }
+
+  DeserializationError error = deserializeJson(doc, file);
+  file.close();
+
+  return !error;
+}
+
+bool APIHandler::savePresets(const JsonDocument &doc) {
+  if (!SPIFFS.begin(true)) {
+    return false;
+  }
+
+  File file = SPIFFS.open(PRESETS_FILE, FILE_WRITE);
+  if (!file) {
+    return false;
+  }
+
+  serializeJson(doc, file);
+  file.close();
+
+  return true;
+}
+
+String APIHandler::getPresetsJson() {
+  DynamicJsonDocument doc(4096);
+
+  if (!loadPresets(doc)) {
+    return "[]";
+  }
+
+  String response;
+  serializeJson(doc, response);
+  return response;
+}
+
+bool APIHandler::handleCreatePreset(uint8_t *data, size_t len,
+                                    String &responseMsg) {
+  DynamicJsonDocument presets(4096);
+
+  if (!loadPresets(presets)) {
+    responseMsg = "Failed to load presets";
+    return false;
+  }
+
+  // Parse new preset
+  StaticJsonDocument<512> newPreset;
+  DeserializationError error = deserializeJson(newPreset, data, len);
+
+  if (error) {
+    responseMsg = "Invalid JSON";
+    return false;
+  }
+
+  // Validate required fields
+  if (!newPreset.containsKey("id") || !newPreset.containsKey("name") ||
+      !newPreset.containsKey("durationMinutes")) {
+    responseMsg = "Missing required fields";
+    return false;
+  }
+
+  // Add to array
+  JsonArray arr = presets.as<JsonArray>();
+  JsonObject obj = arr.createNestedObject();
+  obj["id"] = newPreset["id"];
+  obj["name"] = newPreset["name"];
+
+  if (newPreset.containsKey("temperature")) {
+    obj["temperature"] = newPreset["temperature"];
+  }
+  if (newPreset.containsKey("humidity")) {
+    obj["humidity"] = newPreset["humidity"];
+  }
+
+  obj["durationMinutes"] = newPreset["durationMinutes"];
+
+  // Save
+  if (!savePresets(presets)) {
+    responseMsg = "Failed to save presets";
+    return false;
+  }
+
+  responseMsg = "Preset created";
+  return true;
+}
+
+bool APIHandler::handleUpdatePreset(const String &id, uint8_t *data, size_t len,
+                                    String &responseMsg) {
+  DynamicJsonDocument presets(4096);
+
+  if (!loadPresets(presets)) {
+    responseMsg = "Failed to load presets";
+    return false;
+  }
+
+  // Parse updated preset
+  StaticJsonDocument<512> updatedPreset;
+  DeserializationError error = deserializeJson(updatedPreset, data, len);
+
+  if (error) {
+    responseMsg = "Invalid JSON";
+    return false;
+  }
+
+  // Find and update preset
+  JsonArray arr = presets.as<JsonArray>();
+  bool found = false;
+
+  for (JsonObject preset : arr) {
+    if (preset["id"] == id) {
+      found = true;
+
+      if (updatedPreset.containsKey("name")) {
+        preset["name"] = updatedPreset["name"];
+      }
+      if (updatedPreset.containsKey("temperature")) {
+        preset["temperature"] = updatedPreset["temperature"];
+      } else {
+        preset.remove("temperature");
+      }
+      if (updatedPreset.containsKey("humidity")) {
+        preset["humidity"] = updatedPreset["humidity"];
+      } else {
+        preset.remove("humidity");
+      }
+      if (updatedPreset.containsKey("durationMinutes")) {
+        preset["durationMinutes"] = updatedPreset["durationMinutes"];
+      }
+
+      break;
+    }
+  }
+
+  if (!found) {
+    responseMsg = "Preset not found";
+    return false;
+  }
+
+  // Save
+  if (!savePresets(presets)) {
+    responseMsg = "Failed to save presets";
+    return false;
+  }
+
+  responseMsg = "Preset updated";
+  return true;
+}
+
+bool APIHandler::handleDeletePreset(const String &id, String &responseMsg) {
+  DynamicJsonDocument presets(4096);
+
+  if (!loadPresets(presets)) {
+    responseMsg = "Failed to load presets";
+    return false;
+  }
+
+  // Find and remove preset
+  JsonArray arr = presets.as<JsonArray>();
+  int indexToRemove = -1;
+
+  for (size_t i = 0; i < arr.size(); i++) {
+    if (arr[i]["id"] == id) {
+      indexToRemove = i;
+      break;
+    }
+  }
+
+  if (indexToRemove == -1) {
+    responseMsg = "Preset not found";
+    return false;
+  }
+
+  // Remove element
+  arr.remove(indexToRemove);
+
+  // Save
+  if (!savePresets(presets)) {
+    responseMsg = "Failed to save presets";
+    return false;
+  }
+
+  responseMsg = "Preset deleted";
+  return true;
+}

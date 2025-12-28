@@ -230,6 +230,69 @@ void WebServerManager::setupRoutes() {
               request->send(200, "text/csv", csv);
             });
 
+  // ============================================
+  // Preset Management API Endpoints
+  // ============================================
+
+  // API: Get All Presets
+  server.on("/api/presets", HTTP_GET, [this](AsyncWebServerRequest *request) {
+    String json = api->getPresetsJson();
+    request->send(200, "application/json", json);
+  });
+
+  // API: Create Preset
+  server.on(
+      "/api/presets", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
+      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
+             size_t index, size_t total) {
+        String msg;
+        if (api->handleCreatePreset(data, len, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // API: Update Preset
+  server.on(
+      "/api/presets/*", HTTP_PUT, [](AsyncWebServerRequest *request) {}, NULL,
+      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
+             size_t index, size_t total) {
+        // Extract ID from URL
+        String url = request->url();
+        int lastSlash = url.lastIndexOf('/');
+        String id = url.substring(lastSlash + 1);
+
+        String msg;
+        if (api->handleUpdatePreset(id, data, len, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // API: Delete Preset
+  server.on(
+      "/api/presets/*", HTTP_DELETE, [this](AsyncWebServerRequest *request) {
+        // Extract ID from URL
+        String url = request->url();
+        int lastSlash = url.lastIndexOf('/');
+        String id = url.substring(lastSlash + 1);
+
+        String msg;
+        if (api->handleDeletePreset(id, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
   // Handle OTA updates (optional, keeping minimal if it was there, but original
   // didn't show specific OTA routes)
 

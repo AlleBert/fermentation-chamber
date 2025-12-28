@@ -49,6 +49,27 @@ class ApiClient {
         const response = await this.instance.post<ApiResponse>('/api/pid', body);
         return response.data;
     }
+
+    // Preset Management
+    async getPresets(): Promise<any[]> {
+        const response = await this.instance.get<any[]>('/api/presets');
+        return response.data;
+    }
+
+    async createPreset(preset: any): Promise<ApiResponse> {
+        const response = await this.instance.post<ApiResponse>('/api/presets', preset);
+        return response.data;
+    }
+
+    async updatePreset(id: string, preset: any): Promise<ApiResponse> {
+        const response = await this.instance.put<ApiResponse>(`/api/presets/${id}`, preset);
+        return response.data;
+    }
+
+    async deletePreset(id: string): Promise<ApiResponse> {
+        const response = await this.instance.delete<ApiResponse>(`/api/presets/${id}`);
+        return response.data;
+    }
 }
 
 export const apiClient = new ApiClient();

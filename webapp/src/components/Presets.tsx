@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Plus, Edit2, Trash2, Play, Thermometer, Droplets, Clock } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import { apiClient } from '../api/client';
 
 export interface FermentationPreset {
     id: string;
@@ -250,23 +251,27 @@ export function Presets({ onNavigate }: { onNavigate: () => void }) {
     const [presets, setPresets] = useState<FermentationPreset[]>([]);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingPreset, setEditingPreset] = useState<FermentationPreset | undefined>();
+    const [loading, setLoading] = useState(false);
 
-    // Load presets from localStorage
+    // Load presets from API
     useEffect(() => {
-        const stored = localStorage.getItem('fermentation_presets');
-        if (stored) {
-            try {
-                setPresets(JSON.parse(stored));
-            } catch (e) {
-                console.error('Failed to load presets:', e);
-            }
-        }
+        loadPresets();
     }, []);
 
-    // Save presets to localStorage
-    const savePresets = (newPresets: FermentationPreset[]) => {
-        setPresets(newPresets);
-        localStorage.setItem('fermentation_presets', JSON.stringify(newPresets));
+    const loadPresets = async () => {
+        setLoading(true);
+        try {
+            const data = await apiClient.getPresets();
+            setPresets(data);
+        } catch (e) {
+            console.error('Failed to load presets:', e);
+            showToast('Errore caricamento programmi', 'error');
+            // Fallback to local storage if needed, or just show empty
+            const stored = localStorage.getItem('fermentation_presets');
+            if (stored) setPresets(JSON.parse(stored));
+        } finally {
+            setLoading(false);
+        }
     };
 
     const handleAddPreset = () => {
@@ -279,34 +284,46 @@ export function Presets({ onNavigate }: { onNavigate: () => void }) {
         setIsModalOpen(true);
     };
 
-    const handleSavePreset = (presetData: Omit<FermentationPreset, 'id'>) => {
-        if (editingPreset) {
-            // Update existing
-            const updated = presets.map(p =>
-                p.id === editingPreset.id ? { ...presetData, id: editingPreset.id } : p
-            );
-            savePresets(updated);
-            showToast('Programma aggiornato', 'success');
-        } else {
-            // Add new
-            const newPreset: FermentationPreset = {
-                ...presetData,
-                id: Date.now().toString()
-            };
-            savePresets([...presets, newPreset]);
-            showToast('Programma creato', 'success');
+    const handleSavePreset = async (presetData: Omit<FermentationPreset, 'id'>) => {
+        try {
+            if (editingPreset) {
+                // Update existing
+                await apiClient.updatePreset(editingPreset.id, presetData);
+                showToast('Programma aggiornato', 'success');
+            } else {
+                // Add new
+                const newId = Date.now().toString(); // Temporary ID handled by client, or backend could assign
+                await apiClient.createPreset({ ...presetData, id: newId });
+                showToast('Programma creato', 'success');
+            }
+            // Reload list
+            loadPresets();
+        } catch (e) {
+            console.error('Failed to save preset:', e);
+            showToast('Errore salvataggio', 'error');
         }
     };
 
-    const handleDeletePreset = (id: string) => {
+    const handleDeletePreset = async (id: string) => {
         if (confirm('Sei sicura di voler eliminare questo programma?')) {
-            savePresets(presets.filter(p => p.id !== id));
-            showToast('Programma eliminato', 'success');
+            try {
+                await apiClient.deletePreset(id);
+                showToast('Programma eliminato', 'success');
+                loadPresets();
+            } catch (e) {
+                console.error('Failed to delete preset:', e);
+                showToast('Errore eliminazione', 'error');
+            }
         }
     };
 
     const handleStartProgram = (preset: FermentationPreset) => {
-        // Store active program in localStorage
+        // Start program logic
+        // TODO: In future this could also be an API call to start firmware-side timer
+        // For now we keep using localStorage for ACTIVE program state on the client
+        // or sync it? The user asked for preset sync. 
+        // Let's keep active state local/simple for now as per previous dashboard implementation
+
         localStorage.setItem('active_program', JSON.stringify({
             ...preset,
             startTime: Date.now()
@@ -332,15 +349,20 @@ export function Presets({ onNavigate }: { onNavigate: () => void }) {
                 </div>
                 <button
                     onClick={handleAddPreset}
+                    disabled={loading}
                     className="btn btn-primary"
-                    style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}
+                    style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', opacity: loading ? 0.7 : 1 }}
                 >
                     <Plus size={20} />
                     Nuovo
                 </button>
             </div>
 
-            {presets.length === 0 ? (
+            {loading && presets.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: 'var(--space-8)' }}>
+                    <p>Caricamento programmi...</p>
+                </div>
+            ) : presets.length === 0 ? (
                 <div style={{
                     textAlign: 'center',
                     padding: 'var(--space-8)',
