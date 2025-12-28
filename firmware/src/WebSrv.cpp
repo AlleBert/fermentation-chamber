@@ -47,11 +47,9 @@ void WebServerManager::setupRoutes() {
   });
 
   // API: OTA Firmware Update
-  // This endpoint handles both the POST request and the multi-part data stream
   server.on(
       "/api/ota", HTTP_POST,
       [](AsyncWebServerRequest *request) {
-        // Final response after upload completes
         bool success = !Update.hasError();
         AsyncWebServerResponse *response = request->beginResponse(
             success ? 200 : 500, "application/json",
@@ -59,28 +57,34 @@ void WebServerManager::setupRoutes() {
                       "Riavvio...\"}"
                     : "{\"success\":false,\"message\":\"Errore durante "
                       "l'aggiornamento\"}");
-        response->addHeader("Connection", "close");
-        request->send(response);
 
+        response->addHeader("Connection", "close");
+        response->addHeader("Access-Control-Allow-Origin", "*");
+
+        // Defer restart until after the response is sent
         if (success) {
-          delay(1000);
-          ESP.restart();
+          request->onDisconnect([]() {
+            DEBUG_PRINTLN("Restarting for OTA...");
+            delay(100);
+            ESP.restart();
+          });
         }
+
+        request->send(response);
       },
       [this](AsyncWebServerRequest *request, String filename, size_t index,
              uint8_t *data, size_t len, bool final) {
-        // Chunk handler
         if (index == 0) {
           DEBUG_PRINTF("Inizio OTA: %s\n", filename.c_str());
-          // Se non specificato diversamente, usa l'intera flash disponibile
-          // (U_FLASH)
           if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
             Update.printError(Serial);
           }
         }
 
-        if (Update.write(data, len) != len) {
-          Update.printError(Serial);
+        if (!Update.hasError()) {
+          if (Update.write(data, len) != len) {
+            Update.printError(Serial);
+          }
         }
 
         if (final) {

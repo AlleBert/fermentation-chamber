@@ -46,6 +46,7 @@ MqttManager::MqttManager(ControlLogic *control, HardwareManager *hardware)
     : _control(control), _hardware(hardware), _lastReconnectAttempt(0),
       _lastStatusPublish(0) {
   _mqttClient.setClient(_wifiClient);
+  _mqttClient.setBufferSize(1024); // Necessario per JSON grandi (>256 byte)
 }
 
 void MqttManager::begin() {
@@ -249,11 +250,12 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
   if (millis() - _lastStatusPublish > MQTT_STATUS_INTERVAL) {
     _lastStatusPublish = millis();
 
-    // Heartbeat: Ensure availability is always correct
+    // Heartbeat
     String availTopic = String("chamber/") + DEVICE_ID + "/availability";
     _mqttClient.publish(availTopic.c_str(), "online", true);
 
-    StaticJsonDocument<1024> doc; // Increased size for more fields
+    // Use DynamicJsonDocument to avoid stack issues on ESP32
+    DynamicJsonDocument doc(1024);
     doc["temperature"] = temp;
     doc["humidity"] = hum;
     doc["heater"] = heater;
@@ -274,11 +276,12 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     limits["tempMin"] = TEMP_SAFETY_MIN;
     limits["heaterTimeout"] = MAX_HEATER_ON_TIME / 60000;
 
-    char buffer[1024];
+    String buffer;
     serializeJson(doc, buffer);
 
     String topic = String("chamber/") + DEVICE_ID + "/status";
-    _mqttClient.publish(topic.c_str(), buffer, true); // retained
+    _mqttClient.publish(topic.c_str(), buffer.c_str(), true); // retained
+    DEBUG_PRINTLN("MQTT Status Published with fields");
   }
 }
 

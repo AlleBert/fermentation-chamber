@@ -93,69 +93,39 @@ void loop() {
   bool newReading = hardware.readSensor(currentTemperature, currentHumidity);
 
   // 3. Process safety and control logic
-  // We run this every loop (ControlLogic has internal 2s rate limiting)
-  // but only if the sensor is healthy and the system is operational.
+  // We run this only if the system is operational and the sensor is healthy.
   if (systemOperational && hardware.isSensorHealthy()) {
-    // Check safety conditions (manager will trigger emergency if needed)
+    // Check safety conditions
     bool safetyOk =
         safety.checkSafety(currentTemperature, currentHumidity, true);
 
-    // Only process control logic and apply hardware outputs if safety is OK
     if (safetyOk && !safety.isEmergencyShutdown()) {
-      // Update control logic (internally rate-limited to 2s)
       control.update(currentTemperature, currentHumidity, heaterOutput,
                      humidifierOutput);
-
-      // Apply control outputs
       hardware.setHeater(heaterOutput);
       hardware.setHumidifier(humidifierOutput);
       safety.updateHeaterRuntime(heaterOutput);
     } else {
-      // Safety violation or emergency state - force all hardware OFF
       hardware.setHeater(false);
       hardware.setHumidifier(false);
       safety.updateHeaterRuntime(false);
-
-      static unsigned long lastInhibitLog = 0;
-      if (millis() - lastInhibitLog > 10000) {
-        DEBUG_PRINTLN("SAFETY INHIBIT: All hardware outputs forced OFF");
-        lastInhibitLog = millis();
-      }
     }
-
-    // Log status periodically (every 10 seconds)
-    static unsigned long lastLog = 0;
-    if (millis() - lastLog > 10000) {
-      DEBUG_PRINTLN("\n--- Status Update ---");
-      DEBUG_PRINTF("Temp: %.1f°C (Target: %.1f) | Hum: %.1f%% (Target: %.1f)\n",
-                   currentTemperature, control.getTemperatureSetpoint(),
-                   currentHumidity, control.getHumiditySetpoint());
-      DEBUG_PRINTF("Heater: %s | Humidifier: %s\n", heaterOutput ? "ON" : "OFF",
-                   humidifierOutput ? "ON" : "OFF");
-      DEBUG_PRINTF("Mode: %s | Uptime: %lu s\n",
-                   control.getMode() == MODE_AUTO ? "AUTO" : "MANUAL",
-                   millis() / 1000);
-      DEBUG_PRINTLN("--------------------\n");
-      lastLog = millis();
-    }
-  } else if (systemOperational && !hardware.isSensorHealthy()) {
-    // Sensor hardware communication failure - safely force outputs OFF
+  } else {
+    // SYSTEM OFF or SENSOR ERROR - Force all hardware OFF
+    heaterOutput = false;
+    humidifierOutput = false;
     hardware.setHeater(false);
     hardware.setHumidifier(false);
     safety.updateHeaterRuntime(false);
 
-    static unsigned long lastErrorLog = 0;
-    if (millis() - lastErrorLog > 10000) {
-      DEBUG_PRINTLN(
-          "ERROR: Sensor hardware communication failed or timed out.");
-      mqtt.publishLog("error", "SHT40", "Errore di comunicazione hardware");
-      lastErrorLog = millis();
+    if (!hardware.isSensorHealthy() && systemOperational) {
+      static unsigned long lastErrorLog = 0;
+      if (millis() - lastErrorLog > 10000) {
+        DEBUG_PRINTLN("ERROR: Sensor hardware communication failed.");
+        mqtt.publishLog("error", "SHT40", "Errore di comunicazione hardware");
+        lastErrorLog = millis();
+      }
     }
-  } else if (!systemOperational && newReading) {
-    // First successful reading after setup - enable operational mode
-    systemOperational = true;
-    hardware.refreshHealthCheck();
-    DEBUG_PRINTLN("System Transition: Operational mode enabled.");
   }
 
   // 4. Update Web Server, MQTT & Display

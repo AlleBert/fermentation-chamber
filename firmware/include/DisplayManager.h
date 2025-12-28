@@ -23,11 +23,25 @@ private:
   float _hum = 0;
   float _tTemp = 0;
   float _tHum = 0;
+  float _lastTempTarget = 20.0f;
+  float _lastHumTarget = 50.0f;
   bool _heater = false;
   bool _humidifier = false;
   bool _systemOn = false;
   bool _wifi = false;
   char _mode[16] = "AUTO";
+
+  // Stato per redraw chirurgico (evita flickers)
+  bool _lastHeater = false;
+  bool _lastHumidifier = false;
+  bool _lastSystemOn = false;
+
+  // Sprite per aggiornamenti rapidi senza flicker
+  TFT_eSprite _spr = TFT_eSprite(&tft);
+  TFT_eSprite _headSpr = TFT_eSprite(&tft);
+  TFT_eSprite _ctrlSpr = TFT_eSprite(&tft);
+
+  int _lastMinute = -1;
 
   // Cache Layout (Calcolati dinamicamente)
   int _headerH = 0;
@@ -37,7 +51,8 @@ private:
   void drawDashboard(bool force = false);
   void drawHeader();
   void drawFooter();
-  void drawCard(bool isTemp, bool force = false);
+  void drawCard(bool isTemp, bool forceStructure = false,
+                bool forceFooter = false, bool forceValue = false);
   void drawStatusDot(int x, int y, bool connected);
   void handleTouch(uint16_t x, uint16_t y);
 };

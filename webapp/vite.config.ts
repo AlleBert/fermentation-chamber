@@ -6,20 +6,11 @@ import viteCompression from 'vite-plugin-compression'
 export default defineConfig({
     plugins: [
         react(),
-        viteCompression({
-            algorithm: 'gzip',
-            ext: '.gz',
-        }),
     ],
     build: {
         outDir: 'dist',
         assetsDir: 'assets',
-        minify: 'terser',
-        terserOptions: {
-            compress: {
-                drop_console: true,
-            },
-        },
+        minify: 'esbuild',
         rollupOptions: {
             output: {
                 manualChunks: {
