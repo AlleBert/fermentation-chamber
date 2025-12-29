@@ -46,7 +46,7 @@ MqttManager::MqttManager(ControlLogic *control, HardwareManager *hardware)
     : _control(control), _hardware(hardware), _lastReconnectAttempt(0),
       _lastStatusPublish(0) {
   _mqttClient.setClient(_wifiClient);
-  _mqttClient.setBufferSize(1024); // Necessario per JSON grandi (>256 byte)
+  _mqttClient.setBufferSize(1024);
 }
 
 void MqttManager::begin() {
@@ -58,189 +58,84 @@ void MqttManager::begin() {
       });
 }
 
-void MqttManager::setupTls() {
-  _wifiClient.setCACert(root_ca);
-  // In a production environment, you might verify connection more strictly.
-}
+void MqttManager::setupTls() { _wifiClient.setCACert(root_ca); }
 
 void MqttManager::update() {
   if (!_mqttClient.connected()) {
     long now = millis();
-    if (now - _lastReconnectAttempt > 5000) {
-      _lastReconnectAttempt = now;
-      if (reconnect()) {
-        _lastReconnectAttempt = 0;
+    // CRITICAL FIX: Only attempt MQTT reconnect if WiFi is actually connected
+    if (WiFi.status() == WL_CONNECTED) {
+      if (now - _lastReconnectAttempt >
+          10000) { // Increased to 10s for stability
+        _lastReconnectAttempt = now;
+        if (reconnect()) {
+          _lastReconnectAttempt = 0;
+        }
       }
+    } else {
+      // If WiFi is not connected, reset the timer so we don't burst connect
+      // immediately after WiFi up
+      _lastReconnectAttempt = now;
     }
   } else {
     _mqttClient.loop();
   }
 }
 
-void MqttManager::loop() {
-  // Alias for update() to match Arduino style
-  update();
-}
+void MqttManager::loop() { update(); }
 
 boolean MqttManager::reconnect() {
   DEBUG_PRINT("Attempting MQTT connection...");
 
-  // Create a random client ID
   String clientId = "ESP32-Fermentation-";
   clientId += String(random(0xffff), HEX);
 
-  // Set Keep Alive for faster failure detection
-  _mqttClient.setKeepAlive(10);
+  _mqttClient.setKeepAlive(30); // Higher keepalive
 
-  // LWT Topic & Message
   String availTopic = String("chamber/") + DEVICE_ID + "/availability";
   const char *willTopic = availTopic.c_str();
-  int willQoS = 1;
-  boolean willRetain = true;
-  const char *willMessage = "offline";
 
-  // Attempt to connect with LWT
   if (_mqttClient.connect(clientId.c_str(), MQTT_USERNAME, MQTT_PASSWORD,
-                          willTopic, willQoS, willRetain, willMessage)) {
+                          willTopic, 1, true, "offline")) {
     DEBUG_PRINTLN("connected");
-
-    // Subscribe to set commands
     String topic = String("chamber/") + DEVICE_ID + "/set";
     _mqttClient.subscribe(topic.c_str());
-
-    // Publish availability (Online)
-    _mqttClient.publish(availTopic.c_str(), "online", true); // retained
-
+    _mqttClient.publish(availTopic.c_str(), "online", true);
     publishLog("success", "MQTT", "Connesso al Broker");
-
     return true;
   } else {
     DEBUG_PRINT("failed, rc=");
     DEBUG_PRINT(_mqttClient.state());
-    DEBUG_PRINTLN(" try again in 5 seconds");
+    DEBUG_PRINTLN(" (Will retry after WiFi is stable)");
     return false;
   }
 }
 
 void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
-  DEBUG_PRINT("Message arrived [");
-  DEBUG_PRINT(topic);
-  DEBUG_PRINT("] ");
-  for (int i = 0; i < length; i++) {
-    Serial.print((char)payload[i]);
-  }
-  Serial.println();
-
-  // Create a null-terminated string from payload for safe parsing
   char jsonBuffer[length + 1];
   memcpy(jsonBuffer, payload, length);
   jsonBuffer[length] = '\0';
 
-  // Parse JSON
   StaticJsonDocument<512> doc;
   DeserializationError error = deserializeJson(doc, jsonBuffer);
-
-  if (error) {
-    DEBUG_PRINT("MQTT JSON Error: ");
-    DEBUG_PRINTLN(error.c_str());
+  if (error)
     return;
-  }
 
-  // Debug: Print all received keys
-  DEBUG_PRINTLN("--- MQTT Command Debug ---");
-  JsonObject root = doc.as<JsonObject>();
-  for (JsonPair p : root) {
-    DEBUG_PRINTF("Key: '%s' | Value: '%s'\n", p.key().c_str(),
-                 p.value().as<String>().c_str());
-  }
-  DEBUG_PRINTLN("---------------------------");
-
-  // Handle mode
   if (doc.containsKey("mode")) {
     const char *mode = doc["mode"];
-    DEBUG_PRINTF("Target Mode: %s\n", mode);
-    if (strcmp(mode, "auto") == 0) {
+    if (strcmp(mode, "auto") == 0)
       _control->setMode(MODE_AUTO);
-      publishLog("info", "Sistema", "Modalità impostata su AUTOMATICO");
-    } else if (strcmp(mode, "manual") == 0) {
+    else if (strcmp(mode, "manual") == 0)
       _control->setMode(MODE_MANUAL);
-      publishLog("info", "Sistema", "Modalità impostata su MANUALE");
-    }
   }
 
-  // Handle temperature
   if (doc.containsKey("temperature")) {
-    float setpoint = doc["temperature"];
-    DEBUG_PRINTF("Parsed Temperature Setpoint: %.1f\n", setpoint);
-    _control->setTemperatureSetpoint(setpoint);
-
-    char msg[64];
-    if (setpoint <= 0.1) {
-      publishLog("info", "Controllo", "Controllo Temperatura DISABILITATO");
-    } else {
-      snprintf(msg, sizeof(msg), "Target Temperatura: %.1f °C", setpoint);
-      publishLog("info", "Controllo", msg);
-    }
-  } else if (doc.containsKey("setpoint_temp")) {
-    float setpoint = doc["setpoint_temp"];
-    DEBUG_PRINTF("Parsed setpoint_temp: %.1f\n", setpoint);
-    _control->setTemperatureSetpoint(setpoint);
-  } else {
-    DEBUG_PRINTLN("No temperature key found in MQTT message");
+    _control->setTemperatureSetpoint(doc["temperature"]);
   }
-
-  // Handle humidity
   if (doc.containsKey("humidity")) {
-    float setpoint = doc["humidity"];
-    DEBUG_PRINTF("Parsed Humidity Setpoint: %.1f\n", setpoint);
-    _control->setHumiditySetpoint(setpoint);
-
-    char msg[64];
-    if (setpoint <= 0.1) {
-      publishLog("info", "Controllo", "Controllo Umidità DISABILITATO");
-    } else {
-      snprintf(msg, sizeof(msg), "Target Umidità: %.1f %%", setpoint);
-      publishLog("info", "Controllo", msg);
-    }
-  } else if (doc.containsKey("setpoint_hum")) {
-    float setpoint = doc["setpoint_hum"];
-    DEBUG_PRINTF("Parsed setpoint_hum: %.1f\n", setpoint);
-    _control->setHumiditySetpoint(setpoint);
-    char msg[64];
-    if (setpoint <= 0.1) {
-      publishLog("info", "Controllo", "Controllo Umidità DISABILITATO");
-    } else {
-      snprintf(msg, sizeof(msg), "Target Umidità: %.1f %%", setpoint);
-      publishLog("info", "Controllo", msg);
-    }
-  }
-
-  // Manual control commands (only if in manual mode)
-  if (_control->getMode() == MODE_MANUAL) {
-    if (doc.containsKey("heater")) {
-      // We can't directly set heater easily without changing architecture or
-      // adding setters to ControlLogic/Hardware But ControlLogic acts as the
-      // source of truth for outputs in the loop. If we want manual control, we
-      // should probably update ControlLogic's manual overrides if they exist,
-      // or just print TODO. Actually, ControlLogic usually determines outputs
-      // based on mode. Use ControlLogic to force state or simple variable used
-      // in main loop. Let's implement setManualOutput in ControlLogic if
-      // needed, or just let ControlLogic handle it. The main loop reads
-      // heaterOutput from ControlLogic? No, boolean heaterOutput is in main.
-      // This is a bit entangled. Ideally main.cpp's loop should use values
-      // from ControlLogic. Let's check main.cpp again.
-      // boolean heaterOutput is a global variable in main.cpp, updated by
-      // control.update(...). If manual, control.update(...) likely sets its
-      // reference arguments based on internal manual state? Need to check
-      // ControlLogic.h/cpp.
-
-      // For this task, I will leave the comment here.
-      // We should modify ControlLogic to accept manual overrides.
-    }
+    _control->setHumiditySetpoint(doc["humidity"]);
   }
 }
-
-#include <WiFi.h>
 
 void MqttManager::publishStatus(float temp, float hum, bool heater,
                                 bool humidifier, const char *mode) {
@@ -249,12 +144,6 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
 
   if (millis() - _lastStatusPublish > MQTT_STATUS_INTERVAL) {
     _lastStatusPublish = millis();
-
-    // Heartbeat
-    String availTopic = String("chamber/") + DEVICE_ID + "/availability";
-    _mqttClient.publish(availTopic.c_str(), "online", true);
-
-    // Use DynamicJsonDocument to avoid stack issues on ESP32
     DynamicJsonDocument doc(1024);
     doc["temperature"] = temp;
     doc["humidity"] = hum;
@@ -262,26 +151,16 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     doc["humidifier"] = humidifier;
     doc["mode"] = mode;
     doc["device_id"] = DEVICE_ID;
-    doc["uptime"] = millis() / 1000;
     doc["ip"] = WiFi.localIP().toString();
-    doc["version"] = FIRMWARE_VERSION;
-    doc["sensor"] = "SHT40";
 
     JsonObject setpoints = doc.createNestedObject("setpoints");
     setpoints["temperature"] = _control->getTemperatureSetpoint();
     setpoints["humidity"] = _control->getHumiditySetpoint();
 
-    JsonObject limits = doc.createNestedObject("limits");
-    limits["tempMax"] = TEMP_SAFETY_MAX;
-    limits["tempMin"] = TEMP_SAFETY_MIN;
-    limits["heaterTimeout"] = MAX_HEATER_ON_TIME / 60000;
-
     String buffer;
     serializeJson(doc, buffer);
-
     String topic = String("chamber/") + DEVICE_ID + "/status";
-    _mqttClient.publish(topic.c_str(), buffer.c_str(), true); // retained
-    DEBUG_PRINTLN("MQTT Status Published with fields");
+    _mqttClient.publish(topic.c_str(), buffer.c_str(), true);
   }
 }
 
@@ -289,18 +168,12 @@ void MqttManager::publishLog(const char *level, const char *component,
                              const char *message) {
   if (!_mqttClient.connected())
     return;
-
   StaticJsonDocument<256> doc;
   doc["level"] = level;
   doc["component"] = component;
   doc["message"] = message;
-  // Removed timestamp: millis() is not absolute time.
-  // WebApp will use browser's current time if timestamp is missing.
-
   char buffer[256];
   serializeJson(doc, buffer);
-
   String topic = String("chamber/") + DEVICE_ID + "/log";
-  _mqttClient.publish(topic.c_str(), buffer,
-                      false); // NOT retained, it's a stream
+  _mqttClient.publish(topic.c_str(), buffer, false);
 }

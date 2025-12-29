@@ -1,6 +1,6 @@
 #include "APIHandler.h"
 #include "PIDAutotune.h"
-#include <SPIFFS.h>
+#include <LittleFS.h>
 
 extern PIDAutotune autotune;
 
@@ -268,25 +268,12 @@ String APIHandler::getAutotuneResultsJson() {
 }
 
 String APIHandler::getAutotuneLogCsv() {
-  if (!SPIFFS.begin(true)) {
-    return "Error: Failed to mount SPIFFS";
-  }
-
-  if (!SPIFFS.exists(AUTOTUNE_LOG_FILE)) {
-    return "Error: Log file not found";
-  }
-
-  File file = SPIFFS.open(AUTOTUNE_LOG_FILE, FILE_READ);
+  File file = LittleFS.open(AUTOTUNE_LOG_FILE);
   if (!file) {
-    return "Error: Failed to open log file";
+    return "Error opening log file";
   }
-
-  String csv = "";
-  while (file.available()) {
-    csv += (char)file.read();
-  }
+  String csv = file.readString();
   file.close();
-
   return csv;
 }
 
@@ -297,17 +284,17 @@ String APIHandler::getAutotuneLogCsv() {
 #define PRESETS_FILE "/presets.json"
 
 bool APIHandler::loadPresets(JsonDocument &doc) {
-  if (!SPIFFS.begin(true)) {
+  if (!LittleFS.begin(true)) {
     return false;
   }
 
-  if (!SPIFFS.exists(PRESETS_FILE)) {
+  if (!LittleFS.exists(PRESETS_FILE)) {
     // Create empty array if file doesn't exist
     JsonArray arr = doc.to<JsonArray>();
     return true;
   }
 
-  File file = SPIFFS.open(PRESETS_FILE, FILE_READ);
+  File file = LittleFS.open(PRESETS_FILE, FILE_READ);
   if (!file) {
     return false;
   }
@@ -319,11 +306,11 @@ bool APIHandler::loadPresets(JsonDocument &doc) {
 }
 
 bool APIHandler::savePresets(const JsonDocument &doc) {
-  if (!SPIFFS.begin(true)) {
+  if (!LittleFS.begin(true)) {
     return false;
   }
 
-  File file = SPIFFS.open(PRESETS_FILE, FILE_WRITE);
+  File file = LittleFS.open(PRESETS_FILE, FILE_WRITE);
   if (!file) {
     return false;
   }

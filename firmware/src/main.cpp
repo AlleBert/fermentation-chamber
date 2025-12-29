@@ -12,7 +12,7 @@
 #include "SafetyManager.h"
 #include "WebSrv.h"
 #include <Arduino.h>
-#include <SPIFFS.h>
+#include <LittleFS.h>
 
 // Global component instances
 HardwareManager hardware;
@@ -47,10 +47,6 @@ void setup() {
   if (!hardware.begin()) {
     DEBUG_PRINTLN(
         "WARNING: Hardware initialization failed! (Continuing anyway)");
-    // DEBUG_PRINTLN("Check sensor connections and restart.");
-    // while (1) {
-    //   delay(1000);
-    // }
   }
 
   // Initialize control logic
@@ -75,48 +71,40 @@ void setup() {
   // Initialize Display
   display.begin();
 
-  // Initialize SPIFFS for autotune logging
-  if (!SPIFFS.begin(true)) {
-    DEBUG_PRINTLN("WARNING: SPIFFS Mount Failed - Autotune logging disabled");
-  } else {
-    DEBUG_PRINTLN("SPIFFS mounted successfully");
-  }
-
   // Initialize PID Autotune
   autotune.begin();
+
+  // Activate the system
+  systemOperational = true;
+  DEBUG_PRINTLN("\n>>> SYSTEM STATUS: OPERATIONAL <<<");
 
   DEBUG_PRINTLN("\n========================================");
   DEBUG_PRINTLN("  System Ready (Waiting for first sensor read)...");
   DEBUG_PRINTLN("========================================\n");
 
-  // Initial read is done in Step 1/5, but we wait for loop to confirm stability
-  // Feed watchdog
   safety.feedWatchdog();
 }
 
 void loop() {
-
-  // Feed watchdog to show system is alive
+  // Feed watchdog
   safety.feedWatchdog();
 
-  // 1. Update Hardware Manager (LED blink, etc)
+  // 1. Update Hardware Manager
   hardware.update();
 
-  // 2. Read sensor directly (has internal rate limiting)
+  // 2. Read sensor
   bool newReading = hardware.readSensor(currentTemperature, currentHumidity);
 
   // 3. Process safety and control logic
-  // We run this only if the system is operational and the sensor is healthy.
   if (systemOperational && hardware.isSensorHealthy()) {
-    // Check safety conditions
     bool safetyOk =
         safety.checkSafety(currentTemperature, currentHumidity, true);
 
     if (safetyOk && !safety.isEmergencyShutdown()) {
-      // Update autotune (does nothing if not running)
+      // Update autotune
       autotune.update(currentTemperature);
 
-      // Check if autotune wants to override heater control
+      // Check for autotune override
       bool overrideState;
       if (autotune.getHeaterOverride(overrideState)) {
         control.setAutotuneOverride(true, overrideState);
@@ -135,7 +123,7 @@ void loop() {
       safety.updateHeaterRuntime(false);
     }
   } else {
-    // SYSTEM OFF or SENSOR ERROR - Force all hardware OFF
+    // SYSTEM OFF or SENSOR ERROR
     heaterOutput = false;
     humidifierOutput = false;
     hardware.setHeater(false);
@@ -155,24 +143,17 @@ void loop() {
   // 4. Update Web Server, MQTT & Display
   webServer.update(currentTemperature, currentHumidity);
 
-  // Feed real-time data to display
   display.setData(currentTemperature, currentHumidity,
                   control.getTemperatureSetpoint(),
                   control.getHumiditySetpoint(), heaterOutput, humidifierOutput,
                   systemOperational, network.isConnected(),
                   control.getMode() == MODE_AUTO ? "auto" : "manual");
-
-  // Update Display & Touch
   display.update();
 
-  // Update MQTT
   mqtt.update();
   mqtt.publishStatus(currentTemperature, currentHumidity, heaterOutput,
                      humidifierOutput,
                      control.getMode() == MODE_AUTO ? "auto" : "manual");
 
-  // Small delay to prevent watchdog issues
   delay(10);
 }
-
-// Global testing mode state

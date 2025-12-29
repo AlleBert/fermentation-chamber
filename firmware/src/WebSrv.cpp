@@ -1,4 +1,5 @@
 #include "WebSrv.h"
+#include <LittleFS.h>
 #include <Update.h>
 
 WebServerManager::WebServerManager(NetworkManager *network, APIHandler *api)
@@ -38,6 +39,14 @@ bool WebServerManager::begin() {
 
 void WebServerManager::setupRoutes() {
   // Serve static files from LittleFS
+  server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
+    if (LittleFS.exists("/index.html")) {
+      request->send(LittleFS, "/index.html", "text/html");
+    } else {
+      request->send(404, "text/plain", "index.html not found");
+    }
+  });
+
   server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
 
   // API: Get Status
@@ -61,7 +70,6 @@ void WebServerManager::setupRoutes() {
         response->addHeader("Connection", "close");
         response->addHeader("Access-Control-Allow-Origin", "*");
 
-        // Defer restart until after the response is sent
         if (success) {
           request->onDisconnect([]() {
             DEBUG_PRINTLN("Restarting for OTA...");
@@ -111,7 +119,7 @@ void WebServerManager::setupRoutes() {
         }
       });
 
-  // API: Set Heater (Manual)
+  // API: Set Heater Manual
   server.on(
       "/api/heater", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
       [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
@@ -121,19 +129,13 @@ void WebServerManager::setupRoutes() {
           request->send(200, "application/json",
                         "{\"success\":true,\"message\":\"" + msg + "\"}");
         } else {
-          // 403 if not manual mode, 400 if invalid (APIHandler doesn't
-          // distinguish nicely in bool return, but message handles it. Ideally
-          // we'd return a code. For now 400 is fine or we check message)
           int code = (msg == "Not in manual mode") ? 403 : 400;
-          if (msg.indexOf("ON") > 0 || msg.indexOf("OFF") > 0)
-            code = 200; // Double check success
-          // Actually api returns true/false.
           request->send(code, "application/json",
                         "{\"success\":false,\"message\":\"" + msg + "\"}");
         }
       });
 
-  // API: Set Humidifier (Manual)
+  // API: Set Humidifier Manual
   server.on(
       "/api/humidifier", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
       [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
@@ -164,83 +166,12 @@ void WebServerManager::setupRoutes() {
         }
       });
 
-  // API: Set PID Parameters
-  server.on(
-      "/api/pid", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
-      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
-             size_t index, size_t total) {
-        String msg;
-        if (api->handleSetPID(data, len, msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // ============================================
-  // PID Autotune API Endpoints
-  // ============================================
-
-  // API: Get Autotune Status
-  server.on("/api/autotune/status", HTTP_GET,
-            [this](AsyncWebServerRequest *request) {
-              String json = api->getAutotuneStatusJson();
-              request->send(200, "application/json", json);
-            });
-
-  // API: Start Autotune
-  server.on(
-      "/api/autotune/start", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        String msg;
-        if (api->handleAutotuneStart(msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // API: Abort Autotune
-  server.on(
-      "/api/autotune/abort", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        String msg;
-        if (api->handleAutotuneAbort(msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // API: Get Autotune Results
-  server.on("/api/autotune/results", HTTP_GET,
-            [this](AsyncWebServerRequest *request) {
-              String json = api->getAutotuneResultsJson();
-              request->send(200, "application/json", json);
-            });
-
-  // API: Download Autotune Log (CSV)
-  server.on("/api/autotune/log", HTTP_GET,
-            [this](AsyncWebServerRequest *request) {
-              String csv = api->getAutotuneLogCsv();
-              request->send(200, "text/csv", csv);
-            });
-
-  // ============================================
-  // Preset Management API Endpoints
-  // ============================================
-
-  // API: Get All Presets
+  // API: Presets
   server.on("/api/presets", HTTP_GET, [this](AsyncWebServerRequest *request) {
     String json = api->getPresetsJson();
     request->send(200, "application/json", json);
   });
 
-  // API: Create Preset
   server.on(
       "/api/presets", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
       [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
@@ -255,34 +186,17 @@ void WebServerManager::setupRoutes() {
         }
       });
 
-  // API: Update Preset
   server.on(
-      "/api/presets/*", HTTP_PUT, [](AsyncWebServerRequest *request) {}, NULL,
+      "/api/presets/delete", HTTP_POST, [](AsyncWebServerRequest *request) {},
+      NULL,
       [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
              size_t index, size_t total) {
-        // Extract ID from URL
-        String url = request->url();
-        int lastSlash = url.lastIndexOf('/');
-        String id = url.substring(lastSlash + 1);
-
-        String msg;
-        if (api->handleUpdatePreset(id, data, len, msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // API: Delete Preset
-  server.on(
-      "/api/presets/*", HTTP_DELETE, [this](AsyncWebServerRequest *request) {
-        // Extract ID from URL
-        String url = request->url();
-        int lastSlash = url.lastIndexOf('/');
-        String id = url.substring(lastSlash + 1);
-
+        // We'll use a simple parsing logic for ID in the body for now
+        // or just expect the ID to be passed differently.
+        // For simplicity, let's assume the ID is passed in a JSON body.
+        StaticJsonDocument<128> doc;
+        deserializeJson(doc, data, len);
+        String id = doc["id"] | "";
         String msg;
         if (api->handleDeletePreset(id, msg)) {
           request->send(200, "application/json",
@@ -293,10 +207,33 @@ void WebServerManager::setupRoutes() {
         }
       });
 
-  // Handle OTA updates (optional, keeping minimal if it was there, but original
-  // didn't show specific OTA routes)
+  // API: PID Autotune
+  server.on(
+      "/api/autotune/start", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        String msg;
+        if (api->handleAutotuneStart(msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
 
-  // 404 Handler
+  server.on("/api/autotune/stop", HTTP_POST,
+            [this](AsyncWebServerRequest *request) {
+              String msg;
+              api->handleAutotuneAbort(msg);
+              request->send(200, "application/json",
+                            "{\"success\":true,\"message\":\"" + msg + "\"}");
+            });
+
+  server.on("/api/autotune/status", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              String json = api->getAutotuneStatusJson();
+              request->send(200, "application/json", json);
+            });
+
   server.onNotFound([](AsyncWebServerRequest *request) {
     if (request->method() == HTTP_OPTIONS) {
       request->send(200);
@@ -330,13 +267,8 @@ bool WebServerManager::setupFileSystem() {
 }
 
 void WebServerManager::update(float temp, float humidity) {
-  // Update network status
-  network->update(); // Reconnect if needed
-
-  // Clean up WebSocket clients
   ws.cleanupClients();
 
-  // Broadcast updates periodically
   if (millis() - lastWSBroadcast >= WS_BROADCAST_INTERVAL) {
     broadcastUpdate(temp, humidity);
     lastWSBroadcast = millis();
@@ -351,27 +283,10 @@ void WebServerManager::onWebSocketEvent(AsyncWebSocket *server,
     DEBUG_PRINTF("WebSocket client #%u connected\n", client->id());
   } else if (type == WS_EVT_DISCONNECT) {
     DEBUG_PRINTF("WebSocket client #%u disconnected\n", client->id());
-  } else if (type == WS_EVT_DATA) {
-    // Handle incoming WebSocket data (e.g., ping messages)
-    AwsFrameInfo *info = (AwsFrameInfo *)arg;
-    if (info->final && info->index == 0 && info->len == len) {
-      if (info->opcode == WS_TEXT) {
-        String message;
-        message.reserve(len);
-        for (size_t i = 0; i < len; i++) {
-          message += (char)data[i];
-        }
-        if (message == "ping") {
-          client->text("pong");
-        }
-      }
-    }
   }
 }
 
 void WebServerManager::broadcastUpdate(float temp, float humidity) {
-  // Get full JSON status from API Handler
-  // Reuse getStatusJson for consistency
   String json = api->getStatusJson(network);
   ws.textAll(json);
 }

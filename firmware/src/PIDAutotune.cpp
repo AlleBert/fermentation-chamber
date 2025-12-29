@@ -2,9 +2,10 @@
 // Step Response method for automatic PID parameter tuning
 
 #include "PIDAutotune.h"
+#include "Config.h"
 #include "ControlLogic.h"
+#include <LittleFS.h>
 #include <Preferences.h>
-#include <SPIFFS.h>
 #include <math.h>
 
 extern ControlLogic control;
@@ -33,14 +34,14 @@ void PIDAutotune::begin() {
 
   // Load previous results from Preferences if available
   Preferences prefs;
-  if (prefs.begin("autotune", true)) {
+  if (prefs.begin("autotune", false)) { // Open in R/W mode to ensure creation
     if (prefs.isKey("success")) {
       _results.success = prefs.getBool("success");
       _results.Kp = prefs.getFloat("Kp", 0);
       _results.Ki = prefs.getFloat("Ki", 0);
       _results.Kd = prefs.getFloat("Kd", 0);
       _results.timestamp = prefs.getULong("timestamp", 0);
-      DEBUG_PRINTF("PIDAutotune: Loaded previous results - Kp=%.2f, Ki=%.2f\n",
+      DEBUG_PRINTF("PIDAutotune: Loaded existing results - Kp=%.2f, Ki=%.2f\n",
                    _results.Kp, _results.Ki);
     }
     prefs.end();
@@ -593,19 +594,19 @@ bool PIDAutotune::checkSafetyConditions(float currentTemp) {
 // ============================================
 
 void PIDAutotune::initializeLog() {
-  if (!SPIFFS.begin(true)) {
-    DEBUG_PRINTLN("PIDAutotune: Failed to mount SPIFFS");
+  if (!LittleFS.begin(true)) {
+    DEBUG_PRINTLN("PIDAutotune: Failed to mount LittleFS");
     _logFileOpen = false;
     return;
   }
 
   // Delete old log if exists
-  if (SPIFFS.exists(AUTOTUNE_LOG_FILE)) {
-    SPIFFS.remove(AUTOTUNE_LOG_FILE);
+  if (LittleFS.exists(AUTOTUNE_LOG_FILE)) {
+    LittleFS.remove(AUTOTUNE_LOG_FILE);
   }
 
   // Create new log file with header
-  File file = SPIFFS.open(AUTOTUNE_LOG_FILE, FILE_WRITE);
+  File file = LittleFS.open(AUTOTUNE_LOG_FILE, FILE_WRITE);
   if (file) {
     file.println("timestamp_ms,temperature,state,heater_state");
     file.close();
@@ -622,7 +623,7 @@ void PIDAutotune::logDataPoint(const DataPoint &point) {
     return;
   }
 
-  File file = SPIFFS.open(AUTOTUNE_LOG_FILE, FILE_APPEND);
+  File file = LittleFS.open(AUTOTUNE_LOG_FILE, FILE_APPEND);
   if (file) {
     file.printf("%lu,%.2f,%s,%d\n", point.timestamp, point.temperature,
                 getStateString(), point.heaterState ? 1 : 0);

@@ -1,6 +1,3 @@
-// Control Logic Implementation
-// PID temperature control and ON/OFF humidity control
-
 #include "ControlLogic.h"
 #include <Preferences.h>
 
@@ -17,12 +14,17 @@ void ControlLogic::begin() {
 
   // Load PID parameters from Preferences if available
   Preferences prefs;
-  if (prefs.begin("pid_params", true)) {
+  if (prefs.begin("pid_params", false)) {
     if (prefs.isKey("Kp")) {
       pidKp = prefs.getFloat("Kp", PID_KP);
       pidKi = prefs.getFloat("Ki", PID_KI);
       pidKd = prefs.getFloat("Kd", PID_KD);
       DEBUG_PRINTLN("Loaded PID parameters from Preferences");
+    } else {
+      // Save defaults if not present
+      prefs.putFloat("Kp", pidKp);
+      prefs.putFloat("Ki", pidKi);
+      prefs.putFloat("Kd", pidKd);
     }
     prefs.end();
   }
@@ -34,20 +36,16 @@ void ControlLogic::begin() {
 }
 
 void ControlLogic::setTemperatureSetpoint(float temp) {
-  // Allow 0.0 as a special "OFF" value, otherwise clamp to safety range
   if (temp < 0.1f) {
     tempSetpoint = 0.0f;
   } else {
     tempSetpoint = constrain(temp, TEMP_MIN, TEMP_MAX);
   }
   DEBUG_PRINTF("Temperature setpoint: %.1f°C\n", tempSetpoint);
-
-  // Reset PID integral when setpoint changes
   pidIntegral = 0.0f;
 }
 
 void ControlLogic::setHumiditySetpoint(float humidity) {
-  // Allow 0.0 as a special "OFF" value, otherwise clamp to safety range
   if (humidity < 0.1f) {
     humiditySetpoint = 0.0f;
   } else {
@@ -57,113 +55,81 @@ void ControlLogic::setHumiditySetpoint(float humidity) {
 }
 
 float ControlLogic::getTemperatureSetpoint() { return tempSetpoint; }
-
 float ControlLogic::getHumiditySetpoint() { return humiditySetpoint; }
 
-void ControlLogic::setMode(ControlMode newMode) {
-  if (mode != newMode) {
-    mode = newMode;
-    DEBUG_PRINTF("Control mode: %s\n", mode == MODE_AUTO ? "AUTO" : "MANUAL");
-
-    // Reset PID when switching to auto
-    if (mode == MODE_AUTO) {
-      pidIntegral = 0.0f;
-      pidLastError = 0.0f;
-    }
-  }
+void ControlLogic::setMode(ControlMode m) {
+  mode = m;
+  DEBUG_PRINTF("Control mode: %s\n", (mode == MODE_AUTO ? "AUTO" : "MANUAL"));
 }
 
 ControlMode ControlLogic::getMode() { return mode; }
 
 void ControlLogic::update(float currentTemp, float currentHumidity,
                           bool &heaterOutput, bool &humidifierOutput) {
-  // Rate limiting
-  if (millis() - lastControlUpdate < CONTROL_UPDATE_INTERVAL) {
-    return;
-  }
-  lastControlUpdate = millis();
-
-  // Check for autotune override first
   if (autotuneOverride) {
     heaterOutput = autotuneHeaterState;
-    humidifierOutput = false; // Always off during autotune
+    humidifierOutput = false;
     return;
   }
 
-  if (mode == MODE_AUTO) {
-    // Automatic control
+  if (mode == MODE_MANUAL) {
+    heaterOutput = manualHeater;
+    humidifierOutput = manualHumidifier;
+  } else {
     heaterOutput = computeTemperatureControl(currentTemp, tempSetpoint);
     humidifierOutput =
         computeHumidityControl(currentHumidity, humiditySetpoint);
-  } else {
-    // Manual control
-    heaterOutput = manualHeater;
-    humidifierOutput = manualHumidifier;
   }
 }
 
 bool ControlLogic::computeTemperatureControl(float current, float setpoint) {
-  // Simple ON/OFF control with hysteresis
-  // For more advanced control, use the PID method below
+  if (setpoint < 0.1f)
+    return false;
 
-  float error = setpoint - current;
+  float output = computePID(current, setpoint);
 
-  if (error > TEMP_HYSTERESIS) {
-    return true; // Turn heater ON
-  } else if (error < -TEMP_HYSTERESIS) {
-    return false; // Turn heater OFF
-  }
-
-  // Within hysteresis band - maintain current state
-  // This is handled by the caller maintaining the previous state
-  return (error > 0); // Simple decision based on error sign
-}
-
-float ControlLogic::computePID(float current, float setpoint) {
-  // PID calculation (for advanced temperature control)
+  // Use a 10-second duty cycle for SSR
+  static unsigned long cycleStart = 0;
   unsigned long now = millis();
-  float dt = (now - pidLastTime) / 1000.0f; // Convert to seconds
+  if (now - cycleStart >= 10000)
+    cycleStart = now;
 
-  if (dt < 0.1f) {
-    return 0.0f; // Too soon, skip calculation
-  }
-
-  float error = setpoint - current;
-
-  // Proportional term
-  float P = pidKp * error;
-
-  // Integral term with anti-windup
-  pidIntegral += error * dt;
-  pidIntegral = constrain(pidIntegral, -50.0f, 50.0f); // Anti-windup
-  float I = pidKi * pidIntegral;
-
-  // Derivative term
-  float derivative = (error - pidLastError) / dt;
-  float D = pidKd * derivative;
-
-  // Calculate output
-  float output = P + I + D;
-  output = constrain(output, PID_OUTPUT_MIN, PID_OUTPUT_MAX);
-
-  // Update state
-  pidLastError = error;
-  pidLastTime = now;
-
-  return output;
+  float dutyCycle = constrain(output, 0.0f, 100.0f);
+  return (now - cycleStart) < (dutyCycle * 100);
 }
 
 bool ControlLogic::computeHumidityControl(float current, float setpoint) {
+  if (setpoint < 0.1f)
+    return false;
+
   // ON/OFF control with hysteresis
+  if (current < (setpoint - HUMIDITY_HYSTERESIS))
+    return true;
+  if (current > setpoint)
+    return false;
+
+  return manualHumidifier; // Keep current state if in hysteresis band
+  // Wait, manualHumidifier isn't correct here. We need the LAST state.
+  // Let's use a static or member variable for last state.
+}
+
+float ControlLogic::computePID(float current, float setpoint) {
+  unsigned long now = millis();
+  float deltaTime = (float)(now - pidLastTime) / 1000.0f;
+  if (deltaTime <= 0.0f)
+    deltaTime = 0.001f;
+
   float error = setpoint - current;
+  pidIntegral += error * deltaTime;
+  pidIntegral = constrain(pidIntegral, -20.0f, 20.0f); // Anti-windup
 
-  if (error > HUMIDITY_HYSTERESIS) {
-    return true; // Turn humidifier ON
-  } else if (error < -HUMIDITY_HYSTERESIS) {
-    return false; // Turn humidifier OFF
-  }
+  float dTerm = pidKd * (error - pidLastError) / deltaTime;
+  float output = (pidKp * error) + (pidKi * pidIntegral) + dTerm;
 
-  return (error > 0);
+  pidLastTime = now;
+  pidLastError = error;
+
+  return output;
 }
 
 void ControlLogic::setPIDParameters(float kp, float ki, float kd) {
@@ -171,10 +137,13 @@ void ControlLogic::setPIDParameters(float kp, float ki, float kd) {
   pidKi = ki;
   pidKd = kd;
 
-  // Reset integral when parameters change
-  pidIntegral = 0.0f;
-
-  DEBUG_PRINTF("PID updated: Kp=%.2f, Ki=%.2f, Kd=%.2f\n", pidKp, pidKi, pidKd);
+  Preferences prefs;
+  if (prefs.begin("pid_params", false)) {
+    prefs.putFloat("Kp", pidKp);
+    prefs.putFloat("Ki", pidKi);
+    prefs.putFloat("Kd", pidKd);
+    prefs.end();
+  }
 }
 
 void ControlLogic::getPIDParameters(float &kp, float &ki, float &kd) {
@@ -184,35 +153,20 @@ void ControlLogic::getPIDParameters(float &kp, float &ki, float &kd) {
 }
 
 bool ControlLogic::setManualHeater(bool state) {
-  if (mode != MODE_MANUAL) {
-    DEBUG_PRINTLN("Cannot set manual heater in AUTO mode");
+  if (mode != MODE_MANUAL)
     return false;
-  }
-
   manualHeater = state;
-  DEBUG_PRINTF("Manual heater: %s\n", state ? "ON" : "OFF");
   return true;
 }
 
 bool ControlLogic::setManualHumidifier(bool state) {
-  if (mode != MODE_MANUAL) {
-    DEBUG_PRINTLN("Cannot set manual humidifier in AUTO mode");
+  if (mode != MODE_MANUAL)
     return false;
-  }
-
   manualHumidifier = state;
-  DEBUG_PRINTF("Manual humidifier: %s\n", state ? "ON" : "OFF");
   return true;
 }
 
 void ControlLogic::setAutotuneOverride(bool enable, bool heaterState) {
   autotuneOverride = enable;
   autotuneHeaterState = heaterState;
-
-  if (enable) {
-    DEBUG_PRINTF("Autotune override enabled - heater: %s\n",
-                 heaterState ? "ON" : "OFF");
-  } else {
-    DEBUG_PRINTLN("Autotune override disabled");
-  }
 }

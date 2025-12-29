@@ -39,9 +39,4 @@
 
 // --- Disable SPIFFS usage in TFT_eSPI (ESP32 core 3.x fix)
 #define DISABLE_ALL_LIBRARY_WARNINGS
-// #define TFT_NO_SPIFFS
-
-// Disabilita tutto il codice assembly LVGL per ESP32
-#define LV_USE_DRAW_SW_ASM 0
-#define LV_USE_DRAW_SW_ASM_HELIUM 0
-#define LV_USE_DRAW_SW_ASM_NEON 0
+#define TFT_NO_SPIFFS
