@@ -166,12 +166,83 @@ void WebServerManager::setupRoutes() {
         }
       });
 
-  // API: Presets
+  // API: Set PID Parameters
+  server.on(
+      "/api/pid", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
+      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
+             size_t index, size_t total) {
+        String msg;
+        if (api->handleSetPID(data, len, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // ============================================
+  // PID Autotune API Endpoints
+  // ============================================
+
+  // API: Get Autotune Status
+  server.on("/api/autotune/status", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              String json = api->getAutotuneStatusJson();
+              request->send(200, "application/json", json);
+            });
+
+  // API: Start Autotune
+  server.on(
+      "/api/autotune/start", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        String msg;
+        if (api->handleAutotuneStart(msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // API: Abort Autotune
+  server.on(
+      "/api/autotune/abort", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        String msg;
+        if (api->handleAutotuneAbort(msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // API: Get Autotune Results
+  server.on("/api/autotune/results", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              String json = api->getAutotuneResultsJson();
+              request->send(200, "application/json", json);
+            });
+
+  // API: Download Autotune Log (CSV)
+  server.on("/api/autotune/log", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              String csv = api->getAutotuneLogCsv();
+              request->send(200, "text/csv", csv);
+            });
+
+  // ============================================
+  // Preset Management API Endpoints
+  // ============================================
+
+  // API: Get All Presets
   server.on("/api/presets", HTTP_GET, [this](AsyncWebServerRequest *request) {
     String json = api->getPresetsJson();
     request->send(200, "application/json", json);
   });
 
+  // API: Create Preset
   server.on(
       "/api/presets", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
       [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
@@ -186,17 +257,32 @@ void WebServerManager::setupRoutes() {
         }
       });
 
+  // API: Update Preset
   server.on(
-      "/api/presets/delete", HTTP_POST, [](AsyncWebServerRequest *request) {},
-      NULL,
+      "/api/presets/*", HTTP_PUT, [](AsyncWebServerRequest *request) {}, NULL,
       [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
              size_t index, size_t total) {
-        // We'll use a simple parsing logic for ID in the body for now
-        // or just expect the ID to be passed differently.
-        // For simplicity, let's assume the ID is passed in a JSON body.
-        StaticJsonDocument<128> doc;
-        deserializeJson(doc, data, len);
-        String id = doc["id"] | "";
+        String url = request->url();
+        int lastSlash = url.lastIndexOf('/');
+        String id = url.substring(lastSlash + 1);
+
+        String msg;
+        if (api->handleUpdatePreset(id, data, len, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // API: Delete Preset
+  server.on(
+      "/api/presets/*", HTTP_DELETE, [this](AsyncWebServerRequest *request) {
+        String url = request->url();
+        int lastSlash = url.lastIndexOf('/');
+        String id = url.substring(lastSlash + 1);
+
         String msg;
         if (api->handleDeletePreset(id, msg)) {
           request->send(200, "application/json",
@@ -206,33 +292,6 @@ void WebServerManager::setupRoutes() {
                         "{\"success\":false,\"message\":\"" + msg + "\"}");
         }
       });
-
-  // API: PID Autotune
-  server.on(
-      "/api/autotune/start", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        String msg;
-        if (api->handleAutotuneStart(msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  server.on("/api/autotune/stop", HTTP_POST,
-            [this](AsyncWebServerRequest *request) {
-              String msg;
-              api->handleAutotuneAbort(msg);
-              request->send(200, "application/json",
-                            "{\"success\":true,\"message\":\"" + msg + "\"}");
-            });
-
-  server.on("/api/autotune/status", HTTP_GET,
-            [this](AsyncWebServerRequest *request) {
-              String json = api->getAutotuneStatusJson();
-              request->send(200, "application/json", json);
-            });
 
   server.onNotFound([](AsyncWebServerRequest *request) {
     if (request->method() == HTTP_OPTIONS) {
@@ -253,7 +312,6 @@ void WebServerManager::setupWebSocket() {
 
 bool WebServerManager::setupFileSystem() {
   // LittleFS initialization is now handled in main.cpp for the entire system
-  // We just return true as we assume it's already mounted correctly.
   return true;
 }
 

@@ -594,16 +594,8 @@ bool PIDAutotune::checkSafetyConditions(float currentTemp) {
 // ============================================
 
 void PIDAutotune::initializeLog() {
-<<<<<<< Updated upstream
-  if (!LittleFS.begin(true)) {
-    DEBUG_PRINTLN("PIDAutotune: Failed to mount LittleFS");
-    _logFileOpen = false;
-    return;
-  }
-=======
   // LittleFS initialization is handled in main.cpp
   _logFileOpen = false;
->>>>>>> Stashed changes
 
   // Delete old log if exists
   if (LittleFS.exists(AUTOTUNE_LOG_FILE)) {

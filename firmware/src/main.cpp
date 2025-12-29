@@ -78,12 +78,6 @@ void setup() {
   // Initialize MQTT
   mqtt.begin();
 
-<<<<<<< Updated upstream
-  // Initialize Display
-  display.begin();
-
-=======
->>>>>>> Stashed changes
   // Initialize PID Autotune
   autotune.begin();
 

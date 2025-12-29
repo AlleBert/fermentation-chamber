@@ -268,15 +268,11 @@ String APIHandler::getAutotuneResultsJson() {
 }
 
 String APIHandler::getAutotuneLogCsv() {
-<<<<<<< Updated upstream
-  File file = LittleFS.open(AUTOTUNE_LOG_FILE);
-=======
   if (!LittleFS.exists(AUTOTUNE_LOG_FILE)) {
     return "Error: Log file not found";
   }
 
   File file = LittleFS.open(AUTOTUNE_LOG_FILE, FILE_READ);
->>>>>>> Stashed changes
   if (!file) {
     return "Error opening log file";
   }
@@ -292,13 +288,6 @@ String APIHandler::getAutotuneLogCsv() {
 #define PRESETS_FILE "/presets.json"
 
 bool APIHandler::loadPresets(JsonDocument &doc) {
-<<<<<<< Updated upstream
-  if (!LittleFS.begin(true)) {
-    return false;
-  }
-
-=======
->>>>>>> Stashed changes
   if (!LittleFS.exists(PRESETS_FILE)) {
     // Create empty array if file doesn't exist
     JsonArray arr = doc.to<JsonArray>();
@@ -317,13 +306,6 @@ bool APIHandler::loadPresets(JsonDocument &doc) {
 }
 
 bool APIHandler::savePresets(const JsonDocument &doc) {
-<<<<<<< Updated upstream
-  if (!LittleFS.begin(true)) {
-    return false;
-  }
-
-=======
->>>>>>> Stashed changes
   File file = LittleFS.open(PRESETS_FILE, FILE_WRITE);
   if (!file) {
     return false;
