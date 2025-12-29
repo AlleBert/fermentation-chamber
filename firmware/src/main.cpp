@@ -37,6 +37,13 @@ void setup() {
   Serial.begin(SERIAL_BAUD_RATE);
   delay(1000);
 
+  // Initialize LittleFS for logging and data
+  if (!LittleFS.begin(true)) {
+    Serial.println("WARNING: LittleFS Mount Failed - System may be unstable");
+  } else {
+    Serial.println("LittleFS mounted successfully");
+  }
+
   DEBUG_PRINTLN("\n\n========================================");
   DEBUG_PRINTLN("  Fermentation Chamber Control System");
   DEBUG_PRINTLN("  ESP32 Firmware v1.0");
@@ -49,28 +56,34 @@ void setup() {
         "WARNING: Hardware initialization failed! (Continuing anyway)");
   }
 
+  // Initialize Display
+  DEBUG_PRINTLN("Step 2/5: Initializing display...");
+  display.begin();
+
   // Initialize control logic
-  DEBUG_PRINTLN("Step 2/5: Initializing control logic...");
+  DEBUG_PRINTLN("Step 3/5: Initializing control logic...");
   control.begin();
 
   // Initialize safety manager
-  DEBUG_PRINTLN("Step 3/5: Initializing safety manager...");
+  DEBUG_PRINTLN("Step 4/5: Initializing safety manager...");
   safety.begin();
 
   // Initialize web server
-  DEBUG_PRINTLN("Step 4/5: Initializing web server...");
+  DEBUG_PRINTLN("Step 5/5: Initializing web server...");
   if (!webServer.begin()) {
     DEBUG_PRINTLN("WARNING: Web server initialization failed!");
     DEBUG_PRINTLN("System will continue without web interface.");
   }
 
   // Initialize MQTT
-  DEBUG_PRINTLN("Step 5/5: Initializing MQTT...");
   mqtt.begin();
 
+<<<<<<< Updated upstream
   // Initialize Display
   display.begin();
 
+=======
+>>>>>>> Stashed changes
   // Initialize PID Autotune
   autotune.begin();
 

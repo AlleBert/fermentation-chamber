@@ -252,17 +252,8 @@ void WebServerManager::setupWebSocket() {
 }
 
 bool WebServerManager::setupFileSystem() {
-  if (!LittleFS.begin()) {
-    DEBUG_PRINTLN("LittleFS mount failed, formatting...");
-    if (!LittleFS.format()) {
-      DEBUG_PRINTLN("LittleFS format failed!");
-      return false;
-    }
-    if (!LittleFS.begin()) {
-      DEBUG_PRINTLN("LittleFS mount failed after format!");
-      return false;
-    }
-  }
+  // LittleFS initialization is now handled in main.cpp for the entire system
+  // We just return true as we assume it's already mounted correctly.
   return true;
 }
 
