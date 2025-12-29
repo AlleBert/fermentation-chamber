@@ -31,12 +31,23 @@ public:
   String getAutotuneResultsJson();
   String getAutotuneLogCsv();
 
+  // Preset Management API
+  String getPresetsJson();
+  bool handleCreatePreset(uint8_t *data, size_t len, String &responseMsg);
+  bool handleUpdatePreset(const String &id, uint8_t *data, size_t len,
+                          String &responseMsg);
+  bool handleDeletePreset(const String &id, String &responseMsg);
+
 private:
   HardwareManager *hardware;
   ControlLogic *control;
   SafetyManager *safety;
 
   String getModeString(ControlMode mode);
+
+  // Preset helpers
+  bool loadPresets(JsonDocument &doc);
+  bool savePresets(const JsonDocument &doc);
 };
 
 #endif // API_HANDLER_H
