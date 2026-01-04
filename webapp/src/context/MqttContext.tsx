@@ -10,6 +10,7 @@ interface TelemetryData {
     mode: string;
     device_id: string;
     uptime: number;
+    rssi?: number;
     ip?: string;
     version?: string;
     sensor?: string;

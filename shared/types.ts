@@ -23,6 +23,11 @@ export interface SystemStatus {
         tempMin: number;
         heaterTimeout: number;
     };
+    wifi?: {
+        rssi: number;
+        ip: string;
+        ssid: string;
+    };
 }
 
 export interface SetpointsRequest {
