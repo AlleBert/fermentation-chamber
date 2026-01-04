@@ -727,6 +727,91 @@ input:checked+.slider.bg-red {
     }
 }
 
+/* Smart Status Indicators & Tooltip */
+.status-indicator-container {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.status-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-2);
+    border-radius: var(--radius-lg);
+    transition: all var(--transition-base);
+    cursor: default;
+    position: relative;
+}
+
+.status-online {
+    color: var(--color-success);
+}
+
+.status-partial {
+    color: #f59e0b;
+}
+
+/* Amber/Yellow for partial connectivity */
+.status-offline {
+    color: var(--color-error);
+}
+
+.status-tooltip {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    margin-top: 8px;
+    background: rgba(31, 41, 55, 0.95);
+    backdrop-filter: blur(8px);
+    color: white;
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-xl);
+    font-size: var(--font-size-xs);
+    white-space: nowrap;
+    z-index: 1000;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-8px);
+    transition: all 0.2s ease;
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    pointer-events: none;
+}
+
+.status-icon:hover .status-tooltip {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+}
+
+.tooltip-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.tooltip-item .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+}
+
+.bg-success {
+    background-color: var(--color-success);
+}
+
+.bg-error {
+    background-color: var(--color-error);
+}
+
+.bg-info {
+    background-color: #3b82f6;
+}
+
 /* Page Layouts */
 .dashboard {
     display: flex;
@@ -1092,13 +1177,35 @@ input:checked+.slider.bg-red {
 }
 
 @keyframes heater-pulse {
-    0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(232, 194, 202, 0.7); }
-    70% { transform: scale(1.05); box-shadow: 0 0 0 10px rgba(232, 194, 202, 0); }
-    100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(232, 194, 202, 0); }
+    0% {
+        transform: scale(1);
+        box-shadow: 0 0 0 0 rgba(232, 194, 202, 0.7);
+    }
+
+    70% {
+        transform: scale(1.05);
+        box-shadow: 0 0 0 10px rgba(232, 194, 202, 0);
+    }
+
+    100% {
+        transform: scale(1);
+        box-shadow: 0 0 0 0 rgba(232, 194, 202, 0);
+    }
 }
 
 @keyframes humidifier-pulse {
-    0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(199, 162, 124, 0.7); }
-    70% { transform: scale(1.05); box-shadow: 0 0 0 10px rgba(199, 162, 124, 0); }
-    100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(199, 162, 124, 0); }
+    0% {
+        transform: scale(1);
+        box-shadow: 0 0 0 0 rgba(199, 162, 124, 0.7);
+    }
+
+    70% {
+        transform: scale(1.05);
+        box-shadow: 0 0 0 10px rgba(199, 162, 124, 0);
+    }
+
+    100% {
+        transform: scale(1);
+        box-shadow: 0 0 0 0 rgba(199, 162, 124, 0);
+    }
 }

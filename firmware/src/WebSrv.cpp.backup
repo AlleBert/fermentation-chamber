@@ -1,0 +1,452 @@
+#include "WebSrv.h"
+#include <LittleFS.h>
+#include <Update.h>
+
+WebServerManager::WebServerManager(NetworkManager *network, APIHandler *api)
+    : network(network), api(api), server(WEB_SERVER_PORT), ws("/ws"),
+      lastWSBroadcast(0) {}
+
+bool WebServerManager::begin() {
+  DEBUG_PRINTLN("Initializing Web Server...");
+
+  // Initialize filesystem
+  if (!setupFileSystem()) {
+    DEBUG_PRINTLN(
+        "ERROR: Filesystem initialization failed. Web server cannot start.");
+    return false;
+  }
+
+  // Connect to WiFi via NetworkManager
+  if (!network->begin()) {
+    DEBUG_PRINTLN("ERROR: WiFi connection failed");
+    return false;
+  }
+
+  // Setup WebSocket
+  setupWebSocket();
+
+  // Setup REST API routes and static files
+  setupRoutes();
+
+  // Start server
+  server.begin();
+
+  DEBUG_PRINTLN("Web server started successfully");
+  DEBUG_PRINTLN("Access at: http://" + network->getIPAddress());
+
+  return true;
+}
+
+bool WebServerManager::setupFileSystem() {
+  DEBUG_PRINTLN("WebSrv: Listing files in LittleFS:");
+  listDir("/", 2);
+  return true;
+}
+
+void WebServerManager::listDir(const char *dirname, uint8_t levels) {
+  File root = LittleFS.open(dirname);
+  if (!root) {
+    DEBUG_PRINTLN("- failed to open directory");
+    return;
+  }
+  if (!root.isDirectory()) {
+    DEBUG_PRINTLN(" - not a directory");
+    return;
+  }
+
+  File file = root.openNextFile();
+  while (file) {
+    if (file.isDirectory()) {
+      DEBUG_PRINTF("  DIR : %s\n", file.name());
+      if (levels) {
+        listDir(file.path(), levels - 1);
+      }
+    } else {
+      DEBUG_PRINTF("  FILE: %s  SIZE: %u\n", file.path(), file.size());
+    }
+    file = root.openNextFile();
+  }
+}
+
+// Helper function to get MIME type
+String getContentType(const String &filename) {
+  if (filename.endsWith(".html") || filename.endsWith(".htm"))
+    return "text/html";
+  if (filename.endsWith(".css"))
+    return "text/css";
+  if (filename.endsWith(".js"))
+    return "application/javascript";
+  if (filename.endsWith(".json"))
+    return "application/json";
+  if (filename.endsWith(".png"))
+    return "image/png";
+  if (filename.endsWith(".jpg") || filename.endsWith(".jpeg"))
+    return "image/jpeg";
+  if (filename.endsWith(".gif"))
+    return "image/gif";
+  if (filename.endsWith(".svg"))
+    return "image/svg+xml";
+  if (filename.endsWith(".ico"))
+    return "image/x-icon";
+  if (filename.endsWith(".xml"))
+    return "text/xml";
+  if (filename.endsWith(".pdf"))
+    return "application/pdf";
+  if (filename.endsWith(".zip"))
+    return "application/zip";
+  if (filename.endsWith(".gz"))
+    return "application/gzip";
+  if (filename.endsWith(".txt"))
+    return "text/plain";
+  return "application/octet-stream";
+}
+
+#if 0
+// Custom handler for serving gzipped files
+bool serveGzippedFile(AsyncWebServerRequest *request, const String &path) {
+  // First, check if gzipped version exists
+  String gzPath = path + ".gz";
+
+  if (LittleFS.exists(gzPath)) {
+    // Serve gzipped file
+    AsyncWebServerResponse *response =
+        request->beginResponse(LittleFS, gzPath, getContentType(path), false);
+
+    if (response) {
+      response->addHeader("Content-Encoding", "gzip");
+      response->addHeader("Cache-Control", "public, max-age=31536000");
+      request->send(response);
+    } else {
+      DEBUG_PRINTLN("WebSrv: ERROR - Failed to create response (file access?)");
+      request->send(500, "text/plain", "Internal Server Error");
+    }
+    return true;
+  }
+
+  // If gzipped file doesn't exist, check for regular file
+  if (LittleFS.exists(path)) {
+    request->send(LittleFS, path, getContentType(path));
+    return true;
+  }
+
+  return false;
+}
+#endif
+
+void WebServerManager::setupRoutes() {
+#if 0
+  // Custom handler for static files with gzip support
+  server.onNotFound([this](AsyncWebServerRequest *request) {
+    // Don't handle API requests
+    if (request->url().startsWith("/api/")) {
+      request->send(404);
+      return;
+    }
+
+    // Try to serve the requested file
+    String path = request->url();
+    if (path.endsWith("/")) {
+      path += "index.html";
+    }
+
+    // Handle root as index.html
+    if (path == "/") {
+      path = "/index.html";
+    }
+
+    if (!serveGzippedFile(request, path)) {
+      // File not found, serve 404
+      request->send(404, "text/plain", "File not found");
+    }
+  });
+#endif
+
+  // ============================================
+  // STATIC FILES — GZIP AUTOMATICO
+  // ============================================
+
+  AsyncStaticWebHandler *handler = &server.serveStatic("/", LittleFS, "/");
+
+  handler->setDefaultFile("index.html");
+  handler->setCacheControl("public, max-age=31536000");
+
+  // Questo è IL punto chiave:
+  // ESPAsyncWebServer servirà automaticamente:
+  // - /file.js  -> /file.js.gz (se esiste)
+  // - header Content-Encoding: gzip
+  handler->setTryGzipFirst(true);
+
+  // ============================================
+  // WebSocket
+  // ============================================
+  setupWebSocket();
+
+  // ============================================
+  // API Endpoints
+  // ============================================
+
+  // API: Get Status
+  server.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
+    String json = api->getStatusJson(network);
+    request->send(200, "application/json", json);
+  });
+
+  // API: OTA Firmware Update
+  server.on(
+      "/api/ota", HTTP_POST,
+      [](AsyncWebServerRequest *request) {
+        bool success = !Update.hasError();
+        AsyncWebServerResponse *response = request->beginResponse(
+            success ? 200 : 500, "application/json",
+            success ? "{\"success\":true,\"message\":\"Update completato. "
+                      "Riavvio...\"}"
+                    : "{\"success\":false,\"message\":\"Errore durante "
+                      "l'aggiornamento\"}");
+        response->addHeader("Connection", "close");
+        response->addHeader("Access-Control-Allow-Origin", "*");
+
+        if (success) {
+          request->onDisconnect([]() {
+            DEBUG_PRINTLN("Restarting for OTA...");
+            delay(100);
+            ESP.restart();
+          });
+        }
+
+        request->send(response);
+      },
+      [this](AsyncWebServerRequest *request, String filename, size_t index,
+             uint8_t *data, size_t len, bool final) {
+        if (index == 0) {
+          DEBUG_PRINTF("Inizio OTA: %s\n", filename.c_str());
+          if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+            Update.printError(Serial);
+          }
+        }
+
+        if (!Update.hasError()) {
+          if (Update.write(data, len) != len) {
+            Update.printError(Serial);
+          }
+        }
+
+        if (final) {
+          if (Update.end(true)) {
+            DEBUG_PRINTF("OTA Success: %u bytes\n", index + len);
+          } else {
+            Update.printError(Serial);
+          }
+        }
+      });
+
+  // API: Setpoints
+  server.on(
+      "/api/setpoints", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
+      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
+             size_t index, size_t total) {
+        String msg;
+        if (api->handleSetSetpoints(data, len, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // API: Heater Manual
+  server.on(
+      "/api/heater", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
+      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
+             size_t index, size_t total) {
+        String msg;
+        if (api->handleSetHeater(data, len, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          int code = (msg == "Not in manual mode") ? 403 : 400;
+          request->send(code, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // API: Humidifier Manual
+  server.on(
+      "/api/humidifier", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
+      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
+             size_t index, size_t total) {
+        String msg;
+        if (api->handleSetHumidifier(data, len, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          int code = (msg == "Not in manual mode") ? 403 : 400;
+          request->send(code, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // API: Mode
+  server.on(
+      "/api/mode", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
+      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
+             size_t index, size_t total) {
+        String msg;
+        if (api->handleSetMode(data, len, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // API: PID
+  server.on(
+      "/api/pid", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
+      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
+             size_t index, size_t total) {
+        String msg;
+        if (api->handleSetPID(data, len, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  // ============================================
+  // Autotune
+  // ============================================
+  server.on("/api/autotune/status", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              String json = api->getAutotuneStatusJson();
+              request->send(200, "application/json", json);
+            });
+
+  server.on(
+      "/api/autotune/start", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        String msg;
+        if (api->handleAutotuneStart(msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  server.on(
+      "/api/autotune/abort", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        String msg;
+        if (api->handleAutotuneAbort(msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  server.on("/api/autotune/results", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              String json = api->getAutotuneResultsJson();
+              request->send(200, "application/json", json);
+            });
+
+  server.on("/api/autotune/log", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              String csv = api->getAutotuneLogCsv();
+              request->send(200, "text/csv", csv);
+            });
+
+  // ============================================
+  // Presets
+  // ============================================
+  server.on("/api/presets", HTTP_GET, [this](AsyncWebServerRequest *request) {
+    String json = api->getPresetsJson();
+    request->send(200, "application/json", json);
+  });
+
+  server.on(
+      "/api/presets", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
+      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
+             size_t index, size_t total) {
+        String msg;
+        if (api->handleCreatePreset(data, len, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  server.on(
+      "/api/presets/*", HTTP_PUT, [](AsyncWebServerRequest *request) {}, NULL,
+      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
+             size_t index, size_t total) {
+        String url = request->url();
+        int lastSlash = url.lastIndexOf('/');
+        String id = url.substring(lastSlash + 1);
+
+        String msg;
+        if (api->handleUpdatePreset(id, data, len, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+
+  server.on(
+      "/api/presets/*", HTTP_DELETE, [this](AsyncWebServerRequest *request) {
+        String url = request->url();
+        int lastSlash = url.lastIndexOf('/');
+        String id = url.substring(lastSlash + 1);
+
+        String msg;
+        if (api->handleDeletePreset(id, msg)) {
+          request->send(200, "application/json",
+                        "{\"success\":true,\"message\":\"" + msg + "\"}");
+        } else {
+          request->send(400, "application/json",
+                        "{\"success\":false,\"message\":\"" + msg + "\"}");
+        }
+      });
+}
+
+void WebServerManager::setupWebSocket() {
+  ws.onEvent([this](AsyncWebSocket *server, AsyncWebSocketClient *client,
+                    AwsEventType type, void *arg, uint8_t *data, size_t len) {
+    this->onWebSocketEvent(server, client, type, arg, data, len);
+  });
+  server.addHandler(&ws);
+}
+
+void WebServerManager::update(float temp, float humidity) {
+  ws.cleanupClients();
+
+  if (millis() - lastWSBroadcast >= WS_BROADCAST_INTERVAL) {
+    broadcastUpdate(temp, humidity);
+    lastWSBroadcast = millis();
+  }
+}
+
+void WebServerManager::onWebSocketEvent(AsyncWebSocket *server,
+                                        AsyncWebSocketClient *client,
+                                        AwsEventType type, void *arg,
+                                        uint8_t *data, size_t len) {
+  if (type == WS_EVT_CONNECT) {
+    DEBUG_PRINTF("WebSocket client #%u connected\n", client->id());
+  } else if (type == WS_EVT_DISCONNECT) {
+    DEBUG_PRINTF("WebSocket client #%u disconnected\n", client->id());
+  }
+}
+
+void WebServerManager::broadcastUpdate(float temp, float humidity) {
+  String json = api->getStatusJson(network);
+  ws.textAll(json);
+}

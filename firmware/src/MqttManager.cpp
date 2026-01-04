@@ -87,8 +87,10 @@ void MqttManager::loop() { update(); }
 boolean MqttManager::reconnect() {
   DEBUG_PRINT("Attempting MQTT connection...");
 
-  String clientId = "ESP32-Fermentation-";
-  clientId += String(random(0xffff), HEX);
+  // SET STATIC CLIENT ID: Using a static ID (device ID) ensures that
+  // if the ESP32 reconnects, the broker immediately terminates the
+  // old session. This prevents 'ghost' offline messages from the LWT.
+  String clientId = String("ESP32-") + DEVICE_ID;
 
   _mqttClient.setKeepAlive(30); // Higher keepalive
 
@@ -152,10 +154,19 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     doc["mode"] = mode;
     doc["device_id"] = DEVICE_ID;
     doc["ip"] = WiFi.localIP().toString();
+    doc["uptime"] = millis() / 1000;
+    doc["version"] = FIRMWARE_VERSION;
+    doc["sensor"] = "SHT40";
+    doc["rssi"] = WiFi.RSSI();
 
     JsonObject setpoints = doc.createNestedObject("setpoints");
     setpoints["temperature"] = _control->getTemperatureSetpoint();
     setpoints["humidity"] = _control->getHumiditySetpoint();
+
+    JsonObject limits = doc.createNestedObject("limits");
+    limits["tempMax"] = TEMP_SAFETY_MAX;
+    limits["tempMin"] = TEMP_SAFETY_MIN;
+    limits["heaterTimeout"] = MAX_HEATER_ON_TIME / 60000;
 
     String buffer;
     serializeJson(doc, buffer);

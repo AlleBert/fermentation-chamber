@@ -6,6 +6,13 @@ import viteCompression from 'vite-plugin-compression'
 export default defineConfig({
     plugins: [
         react(),
+        viteCompression({
+            algorithm: 'gzip',
+            ext: '.gz',
+            deleteOriginFile: false,
+            threshold: 512,
+            filter: /\.(js|mjs|json|css|html|svg)$/i
+        })
     ],
     build: {
         outDir: 'dist',
@@ -13,10 +20,7 @@ export default defineConfig({
         minify: 'esbuild',
         rollupOptions: {
             output: {
-                manualChunks: {
-                    'vendor-react': ['react', 'react-dom'],
-                    'vendor-recharts': ['recharts'],
-                },
+                manualChunks: (id) => 'app', // MERGE EVERYTHING into one file
             },
         },
         chunkSizeWarningLimit: 500,

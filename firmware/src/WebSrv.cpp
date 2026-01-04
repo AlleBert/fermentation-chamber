@@ -18,14 +18,12 @@ bool WebServerManager::begin() {
 
   // Connect to WiFi via NetworkManager
   if (!network->begin()) {
-    DEBUG_PRINTLN("ERROR: WiFi connection failed");
-    return false;
+    DEBUG_PRINTLN(
+        "WARNING: WiFi connection timed out, but continuing startup...");
+    // Do not return false, let the server start! WiFi might connect later.
   }
 
-  // Setup WebSocket
-  setupWebSocket();
-
-  // Setup REST API routes
+  // Setup all routes (includes WebSocket and APIs)
   setupRoutes();
 
   // Start server
@@ -37,36 +35,263 @@ bool WebServerManager::begin() {
   return true;
 }
 
-void WebServerManager::setupRoutes() {
-  // Serve static files from LittleFS
-  server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
-    if (LittleFS.exists("/index.html")) {
-      request->send(LittleFS, "/index.html", "text/html");
+bool WebServerManager::setupFileSystem() {
+  DEBUG_PRINTLN("WebSrv: Filesystem ready.");
+  // listDir("/", 2); // Silent startup
+  return true;
+}
+
+void WebServerManager::listDir(const char *dirname, uint8_t levels) {
+  DEBUG_PRINTF("=== Listing directory: %s ===\n", dirname);
+  File root = LittleFS.open(dirname);
+  if (!root) {
+    DEBUG_PRINTLN("!!! FAILED to open directory");
+    return;
+  }
+  if (!root.isDirectory()) {
+    DEBUG_PRINTLN("!!! NOT a directory");
+    return;
+  }
+
+  File file = root.openNextFile();
+  int fileCount = 0;
+  int dirCount = 0;
+
+  while (file) {
+    if (file.isDirectory()) {
+      dirCount++;
+      DEBUG_PRINTF("  [DIR]  %s\n", file.path());
+      if (levels) {
+        listDir(file.path(), levels - 1);
+      }
     } else {
-      request->send(404, "text/plain", "index.html not found");
+      fileCount++;
+      DEBUG_PRINTF("  [FILE] %s (size: %u bytes)\n", file.path(), file.size());
     }
+    file = root.openNextFile();
+  }
+
+  DEBUG_PRINTF("=== Total: %d files, %d directories ===\n", fileCount,
+               dirCount);
+}
+
+void WebServerManager::setupRoutes() {
+  // setupStaticFiles(); // This will be handled by the server.onNotFound more
+  // cleanly
+  setupStaticFiles();
+  setupWebSocket();
+  setupAPIEndpoints();
+}
+
+void WebServerManager::setupStaticFiles() {
+
+  // Static files with automatic GZIP support
+  // DISABLE serveStatic TO DEBUG WITH CUSTOM HANDLER
+  // auto *handler = &server.serveStatic("/", LittleFS, "/");
+
+  // handler->setDefaultFile("index.html");
+  // handler->setCacheControl("max-age=3600"); // 1 hour cache for development
+
+  // CRITICAL: Enable automatic .gz file serving
+  // When browser requests /file.js, server will first try /file.js.gz
+  // handler->setTryGzipFirst(true);
+
+  DEBUG_PRINTLN("Static handler configured:");
+  DEBUG_PRINTLN("  - Default file: index.html");
+  DEBUG_PRINTLN("  - Cache control: max-age=3600");
+  DEBUG_PRINTLN("  - Try GZIP first: ENABLED");
+
+  // Add custom request handler for serving files from LittleFS
+  server.onNotFound([this](AsyncWebServerRequest *request) {
+    String url = request->url();
+
+    // Check if file exists (without .gz)
+    String path = url;
+    if (path == "/")
+      path = "/index.html";
+
+    // Determine content type
+    String contentType = "text/plain";
+    if (path.endsWith(".html"))
+      contentType = "text/html";
+    else if (path.endsWith(".css"))
+      contentType = "text/css";
+    else if (path.endsWith(".js"))
+      contentType = "application/javascript";
+    else if (path.endsWith(".json"))
+      contentType = "application/json";
+    else if (path.endsWith(".png"))
+      contentType = "image/png";
+    else if (path.endsWith(".jpg"))
+      contentType = "image/jpeg";
+    else if (path.endsWith(".ico"))
+      contentType = "image/x-icon";
+    else if (path.endsWith(".svg"))
+      contentType = "image/svg+xml";
+
+    // Check for GZIP version
+    String gzPath = path + ".gz";
+    bool gzExists = LittleFS.exists(gzPath);
+    bool fileExists = LittleFS.exists(path);
+
+    // Try to serve the file
+    if (gzExists) {
+      AsyncWebServerResponse *response =
+          request->beginResponse(LittleFS, gzPath, contentType);
+
+      if (response == NULL) {
+        DEBUG_PRINTF("!!! ERROR: Failed to serve %s (OOM/MaxFiles)\n",
+                     url.c_str());
+        request->send(500, "text/plain", "Internal Server Error");
+        return;
+      }
+
+      response->addHeader("Content-Encoding", "gzip");
+      response->addHeader("Cache-Control", "max-age=3600");
+      response->addHeader("Connection", "close");
+      request->send(response);
+      return;
+
+    } else if (fileExists) {
+      AsyncWebServerResponse *response =
+          request->beginResponse(LittleFS, path, contentType);
+
+      if (response == NULL) {
+        DEBUG_PRINTF("!!! ERROR: Failed to serve %s\n", url.c_str());
+        request->send(500, "text/plain", "Internal Server Error");
+        return;
+      }
+
+      response->addHeader("Cache-Control", "max-age=3600");
+      response->addHeader("Connection", "close");
+      request->send(response);
+      return;
+    }
+
+    // File not found
+    DEBUG_PRINTF("404: %s\n", url.c_str());
+    request->send(404, "text/plain", "File Not Found");
   });
+}
 
-  server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
-
-  // API: Get Status
+void WebServerManager::setupAPIEndpoints() {
+  // GET endpoints
   server.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
-    String json = api->getStatusJson(network);
-    request->send(200, "application/json", json);
+    request->send(200, "application/json", api->getStatusJson(network));
   });
 
-  // API: OTA Firmware Update
+  server.on(
+      "/api/autotune/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        request->send(200, "application/json", api->getAutotuneStatusJson());
+      });
+
+  server.on("/api/autotune/results", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              request->send(200, "application/json",
+                            api->getAutotuneResultsJson());
+            });
+
+  server.on("/api/autotune/log", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              request->send(200, "text/csv", api->getAutotuneLogCsv());
+            });
+
+  server.on("/api/presets", HTTP_GET, [this](AsyncWebServerRequest *request) {
+    request->send(200, "application/json", api->getPresetsJson());
+  });
+
+  // POST endpoints with data body (JSON payload)
+  struct DataEndpoint {
+    const char *path;
+    bool (APIHandler::*handler)(uint8_t *, size_t, String &);
+  };
+
+  const DataEndpoint dataEndpoints[] = {
+      {"/api/setpoints", &APIHandler::handleSetSetpoints},
+      {"/api/heater", &APIHandler::handleSetHeater},
+      {"/api/humidifier", &APIHandler::handleSetHumidifier},
+      {"/api/mode", &APIHandler::handleSetMode},
+      {"/api/pid", &APIHandler::handleSetPID},
+      {"/api/presets", &APIHandler::handleCreatePreset}};
+
+  // Register data endpoints (with JSON body)
+  for (const auto &endpoint : dataEndpoints) {
+    server.on(
+        endpoint.path, HTTP_POST,
+        [](AsyncWebServerRequest *request) {}, // Empty handler
+        NULL,                                  // No upload handler
+        [this, endpoint](AsyncWebServerRequest *request, uint8_t *data,
+                         size_t len, size_t index, size_t total) {
+          String msg;
+          bool success = (api->*(endpoint.handler))(data, len, msg);
+
+          int statusCode = 200;
+          if (!success) {
+            // Determine appropriate status code based on message
+            statusCode = (msg == "Not in manual mode") ? 403 : 400;
+          }
+          sendJsonResponse(request, statusCode, success, msg);
+        });
+  }
+
+  // POST endpoints WITHOUT data body (simple actions)
+  struct ActionEndpoint {
+    const char *path;
+    bool (APIHandler::*handler)(String &);
+  };
+
+  const ActionEndpoint actionEndpoints[] = {
+      {"/api/autotune/start", &APIHandler::handleAutotuneStart},
+      {"/api/autotune/abort", &APIHandler::handleAutotuneAbort}};
+
+  // Register action endpoints (no body)
+  for (const auto &endpoint : actionEndpoints) {
+    server.on(endpoint.path, HTTP_POST,
+              [this, endpoint](AsyncWebServerRequest *request) {
+                String msg;
+                bool success = (api->*(endpoint.handler))(msg);
+                sendJsonResponse(request, success ? 200 : 400, success, msg);
+              });
+  }
+
+  // PUT endpoint for preset (handles ID in URL)
+  server.on(
+      "/api/presets/*", HTTP_PUT, [](AsyncWebServerRequest *request) {}, NULL,
+      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
+             size_t index, size_t total) {
+        String url = request->url();
+        int lastSlash = url.lastIndexOf('/');
+        String id = url.substring(lastSlash + 1);
+
+        String msg;
+        bool success = api->handleUpdatePreset(id, data, len, msg);
+        sendJsonResponse(request, success ? 200 : 400, success, msg);
+      });
+
+  // DELETE endpoint for preset
+  server.on("/api/presets/*", HTTP_DELETE,
+            [this](AsyncWebServerRequest *request) {
+              String url = request->url();
+              int lastSlash = url.lastIndexOf('/');
+              String id = url.substring(lastSlash + 1);
+
+              String msg;
+              bool success = api->handleDeletePreset(id, msg);
+              sendJsonResponse(request, success ? 200 : 400, success, msg);
+            });
+
+  // OTA endpoint (special, requires separate handling)
   server.on(
       "/api/ota", HTTP_POST,
       [](AsyncWebServerRequest *request) {
         bool success = !Update.hasError();
-        AsyncWebServerResponse *response = request->beginResponse(
-            success ? 200 : 500, "application/json",
-            success ? "{\"success\":true,\"message\":\"Update completato. "
-                      "Riavvio...\"}"
-                    : "{\"success\":false,\"message\":\"Errore durante "
-                      "l'aggiornamento\"}");
+        String json = success ? "{\"success\":true,\"message\":\"Update "
+                                "completato. Riavvio...\"}"
+                              : "{\"success\":false,\"message\":\"Errore "
+                                "durante l'aggiornamento\"}";
 
+        AsyncWebServerResponse *response = request->beginResponse(
+            success ? 200 : 500, "application/json", json);
         response->addHeader("Connection", "close");
         response->addHeader("Access-Control-Allow-Origin", "*");
 
@@ -82,224 +307,42 @@ void WebServerManager::setupRoutes() {
       },
       [this](AsyncWebServerRequest *request, String filename, size_t index,
              uint8_t *data, size_t len, bool final) {
+        static size_t totalSize = 0;
+
         if (index == 0) {
           DEBUG_PRINTF("Inizio OTA: %s\n", filename.c_str());
+          totalSize = 0;
           if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
             Update.printError(Serial);
           }
         }
 
         if (!Update.hasError()) {
-          if (Update.write(data, len) != len) {
+          size_t written = Update.write(data, len);
+          if (written != len) {
             Update.printError(Serial);
+          } else {
+            totalSize += written;
           }
         }
 
         if (final) {
+          DEBUG_PRINTF("OTA: %u bytes totali\n", totalSize);
           if (Update.end(true)) {
-            DEBUG_PRINTF("OTA Success: %u bytes\n", index + len);
+            DEBUG_PRINTLN("OTA completato con successo");
           } else {
             Update.printError(Serial);
           }
         }
       });
+}
 
-  // API: Set Setpoints
-  server.on(
-      "/api/setpoints", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
-      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
-             size_t index, size_t total) {
-        String msg;
-        if (api->handleSetSetpoints(data, len, msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // API: Set Heater Manual
-  server.on(
-      "/api/heater", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
-      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
-             size_t index, size_t total) {
-        String msg;
-        if (api->handleSetHeater(data, len, msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          int code = (msg == "Not in manual mode") ? 403 : 400;
-          request->send(code, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // API: Set Humidifier Manual
-  server.on(
-      "/api/humidifier", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
-      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
-             size_t index, size_t total) {
-        String msg;
-        if (api->handleSetHumidifier(data, len, msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          int code = (msg == "Not in manual mode") ? 403 : 400;
-          request->send(code, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // API: Set Mode
-  server.on(
-      "/api/mode", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
-      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
-             size_t index, size_t total) {
-        String msg;
-        if (api->handleSetMode(data, len, msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // API: Set PID Parameters
-  server.on(
-      "/api/pid", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
-      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
-             size_t index, size_t total) {
-        String msg;
-        if (api->handleSetPID(data, len, msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // ============================================
-  // PID Autotune API Endpoints
-  // ============================================
-
-  // API: Get Autotune Status
-  server.on("/api/autotune/status", HTTP_GET,
-            [this](AsyncWebServerRequest *request) {
-              String json = api->getAutotuneStatusJson();
-              request->send(200, "application/json", json);
-            });
-
-  // API: Start Autotune
-  server.on(
-      "/api/autotune/start", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        String msg;
-        if (api->handleAutotuneStart(msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // API: Abort Autotune
-  server.on(
-      "/api/autotune/abort", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        String msg;
-        if (api->handleAutotuneAbort(msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // API: Get Autotune Results
-  server.on("/api/autotune/results", HTTP_GET,
-            [this](AsyncWebServerRequest *request) {
-              String json = api->getAutotuneResultsJson();
-              request->send(200, "application/json", json);
-            });
-
-  // API: Download Autotune Log (CSV)
-  server.on("/api/autotune/log", HTTP_GET,
-            [this](AsyncWebServerRequest *request) {
-              String csv = api->getAutotuneLogCsv();
-              request->send(200, "text/csv", csv);
-            });
-
-  // ============================================
-  // Preset Management API Endpoints
-  // ============================================
-
-  // API: Get All Presets
-  server.on("/api/presets", HTTP_GET, [this](AsyncWebServerRequest *request) {
-    String json = api->getPresetsJson();
-    request->send(200, "application/json", json);
-  });
-
-  // API: Create Preset
-  server.on(
-      "/api/presets", HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
-      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
-             size_t index, size_t total) {
-        String msg;
-        if (api->handleCreatePreset(data, len, msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // API: Update Preset
-  server.on(
-      "/api/presets/*", HTTP_PUT, [](AsyncWebServerRequest *request) {}, NULL,
-      [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
-             size_t index, size_t total) {
-        String url = request->url();
-        int lastSlash = url.lastIndexOf('/');
-        String id = url.substring(lastSlash + 1);
-
-        String msg;
-        if (api->handleUpdatePreset(id, data, len, msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  // API: Delete Preset
-  server.on(
-      "/api/presets/*", HTTP_DELETE, [this](AsyncWebServerRequest *request) {
-        String url = request->url();
-        int lastSlash = url.lastIndexOf('/');
-        String id = url.substring(lastSlash + 1);
-
-        String msg;
-        if (api->handleDeletePreset(id, msg)) {
-          request->send(200, "application/json",
-                        "{\"success\":true,\"message\":\"" + msg + "\"}");
-        } else {
-          request->send(400, "application/json",
-                        "{\"success\":false,\"message\":\"" + msg + "\"}");
-        }
-      });
-
-  server.onNotFound([](AsyncWebServerRequest *request) {
-    if (request->method() == HTTP_OPTIONS) {
-      request->send(200);
-    } else {
-      request->send(404, "text/plain", "Not found");
-    }
-  });
+void WebServerManager::sendJsonResponse(AsyncWebServerRequest *request,
+                                        int code, bool success,
+                                        const String &message) {
+  String json = "{\"success\":" + String(success ? "true" : "false") +
+                ",\"message\":\"" + message + "\"}";
+  request->send(code, "application/json", json);
 }
 
 void WebServerManager::setupWebSocket() {
@@ -308,11 +351,6 @@ void WebServerManager::setupWebSocket() {
     this->onWebSocketEvent(server, client, type, arg, data, len);
   });
   server.addHandler(&ws);
-}
-
-bool WebServerManager::setupFileSystem() {
-  // LittleFS initialization is now handled in main.cpp for the entire system
-  return true;
 }
 
 void WebServerManager::update(float temp, float humidity) {
@@ -336,6 +374,5 @@ void WebServerManager::onWebSocketEvent(AsyncWebSocket *server,
 }
 
 void WebServerManager::broadcastUpdate(float temp, float humidity) {
-  String json = api->getStatusJson(network);
-  ws.textAll(json);
+  ws.textAll(api->getStatusJson(network));
 }

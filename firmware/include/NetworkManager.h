@@ -5,7 +5,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
 
-
 class NetworkManager {
 public:
   NetworkManager();
@@ -19,6 +18,10 @@ public:
   // Status helpers
   bool isConnected();
   String getIPAddress();
+
+  // OTA Updates
+  void setupOTA();
+  void handleOTA();
 
 private:
   unsigned long lastReconnectAttempt;

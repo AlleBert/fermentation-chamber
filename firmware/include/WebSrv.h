@@ -11,7 +11,7 @@
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
-
+#include <functional>
 
 class WebServerManager {
 public:
@@ -37,7 +37,12 @@ private:
 
   // Setup methods
   void setupRoutes();
+  void setupStaticFiles();
   void setupWebSocket();
+  void setupAPIEndpoints();
+
+  // File system
+  void listDir(const char *dirname, uint8_t levels);
   bool setupFileSystem();
 
   // WebSocket handlers
@@ -45,6 +50,10 @@ private:
                         AwsEventType type, void *arg, uint8_t *data,
                         size_t len);
   void broadcastUpdate(float temp, float humidity);
+
+  // API helpers
+  void sendJsonResponse(AsyncWebServerRequest *request, int code, bool success,
+                        const String &message);
 };
 
 #endif // WEB_SERVER_H

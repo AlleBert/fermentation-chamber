@@ -96,6 +96,9 @@ void loop() {
   // Feed watchdog
   safety.feedWatchdog();
 
+  // Handle OTA updates
+  network.handleOTA();
+
   // 1. Update Hardware Manager
   hardware.update();
 
