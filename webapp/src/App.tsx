@@ -33,7 +33,6 @@ function App() {
     const [activePage, setActivePage] = useState<Page>('dashboard');
     // const { data: wsData, connected } = useWebSocket(); // Replaced by MQTT
     const { telemetry, connectionStatus, deviceAvailability, isConfigured } = useMqtt();
-    const [apiConnected, setApiConnected] = useState(false);
 
     // Fetch initial status (via API if local, or rely on MQTT retained message)
     const fetchStatus = async () => {
@@ -42,10 +41,8 @@ function App() {
         try {
             const data = await apiClient.getStatus();
             setStatus(data);
-            setApiConnected(true);
         } catch (error) {
             console.error('Failed to fetch status:', error);
-            setApiConnected(false);
         }
     };
 
@@ -140,7 +137,6 @@ function App() {
                                 status={status}
                                 liveData={null}
                                 connected={deviceAvailability === 'online' && connectionStatus === 'Connected'}
-                                apiConnected={apiConnected}
                                 onUpdate={fetchStatus}
                             />
 

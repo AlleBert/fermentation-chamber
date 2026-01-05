@@ -13,12 +13,11 @@ import type { FermentationPreset } from './Presets';
 interface DashboardProps {
     status: SystemStatus | null;
     liveData: { temperature: number; humidity: number } | null;
-    connected: boolean; // MQTT/Cloud
-    apiConnected: boolean; // Local IP
+    connected: boolean;
     onUpdate: () => void;
 }
 
-export function Dashboard({ status, liveData, connected, apiConnected, onUpdate }: DashboardProps) {
+export function Dashboard({ status, liveData, connected, onUpdate }: DashboardProps) {
     const currentTemp = liveData?.temperature ?? status?.temperature ?? 0;
     const currentHumidity = liveData?.humidity ?? status?.humidity ?? 0;
 
@@ -207,31 +206,15 @@ export function Dashboard({ status, liveData, connected, apiConnected, onUpdate 
                     </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                    {/* Smart WiFi Icon with Tooltip */}
-                    <div className="status-indicator-container">
-                        <div
-                            className={`status-icon ${connected && apiConnected ? 'status-online' : 'status-offline'}`}
-                        >
-                            {connected && apiConnected ? <Wifi size={24} /> : <WifiOff size={24} />}
-
-                            {/* Tooltip */}
-                            <div className="status-tooltip">
-                                <div className="tooltip-item">
-                                    <span className={`dot ${connected ? 'bg-success' : 'bg-error'}`}></span>
-                                    <span>Cloud: {connected ? 'Connesso' : 'Disconnesso'}</span>
-                                </div>
-                                <div className="tooltip-item">
-                                    <span className={`dot ${apiConnected ? 'bg-success' : 'bg-error'}`}></span>
-                                    <span>Locale (IP): {apiConnected ? 'Connesso' : 'Disconnesso'}</span>
-                                </div>
-                                {status?.wifi?.rssi !== undefined && (
-                                    <div className="tooltip-item">
-                                        <span className="dot bg-info"></span>
-                                        <span>Segnale: {status.wifi.rssi} dBm</span>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
+                    {/* WiFi Icon (Simple MQTT Status) */}
+                    <div style={{
+                        color: connected ? 'var(--color-success)' : 'var(--color-error)',
+                        display: 'flex',
+                        alignItems: 'center'
+                    }}
+                        title={connected ? "Cloud Connesso" : "Cloud Disconnesso"}
+                    >
+                        {connected ? <Wifi size={24} /> : <WifiOff size={24} />}
                     </div>
 
                     {/* Logout Icon */}
