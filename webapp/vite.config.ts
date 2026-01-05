@@ -9,7 +9,7 @@ export default defineConfig({
         viteCompression({
             algorithm: 'gzip',
             ext: '.gz',
-            deleteOriginFile: true,
+            deleteOriginFile: false,
             threshold: 512,
             filter: /\.(js|mjs|json|css|html|svg)$/i
         })

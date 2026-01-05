@@ -34,6 +34,9 @@ console.log('Step 3/3: Copying files to firmware/data...');
 try {
     copyRecursive(DIST_DIR, FIRMWARE_DATA_DIR);
     console.log('✅ Files copied successfully\n');
+    console.log('ℹ️  NOTA: Il tool è impostato per copiare SOLO i file .gz nella cartella data.');
+    console.log('   Per copiare tutti i file, modifica la funzione copyRecursive in tools/build-and-deploy.js');
+    console.log('   rimuovendo il filtro "entry.name.endsWith(\'.gz\')".\n');
 } catch (error) {
     console.error('❌ Copy failed:', error.message);
     process.exit(1);
@@ -45,9 +48,9 @@ console.log('✅ Build and Deploy Complete!');
 console.log('========================================');
 console.log('Next steps:');
 console.log('1. Upload filesystem to ESP32:');
-console.log('   cd firmware && pio run --target uploadfs');
+console.log('   cd ../firmware; pio run --target uploadfs');
 console.log('2. Upload firmware to ESP32:');
-console.log('   cd firmware && pio run --target upload');
+console.log('   cd ../firmware; pio run --target upload');
 console.log('========================================\n');
 
 // Helper function to copy directory recursively
@@ -61,9 +64,9 @@ function copyRecursive(src, dest) {
         if (entry.isDirectory()) {
             fs.mkdirSync(destPath, { recursive: true });
             copyRecursive(srcPath, destPath);
-        } else {
+        } else if (entry.name.endsWith('.gz') || entry.name === 'favicon.ico') { // <--- CANCELLA QUESTA RIGA PER COPIARE TUTTI I FILE
             fs.copyFileSync(srcPath, destPath);
             console.log(`  📄 ${entry.name}`);
-        }
+        } // <--- E CANCELLA QUESTA CHIUSURA SE VUOI TORNARE ALLA COPIA TOTALE
     }
 }
