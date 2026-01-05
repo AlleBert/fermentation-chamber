@@ -195,8 +195,16 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
 
     const publish = (topic: string, message: string) => {
-        if (client) {
-            client.publish(topic, message);
+        if (client && client.connected) {
+            try {
+                const parsed = JSON.parse(message);
+                console.log(`[MQTT OUTBOUND] Topic: ${topic}`, parsed);
+            } catch (e) {
+                console.log(`[MQTT OUTBOUND] Topic: ${topic}`, message);
+            }
+            client.publish(topic, message, { qos: 1 });
+        } else {
+            console.warn('[MQTT OUTBOUND] Cannot publish: client not connected');
         }
     };
 

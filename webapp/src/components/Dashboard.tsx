@@ -52,14 +52,22 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
             const isTempOn = status.setpoints.temperature > 0.1;
             const isHumOn = status.setpoints.humidity > 0.1;
 
-            if (isTempOn !== tempEnabled) setTempEnabled(isTempOn);
-            if (isHumOn !== humEnabled) setHumEnabled(isHumOn);
+            if (isTempOn !== tempEnabled) {
+                console.log('[DEBUG-DASHBOARD] Syncing tempEnabled from status:', isTempOn);
+                setTempEnabled(isTempOn);
+            }
+            if (isHumOn !== humEnabled) {
+                console.log('[DEBUG-DASHBOARD] Syncing humEnabled from status:', isHumOn);
+                setHumEnabled(isHumOn);
+            }
 
             // Also sync slider values if they are active and different
             if (isTempOn && status.setpoints.temperature !== tempTarget) {
+                console.log('[DEBUG-DASHBOARD] Syncing tempTarget from status:', status.setpoints.temperature);
                 setTempTarget(status.setpoints.temperature);
             }
             if (isHumOn && status.setpoints.humidity !== humTarget) {
+                console.log('[DEBUG-DASHBOARD] Syncing humTarget from status:', status.setpoints.humidity);
                 setHumTarget(status.setpoints.humidity);
             }
         }
@@ -72,6 +80,10 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
         overrideTemp?: number,
         overrideHum?: number
     ) => {
+        console.log('[DEBUG-DASHBOARD] commitSettings triggered! Type:', type, {
+            forceTempEnabled, forceHumEnabled, overrideTemp, overrideHum,
+            tempEnabled, humEnabled, tempTarget, humTarget
+        });
         setLoading(true);
         try {
             const payload: any = {};

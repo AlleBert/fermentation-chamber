@@ -264,16 +264,17 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
         setLoading(true);
         const deviceId = telemetry?.device_id || 'chamber-001';
         try {
+            console.log('[DEBUG-PRESETS] handleSavePreset called with:', newPreset);
             if (editingPreset) {
-                // Update via MQTT
+                console.log('[DEBUG-PRESETS] Updating existing preset ID:', editingPreset.id);
                 publish(`chamber/${deviceId}/set`, JSON.stringify({
                     action: 'update_preset',
                     id: editingPreset.id,
                     ...newPreset
                 }));
             } else {
-                // Create via MQTT
                 const id = Date.now().toString();
+                console.log('[DEBUG-PRESETS] Creating new preset with temporary ID:', id);
                 publish(`chamber/${deviceId}/set`, JSON.stringify({
                     action: 'create_preset',
                     id,

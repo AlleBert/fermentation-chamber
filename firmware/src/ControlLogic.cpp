@@ -2,6 +2,7 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <Preferences.h>
+#include <memory>
 
 ControlLogic::ControlLogic()
     : tempSetpoint(TEMP_SETPOINT_DEFAULT),
@@ -44,7 +45,8 @@ void ControlLogic::setTemperatureSetpoint(float temp) {
   } else {
     tempSetpoint = constrain(temp, TEMP_MIN, TEMP_MAX);
   }
-  DEBUG_PRINTF("Temperature setpoint: %.1f°C\n", tempSetpoint);
+  DEBUG_PRINTF("[CONTROLLOGIC] Temp setpoint updated: %.1f\xC2\xB0\x43\n",
+               tempSetpoint);
 
   // Reset PID integral when setpoint changes
   pidIntegral = 0.0f;
@@ -57,7 +59,8 @@ void ControlLogic::setHumiditySetpoint(float humidity) {
   } else {
     humiditySetpoint = constrain(humidity, HUMIDITY_MIN, HUMIDITY_MAX);
   }
-  DEBUG_PRINTF("Humidity setpoint: %.1f%%\n", humiditySetpoint);
+  DEBUG_PRINTF("[CONTROLLOGIC] Humidity setpoint updated: %.1f%%\n",
+               humiditySetpoint);
 }
 
 float ControlLogic::getTemperatureSetpoint() { return tempSetpoint; }

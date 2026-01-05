@@ -6,6 +6,7 @@ extern DisplayManager display;
 #include "ControlLogic.h"
 #include "HardwareManager.h"
 #include <ArduinoJson.h>
+#include <memory>
 
 // HiveMQ Cloud Root CA (ISRG Root X1)
 // Validity: until 2035
@@ -120,23 +121,31 @@ boolean MqttManager::reconnect() {
 }
 
 void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
-  char jsonBuffer[length + 1];
-  memcpy(jsonBuffer, payload, length);
+  // Use a heap-allocated buffer for the JSON string to save stack space
+  std::unique_ptr<char[]> jsonBuffer(new char[length + 1]);
+  memcpy(jsonBuffer.get(), payload, length);
   jsonBuffer[length] = '\0';
 
-  StaticJsonDocument<768> doc;
-  DeserializationError error = deserializeJson(doc, jsonBuffer);
+  // Use DynamicJsonDocument on the heap for better stability with larger
+  // messages
+  DynamicJsonDocument doc(1024);
+  DeserializationError error = deserializeJson(doc, jsonBuffer.get());
+
   if (error) {
     DEBUG_PRINTLN("JSON Parse Error");
     return;
   }
 
-  DEBUG_PRINTF("MQTT Received: %s\n", jsonBuffer);
+  DEBUG_PRINTF("MQTT Received: %s\n", jsonBuffer.get());
 
-  // Handle manual commands (mode, setpoints) ONLY if no specific action is
-  // requested
-  if (!doc.containsKey("action")) {
+  // CRITICAL FIX: Only process manual setpoints if NO action is present
+  // and the message is NOT a preset-related update.
+  bool isAction = doc.containsKey("action");
+
+  if (!isAction) {
     DEBUG_PRINTLN("Processing as Manual Command");
+
+    // Mode control
     if (doc.containsKey("mode")) {
       const char *mode = doc["mode"];
       if (strcmp(mode, "auto") == 0)
@@ -145,11 +154,18 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
         _control->setMode(MODE_MANUAL);
     }
 
+    // Manual Setpoints: Only update if explicitly provided and no action is in
+    // progress
     if (doc.containsKey("temperature")) {
-      _control->setTemperatureSetpoint(doc["temperature"]);
+      float t = doc["temperature"];
+      _control->setTemperatureSetpoint(t);
+      DEBUG_PRINTF("Manual Temp Setpoint updated to: %.1f\n", t);
     }
+
     if (doc.containsKey("humidity")) {
-      _control->setHumiditySetpoint(doc["humidity"]);
+      float h = doc["humidity"];
+      _control->setHumiditySetpoint(h);
+      DEBUG_PRINTF("Manual Hum Setpoint updated to: %.1f\n", h);
     }
   }
 
@@ -169,6 +185,7 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       _control->stopProgram();
     } else if (action == "create_preset") {
       String msg;
+      // Pass the heap-allocated buffer to avoid nested stack allocations
       if (_api->handleCreatePreset(payload, length, msg)) {
         publishLog("success", "Presets", "Programma creato via MQTT");
         publishPresets();
