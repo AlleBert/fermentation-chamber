@@ -271,7 +271,9 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
                     id: editingPreset.id,
                     ...newPreset
                 };
-                publish(`chamber/${deviceId}/preset/set`, JSON.stringify(payload));
+                const jsonString = JSON.stringify(payload);
+                console.log(`[DEBUG-FLOW] Publishing update_preset (Size: ${new Blob([jsonString]).size} bytes):`, payload);
+                publish(`chamber/${deviceId}/preset/set`, jsonString);
             } else {
                 const id = Date.now().toString();
                 const payload = {
@@ -279,7 +281,9 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
                     id,
                     ...newPreset
                 };
-                publish(`chamber/${deviceId}/preset/set`, JSON.stringify(payload));
+                const jsonString = JSON.stringify(payload);
+                console.log(`[DEBUG-FLOW] Publishing create_preset (Size: ${new Blob([jsonString]).size} bytes):`, payload);
+                publish(`chamber/${deviceId}/preset/set`, jsonString);
             }
             setIsModalOpen(false);
             showToast(editingPreset ? 'Richiesta aggiornamento inviata' : 'Richiesta creazione inviata', 'success');
@@ -380,6 +384,26 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
                 <div>
                     <h1 className="page-title">Programmi di Lievitazione</h1>
                     <p className="page-subtitle">Crea e gestisci i tuoi programmi personalizzati</p>
+                    {/* Storage Indicator */}
+                    <div style={{ marginTop: 'var(--space-3)', width: '200px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                            <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--color-gray-500)', textTransform: 'uppercase' }}>Memoria Archivio</span>
+                            <span style={{ fontSize: '10px', fontWeight: 700, color: (JSON.stringify(presets).length > 3500) ? 'var(--color-error)' : 'var(--color-gray-500)' }}>
+                                {(JSON.stringify(presets).length / 1024).toFixed(1)} / 4.0 KB
+                            </span>
+                        </div>
+                        <div style={{
+                            width: '100%', height: '6px', backgroundColor: 'var(--color-gray-200)',
+                            borderRadius: '3px', overflow: 'hidden'
+                        }}>
+                            <div style={{
+                                width: `${Math.min((JSON.stringify(presets).length / 4096) * 100, 100)}%`,
+                                height: '100%',
+                                backgroundColor: (JSON.stringify(presets).length > 3200) ? 'var(--color-error)' : 'var(--color-primary)',
+                                transition: 'width 0.5s ease-out'
+                            }} />
+                        </div>
+                    </div>
                 </div>
                 <button
                     onClick={handleAddPreset} disabled={loading} className="btn btn-primary"

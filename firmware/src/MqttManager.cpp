@@ -125,41 +125,50 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   memcpy(jsonBuffer, payload, length);
   jsonBuffer[length] = '\0';
 
-  // INCREASED BUFFER: Presets with long IDs/Names need more space
-  StaticJsonDocument<1536> doc;
+  // Use DynamicJsonDocument for larger payloads and safer memory
+  DynamicJsonDocument doc(2048);
   DeserializationError error = deserializeJson(doc, jsonBuffer);
+
   if (error) {
-    DEBUG_PRINTF("JSON Parse Error: %s\n", error.c_str());
+    DEBUG_PRINTF("[MQTT] JSON Parse Error: %s\n", error.c_str());
     return;
   }
 
-  DEBUG_PRINTF("MQTT Received: %s\n", jsonBuffer);
-
-  // --- ROUTE BY TOPIC ---
   String sTopic = String(topic);
-  bool isPresetTopic = sTopic.endsWith("/preset/set");
-  bool isControlTopic = sTopic.endsWith("/set") && !isPresetTopic;
+  DEBUG_PRINTF("[MQTT] Received on Topic: %s (Length: %d)\n", sTopic.c_str(),
+               length);
 
-  // 1. Handle Control Commands (only from .../set)
-  if (isControlTopic) {
-    DEBUG_PRINTLN("Target: Control");
+  // --- ROBUST ROUTING ---
+  // Using endsWith is safer against leading slashes or varying base topics
+  bool isPresetSet = sTopic.endsWith("/preset/set");
+  bool isManualSet = sTopic.endsWith("/set") && !isPresetSet;
+
+  DEBUG_PRINTF("[MQTT] Routing -> Manual: %d, Preset: %d\n", isManualSet,
+               isPresetSet);
+
+  // 1. CONTROL COMMANDS (Only from .../set)
+  if (isManualSet) {
+    DEBUG_PRINTLN("[MQTT] Target: Control/Active");
+
+    // Manual Setpoints
+    if (doc.containsKey("temperature")) {
+      float t = doc["temperature"];
+      _control->setTemperatureSetpoint(t);
+      DEBUG_PRINTF("[MQTT] Setpoint Temp -> %.1f\n", t);
+    }
+    if (doc.containsKey("humidity")) {
+      float h = doc["humidity"];
+      _control->setHumiditySetpoint(h);
+      DEBUG_PRINTF("[MQTT] Setpoint Hum -> %.1f\n", h);
+    }
+
+    // Mode & Actions
     if (doc.containsKey("mode")) {
       const char *mode = doc["mode"];
       if (strcmp(mode, "auto") == 0)
         _control->setMode(MODE_AUTO);
       else if (strcmp(mode, "manual") == 0)
         _control->setMode(MODE_MANUAL);
-    }
-
-    if (doc.containsKey("temperature")) {
-      float t = doc["temperature"];
-      _control->setTemperatureSetpoint(t);
-      DEBUG_PRINTF("Manual Temp Setpoint updated to: %.1f\n", t);
-    }
-    if (doc.containsKey("humidity")) {
-      float h = doc["humidity"];
-      _control->setHumiditySetpoint(h);
-      DEBUG_PRINTF("Manual Hum Setpoint updated to: %.1f\n", h);
     }
 
     if (doc.containsKey("action")) {
@@ -177,32 +186,35 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     }
   }
 
-  // 2. Handle Preset Management (only from .../preset/set)
-  if (isPresetTopic) {
-    DEBUG_PRINTLN("Target: Presets");
+  // 2. PRESET MANAGEMENT (Only from .../preset/set)
+  if (isPresetSet) {
+    DEBUG_PRINTLN("[MQTT] Target: Preset Database");
     String action = doc["action"].as<String>();
     String msg;
 
     if (action == "create_preset") {
+      DEBUG_PRINTLN("[MQTT] Executing handleCreatePreset...");
       if (_api->handleCreatePreset(payload, length, msg)) {
         publishLog("success", "Presets", "Programma creato");
         publishPresets();
-      } else
+      } else {
+        DEBUG_PRINTF("[MQTT] Create Failed: %s\n", msg.c_str());
         publishLog("error", "Presets", msg.c_str());
+      }
     } else if (action == "update_preset") {
       String id = doc["id"] | "";
       if (id != "" && _api->handleUpdatePreset(id, payload, length, msg)) {
         publishLog("success", "Presets", "Programma aggiornato");
         publishPresets();
       } else
-        publishLog("error", "Presets", msg == "" ? "ID mancante" : msg.c_str());
+        publishLog("error", "Presets", "Update fallito");
     } else if (action == "delete_preset") {
       String id = doc["id"] | "";
       if (id != "" && _api->handleDeletePreset(id, msg)) {
         publishLog("success", "Presets", "Programma eliminato");
         publishPresets();
       } else
-        publishLog("error", "Presets", msg == "" ? "ID mancante" : msg.c_str());
+        publishLog("error", "Presets", "Eliminazione fallita");
     } else if (action == "request_presets") {
       publishPresets();
     }

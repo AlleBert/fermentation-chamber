@@ -45,33 +45,32 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     useEffect(() => {
         // Skip sync if we just clicked something (give MQTT 2s to catch up)
         if (Date.now() - lastInteraction < 2000) return;
-        // Skip sync if active program is running
-        if (activeProgram) return;
 
         if (status) {
-            const isTempOn = status.setpoints.temperature > 0.1;
-            const isHumOn = status.setpoints.humidity > 0.1;
+            const isProgActive = !!status.active_program?.active;
+            const targetT = status.setpoints?.temperature ?? 0;
+            const targetH = status.setpoints?.humidity ?? 0;
+
+            // If program is active, we force enabled states to true
+            const isTempOn = isProgActive || targetT > 0.1;
+            const isHumOn = isProgActive || targetH > 0.1;
 
             if (isTempOn !== tempEnabled) {
-                console.log('[DEBUG-DASHBOARD] Syncing tempEnabled from status:', isTempOn);
                 setTempEnabled(isTempOn);
             }
             if (isHumOn !== humEnabled) {
-                console.log('[DEBUG-DASHBOARD] Syncing humEnabled from status:', isHumOn);
                 setHumEnabled(isHumOn);
             }
 
-            // Also sync slider values if they are active and different
-            if (isTempOn && status.setpoints.temperature !== tempTarget) {
-                console.log('[DEBUG-DASHBOARD] Syncing tempTarget from status:', status.setpoints.temperature);
-                setTempTarget(status.setpoints.temperature);
+            // Sync targets if active and different
+            if (isTempOn && Math.abs(targetT - tempTarget) > 0.1) {
+                setTempTarget(targetT);
             }
-            if (isHumOn && status.setpoints.humidity !== humTarget) {
-                console.log('[DEBUG-DASHBOARD] Syncing humTarget from status:', status.setpoints.humidity);
-                setHumTarget(status.setpoints.humidity);
+            if (isHumOn && Math.abs(targetH - humTarget) > 0.1) {
+                setHumTarget(targetH);
             }
         }
-    }, [status?.setpoints.temperature, status?.setpoints.humidity, lastInteraction, activeProgram]);
+    }, [status?.setpoints?.temperature, status?.setpoints?.humidity, status?.active_program?.active, lastInteraction]);
 
     const commitSettings = async (
         type: 'temp' | 'hum' | 'both',
