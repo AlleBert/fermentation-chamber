@@ -102,7 +102,8 @@ boolean MqttManager::reconnect() {
     DEBUG_PRINTLN("connected");
     String topic = String("chamber/") + DEVICE_ID + "/set";
     _mqttClient.subscribe(topic.c_str());
-    _mqttClient.publish(availTopic.c_str(), "online", true);
+    // Segnale online rimosso da qui e spostato in publishStatus per heartbeat
+    // continuo
     publishLog("success", "MQTT", "Connesso al Broker");
     return true;
   } else {
@@ -172,6 +173,11 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     serializeJson(doc, buffer);
     String topic = String("chamber/") + DEVICE_ID + "/status";
     _mqttClient.publish(topic.c_str(), buffer.c_str(), true);
+
+    // Heartbeat di disponibilità: inviamo online insieme ai dati per garantire
+    // sincronia
+    String availTopic = String("chamber/") + DEVICE_ID + "/availability";
+    _mqttClient.publish(availTopic.c_str(), "online", true);
   }
 }
 

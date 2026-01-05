@@ -117,28 +117,28 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         });
 
         newClient.on('message', (topic, message) => {
+            const payloadStr = message.toString();
+
             if (topic.endsWith('/status')) {
                 try {
-                    const payload = JSON.parse(message.toString());
+                    const payload = JSON.parse(payloadStr);
                     setTelemetry(payload);
                 } catch (e) {
                     console.error('Failed to parse telemetry', e);
                 }
             } else if (topic.endsWith('/log')) {
                 try {
-                    // Normalize payload to LogMessage structure if needed
-                    // We assume payload comes as { level, component, message, timestamp }
-                    const logPayload = JSON.parse(message.toString());
+                    const logPayload = JSON.parse(payloadStr);
                     addLog({
                         ...logPayload,
-                        timestamp: logPayload.timestamp || Date.now(), // Fallback if device time wrong
+                        timestamp: logPayload.timestamp || Date.now(),
                         id: crypto.randomUUID()
                     });
                 } catch (e) {
                     console.error('Failed to parse log', e);
                 }
             } else if (topic.endsWith('/availability')) {
-                const status = message.toString().trim();
+                const status = payloadStr.trim();
                 if (status === 'online' || status === 'offline') {
                     setDeviceAvailability(status as 'online' | 'offline');
                 }
