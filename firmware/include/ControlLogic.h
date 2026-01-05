@@ -7,7 +7,6 @@
 #include "Config.h"
 #include <Arduino.h>
 
-
 enum ControlMode { MODE_AUTO, MODE_MANUAL };
 
 // Forward declaration
@@ -42,7 +41,20 @@ public:
   bool setManualHeater(bool state);
   bool setManualHumidifier(bool state);
 
-  // Autotune override (used by PIDAutotune class)
+  // Program Management
+  void startProgram(const String &name, float temp, float humidity,
+                    uint32_t durationMinutes);
+  void stopProgram();
+  bool isProgramActive() const { return programActive; }
+  String getProgramName() const { return programName; }
+  uint32_t getProgramRemainingSeconds() const;
+
+  // Persistence
+  void loadProgramState();
+  void saveProgramState();
+  void clearProgramState();
+
+  // Manual Controls (setpoints forced to 0 if system is OFF)
   void setAutotuneOverride(bool enable, bool heaterState = false);
   bool isAutotuneOverride() const { return autotuneOverride; }
 
@@ -56,6 +68,12 @@ private:
 
   // Control mode
   ControlMode mode;
+
+  // Program state
+  bool programActive;
+  String programName;
+  unsigned long programStartTime;
+  uint32_t programDurationSec;
 
   // PID parameters
   float pidKp, pidKi, pidKd;

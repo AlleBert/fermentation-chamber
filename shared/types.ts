@@ -28,6 +28,11 @@ export interface SystemStatus {
         ip: string;
         ssid: string;
     };
+    active_program?: {
+        active: boolean;
+        name: string;
+        remaining: number;
+    };
 }
 
 export interface SetpointsRequest {

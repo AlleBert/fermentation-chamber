@@ -20,7 +20,7 @@
 #define NTP_SERVER "pool.ntp.org"
 #define TZ_INFO "CET-1CEST,M3.5.0,M10.5.0/3" // Italy Timezone
 
-#define FIRMWARE_VERSION "1.0.3"
+#define FIRMWARE_VERSION "1.0.4"
 
 // ============================================
 // MQTT Configuration (HiveMQ Cloud)

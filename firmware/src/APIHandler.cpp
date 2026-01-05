@@ -9,7 +9,7 @@ APIHandler::APIHandler(HardwareManager *hw, ControlLogic *ctrl,
     : hardware(hw), control(ctrl), safety(safety) {}
 
 String APIHandler::getStatusJson(NetworkManager *network) {
-  StaticJsonDocument<1024> doc; // Increased size to be safe
+  DynamicJsonDocument doc(2048); // Increased size and moved to heap
 
   // Read current sensor values (has internal rate limiting)
   float temp = 0.0f;
@@ -27,6 +27,14 @@ String APIHandler::getStatusJson(NetworkManager *network) {
   doc["humidifier"] = hardware->getHumidifierState();
   doc["mode"] = getModeString(control->getMode());
   doc["uptime"] = millis() / 1000;
+
+  // Active Program Info
+  JsonObject activeProg = doc.createNestedObject("active_program");
+  activeProg["active"] = control->isProgramActive();
+  if (control->isProgramActive()) {
+    activeProg["name"] = control->getProgramName();
+    activeProg["remaining"] = control->getProgramRemainingSeconds();
+  }
 
   // System Info
   if (network) {
@@ -188,11 +196,11 @@ bool APIHandler::handleSetPID(uint8_t *data, size_t len, String &responseMsg) {
 String APIHandler::getModeString(ControlMode mode) {
   switch (mode) {
   case MODE_MANUAL:
-    return "MANUAL";
+    return "manual";
   case MODE_AUTO:
-    return "AUTO";
+    return "auto";
   default:
-    return "UNKNOWN";
+    return "unknown";
   }
 }
 
@@ -475,5 +483,42 @@ bool APIHandler::handleDeletePreset(const String &id, String &responseMsg) {
   }
 
   responseMsg = "Preset deleted";
+  return true;
+}
+
+bool APIHandler::handleStartProgram(uint8_t *data, size_t len,
+                                    String &responseMsg) {
+  StaticJsonDocument<512> doc;
+  DeserializationError error = deserializeJson(doc, data, len);
+
+  if (error) {
+    responseMsg = "Invalid JSON";
+    return false;
+  }
+
+  if (!doc.containsKey("name") || !doc.containsKey("durationMinutes")) {
+    responseMsg = "Missing name or durationMinutes";
+    return false;
+  }
+
+  String name = doc["name"];
+  float temp = doc["temperature"] | 0.0f;
+  float hum = doc["humidity"] | 0.0f;
+  uint32_t duration = doc["durationMinutes"];
+
+  control->startProgram(name, temp, hum, duration);
+  responseMsg = "Program '" + name + "' started";
+  return true;
+}
+
+bool APIHandler::handleStopProgram(String &responseMsg) {
+  if (!control->isProgramActive()) {
+    responseMsg = "No program active";
+    return false;
+  }
+
+  String name = control->getProgramName();
+  control->stopProgram();
+  responseMsg = "Program '" + name + "' stopped";
   return true;
 }

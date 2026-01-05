@@ -29,6 +29,7 @@ private:
   bool _humidifier = false;
   bool _systemOn = false;
   bool _wifi = false;
+  bool _programActive = false;
   char _mode[16] = "AUTO";
 
   // Stato per redraw chirurgico (evita flickers)

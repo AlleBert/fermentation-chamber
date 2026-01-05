@@ -456,6 +456,15 @@ export function Settings({ status }: SettingsProps) {
                             lineHeight: '1.6'
                         }}>
                             Carica un nuovo file <code>firmware.bin</code> per aggiornare il sistema via WiFi.
+                            <br />
+                            <span style={{ color: 'var(--color-warning)', fontWeight: 600 }}>
+                                Nota: L'aggiornamento è possibile solo se collegati direttamente all'IP:
+                                {status?.ip ? (
+                                    <a href={`http://${status.ip}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-primary)', marginLeft: '4px', textDecoration: 'underline' }}>
+                                        {status.ip}
+                                    </a>
+                                ) : ' (non rilevato)'}
+                            </span>
                         </p>
 
                         <div className="ota-upload-area" style={{
@@ -547,7 +556,13 @@ export function Settings({ status }: SettingsProps) {
                             </div>
                             <div className="info-row">
                                 <span className="label">Indirizzo IP</span>
-                                <span className="value">{status?.ip ?? 'Non connesso'}</span>
+                                <span className="value">
+                                    {status?.ip ? (
+                                        <a href={`http://${status.ip}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-primary)', textDecoration: 'underline' }}>
+                                            {status.ip}
+                                        </a>
+                                    ) : 'Non connesso'}
+                                </span>
                             </div>
                             <div className="info-row">
                                 <span className="label">Uptime</span>

@@ -51,6 +51,8 @@ MqttManager::MqttManager(ControlLogic *control, HardwareManager *hardware)
 
 void MqttManager::begin() {
   setupTls();
+  _mqttClient.setBufferSize(
+      2048); // Ensure buffer is large enough for status JSON
   _mqttClient.setServer(MQTT_BROKER_URL, MQTT_BROKER_PORT);
   _mqttClient.setCallback(
       [this](char *topic, byte *payload, unsigned int length) {
@@ -119,7 +121,7 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   memcpy(jsonBuffer, payload, length);
   jsonBuffer[length] = '\0';
 
-  StaticJsonDocument<512> doc;
+  StaticJsonDocument<768> doc;
   DeserializationError error = deserializeJson(doc, jsonBuffer);
   if (error)
     return;
@@ -138,6 +140,22 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   if (doc.containsKey("humidity")) {
     _control->setHumiditySetpoint(doc["humidity"]);
   }
+
+  // Handle Program Actions
+  if (doc.containsKey("action")) {
+    String action = doc["action"].as<String>();
+    if (action == "start_program") {
+      String name = doc["name"] | "Programma";
+      float temp = doc["temperature"] | 0.0f;
+      float hum = doc["humidity"] | 0.0f;
+      uint32_t duration = doc["durationMinutes"] | 0;
+      if (duration > 0) {
+        _control->startProgram(name, temp, hum, duration);
+      }
+    } else if (action == "stop_program") {
+      _control->stopProgram();
+    }
+  }
 }
 
 void MqttManager::publishStatus(float temp, float hum, bool heater,
@@ -147,7 +165,7 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
 
   if (millis() - _lastStatusPublish > MQTT_STATUS_INTERVAL) {
     _lastStatusPublish = millis();
-    DynamicJsonDocument doc(1024);
+    DynamicJsonDocument doc(2048);
     doc["temperature"] = temp;
     doc["humidity"] = hum;
     doc["heater"] = heater;
@@ -168,6 +186,18 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     limits["tempMax"] = TEMP_SAFETY_MAX;
     limits["tempMin"] = TEMP_SAFETY_MIN;
     limits["heaterTimeout"] = MAX_HEATER_ON_TIME / 60000;
+
+    JsonObject activeProg = doc.createNestedObject("active_program");
+    bool isActive = _control->isProgramActive();
+    activeProg["active"] = isActive;
+    if (isActive) {
+      activeProg["name"] = _control->getProgramName();
+      activeProg["remaining"] = _control->getProgramRemainingSeconds();
+    }
+
+    DEBUG_PRINTF(
+        "--- DEBUG: MQTT status publishing. programActive: %d, name: %s ---\n",
+        isActive, isActive ? _control->getProgramName().c_str() : "N/A");
 
     String buffer;
     serializeJson(doc, buffer);

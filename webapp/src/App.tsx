@@ -91,23 +91,36 @@ function App() {
 
             // Also update SystemStatus "status" object from telemetry so other components work
             // SAFE MAPPING: Use nullish coalescing to prevent overwriting with undefined
-            setStatus(prev => ({
-                ...prev!,
-                temperature: telemetry.temperature,
-                humidity: telemetry.humidity,
-                heater: telemetry.heater,
-                humidifier: telemetry.humidifier,
-                fan: telemetry.fan,
-                mode: (telemetry.mode as 'auto' | 'manual') || prev?.mode || 'manual',
-                uptime: telemetry.uptime ?? prev?.uptime ?? 0,
-                setpoints: telemetry.setpoints || prev?.setpoints || { temperature: 0, humidity: 0 },
-                errors: [],
-                wifi: { rssi: telemetry.rssi ?? 0, ip: telemetry.ip || prev?.ip || '', ssid: '' },
-                ip: telemetry.ip || prev?.ip,
-                version: telemetry.version || prev?.version,
-                sensor: telemetry.sensor || prev?.sensor,
-                limits: telemetry.limits || prev?.limits
-            }));
+            setStatus(prev => {
+                const base = prev || {
+                    setpoints: { temperature: 0, humidity: 0 },
+                    wifi: { rssi: -100, ip: '', ssid: '' },
+                    active_program: { active: false, name: '', remaining: 0 }
+                } as SystemStatus;
+
+                // CRITICAL: Ensure we don't drop active_program if telemetry is briefly missing it
+                const active_program = telemetry.active_program !== undefined
+                    ? telemetry.active_program
+                    : base.active_program;
+
+                console.log('[App.tsx] Telemetry mapping:', {
+                    telemetry_active_program: telemetry.active_program,
+                    base_active_program: base.active_program,
+                    final_mapped: active_program
+                });
+
+                return {
+                    ...base,
+                    ...telemetry,
+                    mode: (telemetry.mode as 'auto' | 'manual') || base.mode || 'manual',
+                    wifi: telemetry.ip ? {
+                        rssi: telemetry.rssi ?? base.wifi?.rssi ?? 0,
+                        ip: telemetry.ip,
+                        ssid: base.wifi?.ssid ?? ''
+                    } : base.wifi,
+                    active_program
+                } as SystemStatus;
+            });
         }
     }, [telemetry]);
 
@@ -160,7 +173,10 @@ function App() {
                     )}
 
                     {activePage === 'presets' && (
-                        <Presets onNavigate={() => setActivePage('dashboard')} />
+                        <Presets
+                            status={status}
+                            onNavigate={() => setActivePage('dashboard')}
+                        />
                     )}
 
                     {activePage === 'logs' && (

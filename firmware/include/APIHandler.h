@@ -38,6 +38,10 @@ public:
                           String &responseMsg);
   bool handleDeletePreset(const String &id, String &responseMsg);
 
+  // Runtime Program Commands
+  bool handleStartProgram(uint8_t *data, size_t len, String &responseMsg);
+  bool handleStopProgram(String &responseMsg);
+
 private:
   HardwareManager *hardware;
   ControlLogic *control;

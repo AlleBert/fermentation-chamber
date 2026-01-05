@@ -212,7 +212,8 @@ void WebServerManager::setupAPIEndpoints() {
       {"/api/humidifier", &APIHandler::handleSetHumidifier},
       {"/api/mode", &APIHandler::handleSetMode},
       {"/api/pid", &APIHandler::handleSetPID},
-      {"/api/presets", &APIHandler::handleCreatePreset}};
+      {"/api/presets", &APIHandler::handleCreatePreset},
+      {"/api/program/start", &APIHandler::handleStartProgram}};
 
   // Register data endpoints (with JSON body)
   for (const auto &endpoint : dataEndpoints) {
@@ -242,7 +243,8 @@ void WebServerManager::setupAPIEndpoints() {
 
   const ActionEndpoint actionEndpoints[] = {
       {"/api/autotune/start", &APIHandler::handleAutotuneStart},
-      {"/api/autotune/abort", &APIHandler::handleAutotuneAbort}};
+      {"/api/autotune/abort", &APIHandler::handleAutotuneAbort},
+      {"/api/program/stop", &APIHandler::handleStopProgram}};
 
   // Register action endpoints (no body)
   for (const auto &endpoint : actionEndpoints) {

@@ -1,4 +1,6 @@
 #include "ControlLogic.h"
+#include <ArduinoJson.h>
+#include <LittleFS.h>
 #include <Preferences.h>
 
 ControlLogic::ControlLogic()
@@ -7,7 +9,8 @@ ControlLogic::ControlLogic()
       pidKp(PID_KP), pidKi(PID_KI), pidKd(PID_KD), pidIntegral(0.0f),
       pidLastError(0.0f), pidLastTime(0), manualHeater(false),
       manualHumidifier(false), autotuneOverride(false),
-      autotuneHeaterState(false), lastControlUpdate(0) {}
+      autotuneHeaterState(false), lastControlUpdate(0), programActive(false),
+      programName(""), programStartTime(0), programDurationSec(0) {}
 
 void ControlLogic::begin() {
   DEBUG_PRINTLN("Initializing Control Logic...");
@@ -25,6 +28,10 @@ void ControlLogic::begin() {
   }
 
   pidLastTime = millis();
+
+  // Load saved program if exists
+  loadProgramState();
+
   DEBUG_PRINTF("Setpoints: Temp=%.1f°C, Humidity=%.1f%%\n", tempSetpoint,
                humiditySetpoint);
   DEBUG_PRINTF("PID: Kp=%.2f, Ki=%.2f, Kd=%.2f\n", pidKp, pidKi, pidKd);
@@ -78,6 +85,22 @@ void ControlLogic::update(float currentTemp, float currentHumidity,
     return;
   }
   lastControlUpdate = millis();
+
+  // Check program expiration
+  if (programActive) {
+    unsigned long elapsed = (millis() - programStartTime) / 1000;
+    if (elapsed >= programDurationSec) {
+      DEBUG_PRINTF("Program '%s' finished!\n", programName.c_str());
+      stopProgram();
+    } else {
+      // Periodic save every 5 minutes (300 seconds)
+      static unsigned long lastSave = 0;
+      if (millis() - lastSave > 300000) {
+        lastSave = millis();
+        saveProgramState();
+      }
+    }
+  }
 
   // Check for autotune override first
   if (autotuneOverride) {
@@ -206,4 +229,112 @@ bool ControlLogic::setManualHumidifier(bool state) {
 void ControlLogic::setAutotuneOverride(bool enable, bool heaterState) {
   autotuneOverride = enable;
   autotuneHeaterState = heaterState;
+}
+
+void ControlLogic::startProgram(const String &name, float temp, float humidity,
+                                uint32_t durationMinutes) {
+  DEBUG_PRINTLN("--- DEBUG: startProgram called ---");
+  programName = name;
+  programDurationSec = durationMinutes * 60;
+  programStartTime = millis();
+  programActive = true;
+
+  setMode(MODE_AUTO);
+  setTemperatureSetpoint(temp);
+  setHumiditySetpoint(humidity);
+
+  saveProgramState();
+
+  DEBUG_PRINTF("Program started: %s, %.1fC, %.1f%%, %um\n", name.c_str(), temp,
+               humidity, durationMinutes);
+  DEBUG_PRINTF("--- DEBUG: programActive is now: %d ---\n", programActive);
+}
+
+void ControlLogic::stopProgram() {
+  DEBUG_PRINTLN("--- DEBUG: stopProgram called ---");
+  if (!programActive) {
+    DEBUG_PRINTLN("--- DEBUG: stopProgram called but programActive was already "
+                  "false ---");
+    return;
+  }
+
+  programActive = false;
+  // When stopping a program, we set setpoints to 0 for safety
+  setTemperatureSetpoint(0.0f);
+  setHumiditySetpoint(0.0f);
+
+  clearProgramState();
+
+  DEBUG_PRINTF("Program '%s' stopped manually.\n", programName.c_str());
+}
+
+void ControlLogic::saveProgramState() {
+  File file = LittleFS.open("/active_program.json", "w");
+  if (!file)
+    return;
+
+  StaticJsonDocument<256> doc;
+  doc["name"] = programName;
+  doc["duration"] = programDurationSec;
+  doc["remaining"] = getProgramRemainingSeconds();
+  doc["temp"] = tempSetpoint;
+  doc["hum"] = humiditySetpoint;
+
+  serializeJson(doc, file);
+  file.close();
+}
+
+void ControlLogic::loadProgramState() {
+  if (!LittleFS.exists("/active_program.json"))
+    return;
+
+  File file = LittleFS.open("/active_program.json", "r");
+  if (!file)
+    return;
+
+  StaticJsonDocument<256> doc;
+  DeserializationError error = deserializeJson(doc, file);
+  file.close();
+
+  if (error)
+    return;
+
+  programName = doc["name"].as<String>();
+  uint32_t totalDuration = doc["duration"];
+  uint32_t remaining = doc["remaining"];
+  float temp = doc["temp"];
+  float hum = doc["hum"];
+
+  if (remaining > 0) {
+    // Restore program active state
+    programDurationSec = totalDuration;
+    programStartTime = millis() - ((totalDuration - remaining) * 1000);
+    programActive = true;
+
+    setMode(MODE_AUTO);
+    setTemperatureSetpoint(temp);
+    setHumiditySetpoint(hum);
+
+    DEBUG_PRINTF("Restored program: %s, %us remaining\n", programName.c_str(),
+                 remaining);
+  } else {
+    clearProgramState();
+  }
+}
+
+void ControlLogic::clearProgramState() {
+  if (LittleFS.exists("/active_program.json")) {
+    LittleFS.remove("/active_program.json");
+  }
+}
+
+uint32_t ControlLogic::getProgramRemainingSeconds() const {
+  if (!programActive)
+    return 0;
+
+  unsigned long elapsed = (millis() - programStartTime) / 1000;
+  if (elapsed >= programDurationSec)
+    return 0;
+
+  return programDurationSec - elapsed;
 }

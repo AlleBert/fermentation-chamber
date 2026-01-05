@@ -1,6 +1,12 @@
 /* Fermentation Chamber - Elegant Pink/Beige Theme */
 @import './design-tokens.css';
 
+.program-name-input::placeholder {
+    font-style: italic;
+    opacity: 0.6;
+}
+
+
 * {
     margin: 0;
     padding: 0;

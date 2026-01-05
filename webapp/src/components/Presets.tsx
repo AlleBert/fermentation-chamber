@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { Plus, Edit2, Trash2, Play, Thermometer, Droplets, Clock } from 'lucide-react';
+import { Plus, Edit2, Trash2, Play, Thermometer, Droplets, Clock, X } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { apiClient } from '../api/client';
+import { useMqtt } from '../context/MqttContext';
 
 export interface FermentationPreset {
     id: string;
@@ -37,7 +38,6 @@ function PresetModal({ isOpen, onClose, onSave, editPreset }: PresetModalProps) 
             setHours(Math.floor(editPreset.durationMinutes / 60));
             setMinutes(editPreset.durationMinutes % 60);
         } else {
-            // Reset for new preset
             setName('');
             setEnableTemp(true);
             setTemperature(26);
@@ -53,25 +53,21 @@ function PresetModal({ isOpen, onClose, onSave, editPreset }: PresetModalProps) 
             alert('Inserisci un nome per il programma');
             return;
         }
-
         if (!enableTemp && !enableHumidity) {
             alert('Seleziona almeno un parametro (temperatura o umidità)');
             return;
         }
-
         const durationMinutes = hours * 60 + minutes;
         if (durationMinutes === 0) {
             alert('La durata deve essere maggiore di 0');
             return;
         }
-
         onSave({
             name: name.trim(),
             temperature: enableTemp ? temperature : undefined,
             humidity: enableHumidity ? humidity : undefined,
             durationMinutes
         });
-
         onClose();
     };
 
@@ -79,200 +75,200 @@ function PresetModal({ isOpen, onClose, onSave, editPreset }: PresetModalProps) 
 
     return (
         <div style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000
+            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.5)', display: 'flex',
+            alignItems: 'center', justifyContent: 'center', zIndex: 1000
         }}>
             <div style={{
-                backgroundColor: 'white',
-                borderRadius: 'var(--radius-lg)',
-                padding: 'var(--space-6)',
-                maxWidth: '500px',
-                width: '90%',
-                maxHeight: '90vh',
-                overflow: 'auto'
+                backgroundColor: 'white', borderRadius: 'var(--radius-lg)', padding: 'var(--space-6)',
+                maxWidth: '500px', width: '90%', maxHeight: '90vh', overflow: 'auto'
             }}>
-                <h2 style={{ marginTop: 0, marginBottom: 'var(--space-5)' }}>
-                    {editPreset ? 'Modifica Programma' : 'Nuovo Programma'}
-                </h2>
-
-                {/* Nome */}
-                <div style={{ marginBottom: 'var(--space-5)' }}>
-                    <label style={{ display: 'block', marginBottom: 'var(--space-2)', fontWeight: 600 }}>
-                        Nome Programma
-                    </label>
-                    <input
-                        type="text"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="es. Croissant"
-                        style={{
-                            width: '100%',
-                            padding: 'var(--space-3)',
-                            border: '1px solid var(--color-gray-200)',
-                            borderRadius: 'var(--radius-md)',
-                            fontSize: 'var(--font-size-base)'
-                        }}
-                    />
+                <div style={{ textAlign: 'center', marginBottom: 'var(--space-8)' }}>
+                    <h2 style={{ marginTop: 0, marginBottom: 'var(--space-1)', fontSize: 'var(--font-size-2xl)', color: 'var(--color-gray-900)' }}>
+                        {editPreset ? 'Modifica Programma' : 'Nuovo Programma'}
+                    </h2>
+                    <p style={{ margin: 0, fontSize: 'var(--font-size-sm)', color: 'var(--color-gray-500)' }}>
+                        Configura i parametri della tua lievitazione
+                    </p>
                 </div>
 
-                {/* Temperatura */}
-                <div style={{ marginBottom: 'var(--space-5)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 'var(--space-2)' }}>
-                        <label className="switch" style={{ marginRight: 'var(--space-3)' }}>
+                <div style={{ marginBottom: 'var(--space-6)' }}>
+                    <div style={{
+                        display: 'flex', alignItems: 'center', gap: 'var(--space-4)', padding: 'var(--space-4)',
+                        backgroundColor: 'var(--color-gray-50)', borderRadius: 'var(--radius-lg)',
+                        border: '2px solid var(--color-gray-100)'
+                    }}>
+                        <div style={{
+                            width: '40px', height: '40px', borderRadius: 'var(--radius-md)',
+                            backgroundColor: 'rgba(59, 130, 246, 0.1)', display: 'flex',
+                            alignItems: 'center', justifyContent: 'center'
+                        }}>
+                            <Edit2 size={20} style={{ color: 'var(--color-primary)' }} />
+                        </div>
+                        <div style={{ flex: 1 }}>
+                            <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-gray-500)', textTransform: 'uppercase' }}>Nome del Programma</div>
                             <input
-                                type="checkbox"
-                                checked={enableTemp}
-                                onChange={(e) => setEnableTemp(e.target.checked)}
+                                type="text" value={name} onChange={(e) => setName(e.target.value)}
+                                placeholder="es. Lievitazione Croissant" className="program-name-input"
+                                style={{ background: 'none', border: 'none', fontSize: 'var(--font-size-base)', fontWeight: 600, width: '100%', color: 'var(--color-gray-900)', outline: 'none', padding: 0 }}
                             />
+                        </div>
+                    </div>
+                </div>
+
+                <div style={{ marginBottom: 'var(--space-6)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+                    <label style={{ fontWeight: 600, color: 'var(--color-gray-700)', fontSize: 'var(--font-size-sm)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                        Parametri di Controllo
+                    </label>
+
+                    <div style={{
+                        display: 'flex', alignItems: 'center', gap: 'var(--space-4)', padding: 'var(--space-4)',
+                        backgroundColor: 'var(--color-gray-50)', borderRadius: 'var(--radius-lg)',
+                        opacity: enableTemp ? 1 : 0.6, border: enableTemp ? '2px solid var(--color-gray-100)' : '2px solid transparent'
+                    }}>
+                        <div style={{
+                            width: '40px', height: '40px', borderRadius: 'var(--radius-md)',
+                            backgroundColor: enableTemp ? 'rgba(239, 68, 68, 0.1)' : 'var(--color-gray-200)',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center'
+                        }}>
+                            <Thermometer size={20} style={{ color: enableTemp ? 'var(--color-error)' : 'var(--color-gray-400)' }} />
+                        </div>
+                        <div style={{ flex: 1 }}>
+                            <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-gray-500)', textTransform: 'uppercase' }}>Temperatura</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
+                                <input
+                                    type="number" value={temperature} onChange={(e) => setTemperature(Number(e.target.value))}
+                                    disabled={!enableTemp} min="10" max="45" step="0.5"
+                                    style={{ background: 'none', border: 'none', fontSize: 'var(--font-size-xl)', fontWeight: 700, width: '60px', color: 'var(--color-gray-900)', outline: 'none', padding: 0 }}
+                                />
+                                <span style={{ fontWeight: 600, color: 'var(--color-gray-500)' }}>°C</span>
+                            </div>
+                        </div>
+                        <label className="switch">
+                            <input type="checkbox" checked={enableTemp} onChange={(e) => setEnableTemp(e.target.checked)} />
                             <span className={`slider round ${enableTemp ? 'bg-green' : 'bg-red'}`}></span>
                         </label>
-                        <label style={{ fontWeight: 600 }}>Temperatura</label>
                     </div>
-                    {enableTemp && (
-                        <input
-                            type="number"
-                            value={temperature}
-                            onChange={(e) => setTemperature(Number(e.target.value))}
-                            min="10"
-                            max="45"
-                            step="0.5"
-                            style={{
-                                width: '100%',
-                                padding: 'var(--space-3)',
-                                border: '1px solid var(--color-gray-200)',
-                                borderRadius: 'var(--radius-md)',
-                                fontSize: 'var(--font-size-base)'
-                            }}
-                        />
-                    )}
-                </div>
 
-                {/* Umidità */}
-                <div style={{ marginBottom: 'var(--space-5)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 'var(--space-2)' }}>
-                        <label className="switch" style={{ marginRight: 'var(--space-3)' }}>
-                            <input
-                                type="checkbox"
-                                checked={enableHumidity}
-                                onChange={(e) => setEnableHumidity(e.target.checked)}
-                            />
+                    <div style={{
+                        display: 'flex', alignItems: 'center', gap: 'var(--space-4)', padding: 'var(--space-4)',
+                        backgroundColor: 'var(--color-gray-50)', borderRadius: 'var(--radius-lg)',
+                        opacity: enableHumidity ? 1 : 0.6, border: enableHumidity ? '2px solid var(--color-gray-100)' : '2px solid transparent'
+                    }}>
+                        <div style={{
+                            width: '40px', height: '40px', borderRadius: 'var(--radius-md)',
+                            backgroundColor: enableHumidity ? 'rgba(14, 165, 233, 0.1)' : 'var(--color-gray-200)',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center'
+                        }}>
+                            <Droplets size={20} style={{ color: enableHumidity ? 'var(--color-info)' : 'var(--color-gray-400)' }} />
+                        </div>
+                        <div style={{ flex: 1 }}>
+                            <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-gray-500)', textTransform: 'uppercase' }}>Umidità</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
+                                <input
+                                    type="number" value={humidity} onChange={(e) => setHumidity(Number(e.target.value))}
+                                    disabled={!enableHumidity} min="30" max="95" step="5"
+                                    style={{ background: 'none', border: 'none', fontSize: 'var(--font-size-xl)', fontWeight: 700, width: '60px', color: 'var(--color-gray-900)', outline: 'none', padding: 0 }}
+                                />
+                                <span style={{ fontWeight: 600, color: 'var(--color-gray-500)' }}>%</span>
+                            </div>
+                        </div>
+                        <label className="switch">
+                            <input type="checkbox" checked={enableHumidity} onChange={(e) => setEnableHumidity(e.target.checked)} />
                             <span className={`slider round ${enableHumidity ? 'bg-green' : 'bg-red'}`}></span>
                         </label>
-                        <label style={{ fontWeight: 600 }}>Umidità</label>
                     </div>
-                    {enableHumidity && (
-                        <input
-                            type="number"
-                            value={humidity}
-                            onChange={(e) => setHumidity(Number(e.target.value))}
-                            min="30"
-                            max="95"
-                            step="5"
-                            style={{
-                                width: '100%',
-                                padding: 'var(--space-3)',
-                                border: '1px solid var(--color-gray-200)',
-                                borderRadius: 'var(--radius-md)',
-                                fontSize: 'var(--font-size-base)'
-                            }}
-                        />
-                    )}
-                </div>
 
-                {/* Durata */}
-                <div style={{ marginBottom: 'var(--space-6)' }}>
-                    <label style={{ display: 'block', marginBottom: 'var(--space-2)', fontWeight: 600 }}>
-                        Durata
-                    </label>
-                    <div style={{ display: 'flex', gap: 'var(--space-3)' }}>
-                        <div style={{ flex: 1 }}>
-                            <input
-                                type="number"
-                                value={hours}
-                                onChange={(e) => setHours(Math.max(0, Number(e.target.value)))}
-                                min="0"
-                                max="72"
-                                placeholder="Ore"
-                                style={{
-                                    width: '100%',
-                                    padding: 'var(--space-3)',
-                                    border: '1px solid var(--color-gray-200)',
-                                    borderRadius: 'var(--radius-md)',
-                                    fontSize: 'var(--font-size-base)'
-                                }}
-                            />
-                            <span style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-gray-500)' }}>ore</span>
+                    <div style={{
+                        display: 'flex', alignItems: 'center', gap: 'var(--space-4)', padding: 'var(--space-4)',
+                        backgroundColor: 'var(--color-gray-50)', borderRadius: 'var(--radius-lg)', border: '2px solid var(--color-gray-100)'
+                    }}>
+                        <div style={{
+                            width: '40px', height: '40px', borderRadius: 'var(--radius-md)',
+                            backgroundColor: 'rgba(139, 92, 246, 0.1)', display: 'flex',
+                            alignItems: 'center', justifyContent: 'center'
+                        }}>
+                            <Clock size={20} style={{ color: 'var(--color-primary)' }} />
                         </div>
                         <div style={{ flex: 1 }}>
-                            <input
-                                type="number"
-                                value={minutes}
-                                onChange={(e) => setMinutes(Math.max(0, Math.min(59, Number(e.target.value))))}
-                                min="0"
-                                max="59"
-                                placeholder="Minuti"
-                                style={{
-                                    width: '100%',
-                                    padding: 'var(--space-3)',
-                                    border: '1px solid var(--color-gray-200)',
-                                    borderRadius: 'var(--radius-md)',
-                                    fontSize: 'var(--font-size-base)'
-                                }}
-                            />
-                            <span style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-gray-500)' }}>min</span>
+                            <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-gray-500)', textTransform: 'uppercase' }}>Durata Totale</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                                <input
+                                    type="number" value={hours} onChange={(e) => setHours(Math.max(0, Number(e.target.value)))}
+                                    min="0" max="72" style={{ background: 'none', border: 'none', fontSize: 'var(--font-size-xl)', fontWeight: 700, width: '45px', color: 'var(--color-gray-900)', outline: 'none', padding: 0, textAlign: 'right' }}
+                                />
+                                <span style={{ color: 'var(--color-gray-400)', fontWeight: 700 }}>h</span>
+                                <input
+                                    type="number" value={minutes} onChange={(e) => setMinutes(Math.max(0, Math.min(59, Number(e.target.value))))}
+                                    min="0" max="59" style={{ background: 'none', border: 'none', fontSize: 'var(--font-size-xl)', fontWeight: 700, width: '45px', color: 'var(--color-gray-900)', outline: 'none', padding: 0, textAlign: 'right' }}
+                                />
+                                <span style={{ color: 'var(--color-gray-400)', fontWeight: 700 }}>m</span>
+                            </div>
                         </div>
                     </div>
                 </div>
 
-                {/* Buttons */}
-                <div style={{ display: 'flex', gap: 'var(--space-3)', justifyContent: 'flex-end' }}>
-                    <button onClick={onClose} className="btn btn-secondary">
-                        Annulla
-                    </button>
-                    <button onClick={handleSave} className="btn btn-primary">
-                        Salva
-                    </button>
+                <div style={{ display: 'flex', gap: 'var(--space-4)', justifyContent: 'center', marginTop: 'var(--space-4)' }}>
+                    <button onClick={onClose} className="btn btn-secondary" style={{ padding: 'var(--space-3) var(--space-8)', borderRadius: 'var(--radius-lg)' }}>Annulla</button>
+                    <button onClick={handleSave} className="btn btn-primary" style={{ padding: 'var(--space-3) var(--space-10)', borderRadius: 'var(--radius-lg)', boxShadow: '0 4px 12px rgba(var(--color-primary-rgb), 0.3)' }}>Salva</button>
                 </div>
             </div>
         </div>
     );
 }
 
-export function Presets({ onNavigate }: { onNavigate: () => void }) {
+function ConfirmDeleteModal({ isOpen, onClose, onConfirm, presetName }: { isOpen: boolean, onClose: () => void, onConfirm: () => void, presetName: string }) {
+    if (!isOpen) return null;
+    return (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0, 0, 0, 0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, backdropFilter: 'blur(4px)' }}>
+            <div style={{ backgroundColor: 'white', borderRadius: 'var(--radius-xl)', padding: 'var(--space-8)', maxWidth: '400px', width: '90%', textAlign: 'center', boxShadow: 'var(--shadow-lg)' }}>
+                <div style={{ width: '60px', height: '60px', borderRadius: '50%', backgroundColor: '#fee2e2', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto var(--space-4)' }}>
+                    <Trash2 size={30} style={{ color: 'var(--color-error)' }} />
+                </div>
+                <h3 style={{ margin: '0 0 var(--space-2)', fontSize: 'var(--font-size-xl)' }}>Elimina Programma</h3>
+                <p style={{ margin: '0 0 var(--space-8)', color: 'var(--color-gray-500)', fontSize: 'var(--font-size-base)' }}>Sei sicura di voler eliminare il programma <strong style={{ color: 'var(--color-gray-900)' }}>"{presetName}"</strong>? Questa azione non può essere annullata.</p>
+                <div style={{ display: 'flex', gap: 'var(--space-4)', justifyContent: 'center' }}>
+                    <button onClick={onClose} className="btn btn-secondary" style={{ padding: 'var(--space-3) var(--space-6)', borderRadius: 'var(--radius-lg)', flex: 1 }}>Annulla</button>
+                    <button onClick={onConfirm} className="btn btn-primary" style={{ padding: 'var(--space-3) var(--space-6)', borderRadius: 'var(--radius-lg)', backgroundColor: 'var(--color-error)', borderColor: 'var(--color-error)', flex: 1 }}>Elimina</button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+export function Presets({ status, onNavigate }: { status: any, onNavigate: () => void }) {
     const { showToast } = useToast();
+    const { publish, isConfigured, telemetry } = useMqtt();
     const [presets, setPresets] = useState<FermentationPreset[]>([]);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+    const [presetToDelete, setPresetToDelete] = useState<FermentationPreset | null>(null);
     const [editingPreset, setEditingPreset] = useState<FermentationPreset | undefined>();
     const [loading, setLoading] = useState(false);
 
-    // Load presets from API
-    useEffect(() => {
-        loadPresets();
-    }, []);
+    const activeProgram = status?.active_program?.active ? status.active_program : null;
+    const timeRemaining = status?.active_program?.remaining ?? 0;
 
     const loadPresets = async () => {
         setLoading(true);
         try {
             const data = await apiClient.getPresets();
-            setPresets(data);
+            if (data && Array.isArray(data)) {
+                setPresets(data);
+                localStorage.setItem('fermentation_presets', JSON.stringify(data));
+            }
         } catch (e) {
             console.error('Failed to load presets:', e);
-            showToast('Errore caricamento programmi', 'error');
-            // Fallback to local storage if needed, or just show empty
             const stored = localStorage.getItem('fermentation_presets');
             if (stored) setPresets(JSON.parse(stored));
         } finally {
             setLoading(false);
         }
     };
+
+    useEffect(() => {
+        loadPresets();
+    }, []);
 
     const handleAddPreset = () => {
         setEditingPreset(undefined);
@@ -284,52 +280,95 @@ export function Presets({ onNavigate }: { onNavigate: () => void }) {
         setIsModalOpen(true);
     };
 
-    const handleSavePreset = async (presetData: Omit<FermentationPreset, 'id'>) => {
+    const handleSavePreset = async (newPreset: Omit<FermentationPreset, 'id'>) => {
+        setLoading(true);
         try {
+            let updatedPresets: FermentationPreset[];
             if (editingPreset) {
-                // Update existing
-                await apiClient.updatePreset(editingPreset.id, presetData);
-                showToast('Programma aggiornato', 'success');
+                await apiClient.updatePreset(editingPreset.id, newPreset);
+                updatedPresets = presets.map(p => p.id === editingPreset.id ? { ...newPreset, id: editingPreset.id } : p);
             } else {
-                // Add new
-                const newId = Date.now().toString(); // Temporary ID handled by client, or backend could assign
-                await apiClient.createPreset({ ...presetData, id: newId });
-                showToast('Programma creato', 'success');
+                const id = Date.now().toString();
+                const created = { ...newPreset, id };
+                await apiClient.createPreset(created);
+                updatedPresets = [...presets, created];
             }
-            // Reload list
-            loadPresets();
-        } catch (e) {
-            console.error('Failed to save preset:', e);
+            setPresets(updatedPresets);
+            localStorage.setItem('fermentation_presets', JSON.stringify(updatedPresets));
+            setIsModalOpen(false);
+            showToast(editingPreset ? 'Programma aggiornato' : 'Programma creato', 'success');
+        } catch (error) {
+            console.error('Failed to save preset:', error);
             showToast('Errore salvataggio', 'error');
+        } finally {
+            setLoading(false);
         }
     };
 
-    const handleDeletePreset = async (id: string) => {
-        if (confirm('Sei sicura di voler eliminare questo programma?')) {
-            try {
-                await apiClient.deletePreset(id);
-                showToast('Programma eliminato', 'success');
-                loadPresets();
-            } catch (e) {
-                console.error('Failed to delete preset:', e);
-                showToast('Errore eliminazione', 'error');
+    const handleDeletePreset = (preset: FermentationPreset) => {
+        setPresetToDelete(preset);
+        setIsConfirmOpen(true);
+    };
+
+    const confirmDelete = async () => {
+        if (!presetToDelete) return;
+        try {
+            await apiClient.deletePreset(presetToDelete.id);
+            const updatedPresets = presets.filter(p => p.id !== presetToDelete.id);
+            setPresets(updatedPresets);
+            localStorage.setItem('fermentation_presets', JSON.stringify(updatedPresets));
+            showToast('Programma eliminato', 'success');
+        } catch (e) {
+            console.error('Failed to delete preset:', e);
+            showToast('Errore eliminazione', 'error');
+        } finally {
+            setIsConfirmOpen(false);
+            setPresetToDelete(null);
+        }
+    };
+
+    const handleStartProgram = async (preset: FermentationPreset) => {
+        setLoading(true);
+        const deviceId = telemetry?.device_id || 'chamber-001';
+        try {
+            if (isConfigured) {
+                publish(`chamber/${deviceId}/set`, JSON.stringify({
+                    action: 'start_program', name: preset.name,
+                    temperature: preset.temperature ?? 0, humidity: preset.humidity ?? 0,
+                    durationMinutes: preset.durationMinutes
+                }));
+            } else {
+                await apiClient.startProgram({
+                    name: preset.name, temperature: preset.temperature ?? 0,
+                    humidity: preset.humidity ?? 0, durationMinutes: preset.durationMinutes
+                });
             }
+            showToast(`Programma "${preset.name}" avviato`, 'success');
+            onNavigate();
+        } catch (error) {
+            console.error('Failed to start program', error);
+            showToast('Errore avvio programma', 'error');
+        } finally {
+            setLoading(false);
         }
     };
 
-    const handleStartProgram = (preset: FermentationPreset) => {
-        // Start program logic
-        // TODO: In future this could also be an API call to start firmware-side timer
-        // For now we keep using localStorage for ACTIVE program state on the client
-        // or sync it? The user asked for preset sync. 
-        // Let's keep active state local/simple for now as per previous dashboard implementation
-
-        localStorage.setItem('active_program', JSON.stringify({
-            ...preset,
-            startTime: Date.now()
-        }));
-        showToast(`Programma "${preset.name}" avviato`, 'success');
-        onNavigate();
+    const handleCancelProgram = async () => {
+        setLoading(true);
+        const deviceId = telemetry?.device_id || 'chamber-001';
+        try {
+            if (isConfigured) {
+                publish(`chamber/${deviceId}/set`, JSON.stringify({ action: 'stop_program' }));
+            } else {
+                await apiClient.stopProgram();
+            }
+            showToast('Programma annullato', 'success');
+        } catch (e) {
+            console.error('Failed to cancel program', e);
+            showToast('Errore durante l\'interruzione', 'error');
+        } finally {
+            setLoading(false);
+        }
     };
 
     const formatDuration = (minutes: number) => {
@@ -337,6 +376,13 @@ export function Presets({ onNavigate }: { onNavigate: () => void }) {
         const m = minutes % 60;
         if (h === 0) return `${m}m`;
         if (m === 0) return `${h}h`;
+        return `${h}h ${m}m`;
+    };
+
+    const formatTime = (seconds: number) => {
+        const h = Math.floor(seconds / 3600);
+        const m = Math.floor((seconds % 3600) / 60);
+        if (h === 0) return `${m}m`;
         return `${h}h ${m}m`;
     };
 
@@ -348,137 +394,95 @@ export function Presets({ onNavigate }: { onNavigate: () => void }) {
                     <p className="page-subtitle">Crea e gestisci i tuoi programmi personalizzati</p>
                 </div>
                 <button
-                    onClick={handleAddPreset}
-                    disabled={loading}
-                    className="btn btn-primary"
+                    onClick={handleAddPreset} disabled={loading} className="btn btn-primary"
                     style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', opacity: loading ? 0.7 : 1 }}
                 >
-                    <Plus size={20} />
-                    Nuovo
+                    <Plus size={20} /> Nuovo
                 </button>
             </div>
 
             {loading && presets.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: 'var(--space-8)' }}>
-                    <p>Caricamento programmi...</p>
-                </div>
+                <div style={{ textAlign: 'center', padding: 'var(--space-8)' }}><p>Caricamento programmi...</p></div>
             ) : presets.length === 0 ? (
-                <div style={{
-                    textAlign: 'center',
-                    padding: 'var(--space-8)',
-                    color: 'var(--color-gray-400)'
-                }}>
-                    <p style={{ fontSize: 'var(--font-size-lg)', marginBottom: 'var(--space-3)' }}>
-                        Nessun programma creato
-                    </p>
-                    <p style={{ fontSize: 'var(--font-size-sm)' }}>
-                        Clicca su "Nuovo" per creare il tuo primo programma di lievitazione
-                    </p>
+                <div style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-gray-400)' }}>
+                    <p style={{ fontSize: 'var(--font-size-lg)', marginBottom: 'var(--space-3)' }}>Nessun programma creato</p>
+                    <p style={{ fontSize: 'var(--font-size-sm)' }}>Clicca su "Nuovo" per creare il tuo primo programma di lievitazione</p>
                 </div>
             ) : (
-                <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
-                    gap: 'var(--space-5)'
-                }}>
-                    {presets.map(preset => (
-                        <div
-                            key={preset.id}
-                            className="card"
-                            style={{
-                                position: 'relative',
-                                padding: 'var(--space-5)',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 'var(--space-4)'
-                            }}
-                        >
-                            {/* Edit/Delete buttons */}
-                            <div style={{
-                                position: 'absolute',
-                                top: 'var(--space-3)',
-                                right: 'var(--space-3)',
-                                display: 'flex',
-                                gap: 'var(--space-2)'
-                            }}>
-                                <button
-                                    onClick={() => handleEditPreset(preset)}
-                                    style={{
-                                        background: 'none',
-                                        border: 'none',
-                                        cursor: 'pointer',
-                                        padding: 'var(--space-2)',
-                                        color: 'var(--color-gray-500)',
-                                        borderRadius: 'var(--radius-sm)'
-                                    }}
-                                    onMouseOver={(e) => e.currentTarget.style.backgroundColor = 'var(--color-gray-100)'}
-                                    onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
-                                >
-                                    <Edit2 size={18} />
-                                </button>
-                                <button
-                                    onClick={() => handleDeletePreset(preset.id)}
-                                    style={{
-                                        background: 'none',
-                                        border: 'none',
-                                        cursor: 'pointer',
-                                        padding: 'var(--space-2)',
-                                        color: 'var(--color-error)',
-                                        borderRadius: 'var(--radius-sm)'
-                                    }}
-                                    onMouseOver={(e) => e.currentTarget.style.backgroundColor = '#fef2f2'}
-                                    onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
-                                >
-                                    <Trash2 size={18} />
-                                </button>
-                            </div>
-
-                            {/* Preset name */}
-                            <h3 style={{ margin: 0, fontSize: 'var(--font-size-xl)', paddingRight: 'var(--space-8)' }}>
-                                {preset.name}
-                            </h3>
-
-                            {/* Parameters */}
-                            <div style={{ display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
-                                {preset.temperature !== undefined && (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                                        <Thermometer size={20} style={{ color: 'var(--color-primary)' }} />
-                                        <span style={{ fontWeight: 600 }}>{preset.temperature}°C</span>
-                                    </div>
-                                )}
-                                {preset.humidity !== undefined && (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                                        <Droplets size={20} style={{ color: 'var(--color-info)' }} />
-                                        <span style={{ fontWeight: 600 }}>{preset.humidity}%</span>
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Duration */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', color: 'var(--color-gray-600)' }}>
-                                <Clock size={20} />
-                                <span>{formatDuration(preset.durationMinutes)}</span>
-                            </div>
-
-                            {/* Start button */}
-                            <button
-                                onClick={() => handleStartProgram(preset)}
-                                className="btn btn-primary"
-                                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 'var(--space-2)', marginTop: 'auto' }}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 'var(--space-5)' }}>
+                    {presets.map((preset: FermentationPreset) => {
+                        const isActive = activeProgram?.name === preset.name;
+                        return (
+                            <div
+                                key={preset.id} className="card"
+                                style={{
+                                    position: 'relative', padding: 'var(--space-5)', display: 'flex', flexDirection: 'column', gap: 'var(--space-4)',
+                                    border: isActive ? '3px solid var(--color-primary)' : '1px solid var(--color-gray-200)',
+                                    backgroundColor: isActive ? '#fffbeb' : 'white', transform: isActive ? 'scale(1.02)' : 'none',
+                                    zIndex: isActive ? 2 : 1, transition: 'all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)',
+                                    boxShadow: isActive ? '0 12px 24px -10px rgba(212, 140, 158, 0.4)' : 'var(--shadow-card)'
+                                }}
                             >
-                                <Play size={18} />
-                                Avvia Programma
-                            </button>
-                        </div>
-                    ))}
+                                <div style={{ position: 'absolute', top: 'var(--space-3)', right: 'var(--space-3)', display: 'flex', gap: 'var(--space-2)' }}>
+                                    <button
+                                        onClick={() => handleEditPreset(preset)} disabled={isActive}
+                                        style={{ background: 'none', border: 'none', cursor: isActive ? 'default' : 'pointer', padding: 'var(--space-2)', color: isActive ? 'var(--color-gray-300)' : 'var(--color-gray-500)', borderRadius: 'var(--radius-sm)' }}
+                                    >
+                                        <Edit2 size={18} />
+                                    </button>
+                                    <button
+                                        onClick={() => handleDeletePreset(preset)} disabled={isActive}
+                                        style={{ background: 'none', border: 'none', cursor: isActive ? 'default' : 'pointer', padding: 'var(--space-2)', color: isActive ? 'var(--color-gray-300)' : 'var(--color-error)', borderRadius: 'var(--radius-sm)' }}
+                                    >
+                                        <Trash2 size={18} />
+                                    </button>
+                                </div>
+                                <h3 style={{ margin: 0, fontSize: 'var(--font-size-xl)', paddingRight: 'var(--space-8)' }}>{preset.name}</h3>
+                                <div style={{ display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
+                                    {preset.temperature !== undefined && (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                                            <Thermometer size={20} style={{ color: 'var(--color-primary)' }} />
+                                            <span style={{ fontWeight: 600 }}>{preset.temperature}°C</span>
+                                        </div>
+                                    )}
+                                    {preset.humidity !== undefined && (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                                            <Droplets size={20} style={{ color: 'var(--color-info)' }} />
+                                            <span style={{ fontWeight: 600 }}>{preset.humidity}%</span>
+                                        </div>
+                                    )}
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', color: 'var(--color-gray-600)' }}>
+                                        <Clock size={20} /> <span>{formatDuration(preset.durationMinutes)}</span>
+                                    </div>
+                                    {isActive && (
+                                        <div style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-primary)', display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
+                                            <span style={{ fontSize: '10px', textTransform: 'uppercase', opacity: 0.7 }}>Rimane:</span> {formatTime(timeRemaining)}
+                                        </div>
+                                    )}
+                                </div>
+                                <button
+                                    onClick={() => isActive ? handleCancelProgram() : handleStartProgram(preset)}
+                                    className={`btn ${isActive ? '' : 'btn-primary'}`}
+                                    style={{
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 'var(--space-2)', marginTop: 'auto',
+                                        backgroundColor: isActive ? 'var(--color-error)' : undefined, color: isActive ? 'white' : undefined,
+                                        borderColor: isActive ? 'var(--color-error)' : undefined
+                                    }}
+                                >
+                                    {isActive ? <X size={18} /> : <Play size={18} />} {isActive ? 'Annulla Programma' : 'Avvia Programma'}
+                                </button>
+                            </div>
+                        );
+                    })}
                 </div>
             )}
 
-            <PresetModal
-                isOpen={isModalOpen}
-                onClose={() => setIsModalOpen(false)}
-                onSave={handleSavePreset}
-                editPreset={editingPreset}
+            <PresetModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onSave={handleSavePreset} editPreset={editingPreset} />
+            <ConfirmDeleteModal
+                isOpen={isConfirmOpen} onClose={() => { setIsConfirmOpen(false); setPresetToDelete(null); }}
+                onConfirm={confirmDelete} presetName={presetToDelete?.name || ''}
             />
         </div>
     );

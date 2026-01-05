@@ -4,6 +4,9 @@
 #include <Arduino.h>
 #include <vector>
 
+extern ControlLogic control;
+extern bool systemOperational;
+
 // Nessuno storage log sul display per ora
 
 // Colori personalizzati basati sul prototipo (RGB565 Calcolati)
@@ -72,8 +75,12 @@ void DisplayManager::setData(float temp, float hum, float targetTemp,
   // Il cambio di systemOn viene gestito chirurgicamente nel blocco successivo
   bool forceRedraw = isFirstRun || (strcmp(mode, _mode) != 0);
 
+  // Check if program state changed BEFORE entering the update block
+  bool programActive = control.isProgramActive();
+  bool programChanged = (programActive != _programActive);
+
   if (forceRedraw || temp != _temp || hum != _hum || targetTemp != _tTemp ||
-      targetHum != _tHum || wifi != _wifi) {
+      targetHum != _tHum || wifi != _wifi || programChanged) {
 
     bool tempChanged = (temp != _temp || targetTemp != _tTemp ||
                         systemOn != _systemOn || forceRedraw);
@@ -90,18 +97,24 @@ void DisplayManager::setData(float temp, float hum, float targetTemp,
     float oldTemp = _temp;
     float oldHum = _hum;
 
+    bool programActive = control.isProgramActive();
+    bool programChanged = (programActive != _programActive);
     _temp = temp;
     _hum = hum;
     _tTemp = targetTemp;
     _tHum = targetHum;
     _systemOn = systemOn;
+    _programActive = programActive; // NEW: track program state
     _mode[0] = '\0';
     strncat(_mode, mode, sizeof(_mode) - 1);
     _heater = heater;
     _humidifier = humidifier;
     _wifi = wifi;
 
-    if (forceRedraw) {
+    if (forceRedraw || programChanged) {
+      DEBUG_PRINTF("--- DEBUG: Display redraw triggered. forceRedraw: %d, "
+                   "programChanged: %d, active: %d ---\n",
+                   forceRedraw, programChanged, programActive);
       drawDashboard(true);
     } else if (wifiChanged) {
       drawHeader();
@@ -345,27 +358,41 @@ void DisplayManager::drawFooter() {
   int y = 320 - _footerH;
   tft.fillRect(0, y, 480, _footerH, CLR_CREAM);
 
-  // Rimosso Info Modalità come richiesto
+  if (control.isProgramActive()) {
+    // Bottone Annulla Programma (Largo)
+    int btnW = 280;
+    int btnX = (480 - btnW) / 2;
+    int btnY = y + (_footerH - 36) / 2;
+    tft.fillRoundRect(btnX, btnY, btnW, 36, 18, CLR_ERROR);
 
-  // Bottone ON/OFF (Destra) - Proporzionale
-  // Bottone ON/OFF (Centrato)
-  int powerW = 120;
-  int powerX = (480 - powerW) / 2;
-  int powerY = y + (_footerH - 36) / 2;
-  uint16_t powerColor = _systemOn ? CLR_SUCCESS : CLR_ERROR;
+    tft.setFreeFont(&FreeSansBold9pt7b);
+    tft.setTextColor(CLR_WHITE);
+    String btnText = "Annulla: " + control.getProgramName();
+    int textW = tft.textWidth(btnText);
+    // Truncate if too long (highly unlikely for 280px)
+    if (textW > btnW - 20) {
+      btnText = "Annulla Prog.";
+      textW = tft.textWidth(btnText);
+    }
+    tft.setCursor(btnX + (btnW - textW) / 2, btnY + 24);
+    tft.print(btnText);
+  } else {
+    // Bottone ON/OFF Standard
+    int powerW = 120;
+    int powerX = (480 - powerW) / 2;
+    int powerY = y + (_footerH - 36) / 2;
+    uint16_t powerColor = _systemOn ? CLR_SUCCESS : CLR_ERROR;
 
-  tft.fillRoundRect(powerX, powerY, powerW, 36, 18, powerColor);
-  tft.setFreeFont(&FreeSansBold9pt7b);
-  tft.setTextColor(CLR_WHITE);
-  int textW = tft.textWidth(_systemOn ? "ON" : "OFF");
-  tft.setCursor(powerX + (powerW - textW) / 2, powerY + 24);
-  tft.print(_systemOn ? "ON" : "OFF");
+    tft.fillRoundRect(powerX, powerY, powerW, 36, 18, powerColor);
+    tft.setFreeFont(&FreeSansBold9pt7b);
+    tft.setTextColor(CLR_WHITE);
+    int textW = tft.textWidth(_systemOn ? "ON" : "OFF");
+    tft.setCursor(powerX + (powerW - textW) / 2, powerY + 24);
+    tft.print(_systemOn ? "ON" : "OFF");
+  }
 }
 
 void DisplayManager::handleTouch(uint16_t x, uint16_t y) {
-  extern ControlLogic control;
-  extern bool systemOperational;
-
   // Debug
   DEBUG_PRINTF("Touch: %d, %d\n", x, y);
 
@@ -440,19 +467,25 @@ void DisplayManager::handleTouch(uint16_t x, uint16_t y) {
     }
   }
 
-  // 3. Bottone ON/OFF Master (Footer - Centrato)
-  int powerW = 120;
+  // 3. Bottone Footer (ON/OFF o Annulla Programma)
+  int powerW = control.isProgramActive() ? 280 : 120;
   int powerX = (480 - powerW) / 2;
   int footerTopY = 320 - _footerH;
   int powerY = footerTopY + (_footerH - 36) / 2;
 
   if (x > powerX && x < powerX + powerW && y > powerY && y < powerY + 36) {
-    systemOperational = !systemOperational;
+    if (control.isProgramActive()) {
+      control.stopProgram();
+      systemOperational =
+          true; // Assicuriamoci che rimanga ON dopo l'annullamento
+    } else {
+      systemOperational = !systemOperational;
+    }
     _systemOn = systemOperational; // Sincronizzazione immediata
 
     // Se stiamo spegnendo il sistema, disattiviamo gli switch attivi
     if (!systemOperational) {
-      // Salva i setpoint correnti prima di disattivarli
+      // Salva i setpoint correnti prima di disattivare gli switch
       if (control.getTemperatureSetpoint() > 0.1f) {
         _lastTempTarget = control.getTemperatureSetpoint();
         control.setTemperatureSetpoint(0.0f);

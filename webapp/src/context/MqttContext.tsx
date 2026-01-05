@@ -23,6 +23,11 @@ interface TelemetryData {
         tempMin: number;
         heaterTimeout: number;
     };
+    active_program?: {
+        active: boolean;
+        name: string;
+        remaining: number;
+    };
 }
 
 interface MqttContextType {

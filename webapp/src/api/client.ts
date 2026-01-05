@@ -70,6 +70,17 @@ class ApiClient {
         const response = await this.instance.delete<ApiResponse>(`/api/presets/${id}`);
         return response.data;
     }
+
+    // Program Execution
+    async startProgram(program: { name: string, temperature: number, humidity: number, durationMinutes: number }): Promise<ApiResponse> {
+        const response = await this.instance.post<ApiResponse>('/api/program/start', program);
+        return response.data;
+    }
+
+    async stopProgram(): Promise<ApiResponse> {
+        const response = await this.instance.post<ApiResponse>('/api/program/stop');
+        return response.data;
+    }
 }
 
 export const apiClient = new ApiClient();

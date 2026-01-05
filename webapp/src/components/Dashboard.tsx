@@ -8,7 +8,6 @@ import { SliderControl } from './SliderControl';
 import { useMqtt } from '../context/MqttContext';
 import { apiClient } from '../api/client';
 import { Wifi, WifiOff, LogOut, Thermometer, Droplets, Flame, Wind, AlertTriangle, X, Clock } from 'lucide-react';
-import type { FermentationPreset } from './Presets';
 
 interface DashboardProps {
     status: SystemStatus | null;
@@ -31,66 +30,17 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     const [humEnabled, setHumEnabled] = useState((status?.setpoints.humidity ?? 0) > 0);
 
     const [loading, setLoading] = useState(false);
-    const { publish, isConfigured, disconnect } = useMqtt();
-    const deviceId = 'chamber-001';
-
-    // Active program state
-    const [activeProgram, setActiveProgram] = useState<(FermentationPreset & { startTime: number }) | null>(null);
-    const [timeRemaining, setTimeRemaining] = useState(0);
+    const { publish, isConfigured, disconnect, telemetry } = useMqtt();
+    const deviceId = telemetry?.device_id || 'chamber-001';
 
     // Track if we've just interacted to ignore external sync briefly
     const [lastInteraction, setLastInteraction] = useState(0);
 
-    // Load active program from localStorage
-    useEffect(() => {
-        const stored = localStorage.getItem('active_program');
-        if (stored) {
-            try {
-                const program = JSON.parse(stored);
-                setActiveProgram(program);
+    // Logic: Derive active program from status
+    const activeProgram = status?.active_program?.active ? status.active_program : null;
+    const timeRemaining = status?.active_program?.remaining ?? 0;
 
-                // Apply program setpoints immediately
-                if (program.temperature !== undefined) {
-                    setTempTarget(program.temperature);
-                    setTempEnabled(true);
-                }
-                if (program.humidity !== undefined) {
-                    setHumTarget(program.humidity);
-                    setHumEnabled(true);
-                }
-
-                // Auto-apply settings
-                setTimeout(() => {
-                    commitSettings('both',
-                        program.temperature !== undefined,
-                        program.humidity !== undefined
-                    );
-                }, 500);
-            } catch (e) {
-                console.error('Failed to load active program:', e);
-            }
-        }
-    }, []);
-
-    // Timer countdown
-    useEffect(() => {
-        if (!activeProgram) return;
-
-        const interval = setInterval(() => {
-            const elapsed = Date.now() - activeProgram.startTime;
-            const remaining = (activeProgram.durationMinutes * 60 * 1000) - elapsed;
-
-            if (remaining <= 0) {
-                // Program completed - shutdown
-                handleCancelProgram();
-                clearInterval(interval);
-            } else {
-                setTimeRemaining(Math.floor(remaining / 1000));
-            }
-        }, 1000);
-
-        return () => clearInterval(interval);
-    }, [activeProgram]);
+    console.log('[Dashboard.tsx] Component Render. activeProgram:', activeProgram, 'status:', status?.active_program);
 
     // Update local state when status becomes available
     useEffect(() => {
@@ -116,7 +66,13 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
         }
     }, [status?.setpoints.temperature, status?.setpoints.humidity, lastInteraction, activeProgram]);
 
-    const commitSettings = async (type: 'temp' | 'hum' | 'both', forceTempEnabled?: boolean, forceHumEnabled?: boolean) => {
+    const commitSettings = async (
+        type: 'temp' | 'hum' | 'both',
+        forceTempEnabled?: boolean,
+        forceHumEnabled?: boolean,
+        overrideTemp?: number,
+        overrideHum?: number
+    ) => {
         setLoading(true);
         try {
             const payload: any = {};
@@ -124,12 +80,14 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
             // Use provided overrides or fall back to state
             const tEnabled = forceTempEnabled ?? tempEnabled;
             const hEnabled = forceHumEnabled ?? humEnabled;
+            const tTarget = overrideTemp ?? tempTarget;
+            const hTarget = overrideHum ?? humTarget;
 
             if (type === 'temp' || type === 'both') {
-                payload.temperature = tEnabled ? tempTarget : 0;
+                payload.temperature = tEnabled ? tTarget : 0;
             }
             if (type === 'hum' || type === 'both') {
-                payload.humidity = hEnabled ? humTarget : 0;
+                payload.humidity = hEnabled ? hTarget : 0;
             }
 
             // Always ensure we are in Auto mode if we are setting targets
@@ -173,16 +131,20 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     };
 
     const handleCancelProgram = async () => {
-        // Stop program
-        localStorage.removeItem('active_program');
-        setActiveProgram(null);
-
-        // Turn off everything
-        setTempEnabled(false);
-        setHumEnabled(false);
-        await commitSettings('both', false, false);
+        setLoading(true);
+        try {
+            if (isConfigured) {
+                publish(`chamber/${deviceId}/set`, JSON.stringify({ action: 'stop_program' }));
+            } else {
+                await apiClient.stopProgram();
+            }
+            onUpdate();
+        } catch (error) {
+            console.error('Failed to stop program', error);
+        } finally {
+            setLoading(false);
+        }
     };
-
     const formatTime = (seconds: number) => {
         const h = Math.floor(seconds / 3600);
         const m = Math.floor((seconds % 3600) / 60);
@@ -254,7 +216,63 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
             </div>
 
             {/* Split Controls */}
-            <div className="controls-section" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+            <div className="controls-section" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+
+                {/* Minimal Active Program Banner */}
+                {activeProgram && (
+                    <div className="glass" style={{
+                        padding: 'var(--space-3) var(--space-4)',
+                        borderRadius: 'var(--radius-lg)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        borderLeft: '4px solid var(--color-primary)',
+                        marginBottom: 'var(--space-1)'
+                    }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                            <div style={{
+                                width: '32px',
+                                height: '32px',
+                                borderRadius: '50%',
+                                backgroundColor: 'var(--color-primary-light)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center'
+                            }}>
+                                <Clock size={16} style={{ color: 'var(--color-primary)' }} />
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-gray-500)', textTransform: 'uppercase', letterSpacing: '0.05em', lineHeight: 1 }}>In Corso</div>
+                                <div style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-gray-900)' }}>{activeProgram.name}</div>
+                            </div>
+                        </div>
+                        <div style={{ textAlign: 'right', display: 'flex', alignItems: 'center', gap: 'var(--space-4)' }}>
+                            <div>
+                                <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-gray-500)', textTransform: 'uppercase', letterSpacing: '0.05em', lineHeight: 1 }}>Rimanente</div>
+                                <div style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-primary)' }}>{formatTime(timeRemaining)}</div>
+                            </div>
+                            <button
+                                onClick={handleCancelProgram}
+                                className="btn btn-sm"
+                                style={{
+                                    backgroundColor: 'var(--color-error)',
+                                    color: 'white',
+                                    padding: 'var(--space-2) var(--space-4)',
+                                    borderRadius: 'var(--radius-md)',
+                                    fontSize: 'var(--font-size-xs)',
+                                    fontWeight: 700,
+                                    border: 'none',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 'var(--space-2)'
+                                }}
+                            >
+                                <X size={14} />
+                                Annulla
+                            </button>
+                        </div>
+                    </div>
+                )}
 
                 {/* Temperature Card */}
                 <div className={`card control-card ${status?.heater ? 'heating' : ''}`}>
@@ -274,23 +292,6 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         opacity: tempEnabled ? 1 : 0.5,
                         pointerEvents: tempEnabled ? 'auto' : 'none'
                     }}>
-                        {activeProgram && (
-                            <div style={{
-                                marginBottom: 'var(--space-4)',
-                                padding: 'var(--space-3)',
-                                backgroundColor: 'var(--color-primary-light)',
-                                borderRadius: 'var(--radius-md)',
-                                border: '1px solid var(--color-primary)'
-                            }}>
-                                <div style={{ fontWeight: 600, marginBottom: 'var(--space-2)', color: 'var(--color-primary)' }}>
-                                    Programma: {activeProgram.name}
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontSize: 'var(--font-size-sm)' }}>
-                                    <Clock size={16} />
-                                    <span>Tempo rimanente: {formatTime(timeRemaining)}</span>
-                                </div>
-                            </div>
-                        )}
                         <SliderControl
                             label={tempEnabled && (status?.setpoints?.temperature ?? 0) > 0 ? `Target: ${tempTarget.toFixed(1)}°C` : 'Target: --'}
                             value={tempTarget}
@@ -303,37 +304,23 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                             unit="°C"
                             step={0.5}
                         />
-                        {activeProgram ? (
-                            <button
-                                className="btn btn-sm"
-                                style={{
-                                    marginTop: '12px',
-                                    width: '100%',
-                                    backgroundColor: 'var(--color-error)',
-                                    color: 'white',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    gap: 'var(--space-2)'
-                                }}
-                                onClick={handleCancelProgram}
-                            >
-                                <X size={16} />
-                                Annulla Programma
-                            </button>
-                        ) : (
-                            <button
-                                className="btn btn-sm btn-primary"
-                                style={{ marginTop: '12px', width: '100%' }}
-                                onClick={() => {
-                                    setLastInteraction(Date.now());
-                                    commitSettings('temp');
-                                }}
-                                disabled={loading}
-                            >
-                                {loading ? '...' : 'Aggiorna Temperatura'}
-                            </button>
-                        )}
+                        <button
+                            className="btn btn-sm btn-primary"
+                            style={{
+                                marginTop: '12px',
+                                width: '100%',
+                                opacity: activeProgram ? 0.6 : 1,
+                                cursor: activeProgram ? 'not-allowed' : 'pointer'
+                            }}
+                            onClick={() => {
+                                if (activeProgram) return;
+                                setLastInteraction(Date.now());
+                                commitSettings('temp');
+                            }}
+                            disabled={loading || !!activeProgram}
+                        >
+                            {loading ? '...' : 'Aggiorna Temperatura'}
+                        </button>
                     </div>
                 </div>
 
@@ -355,23 +342,6 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         opacity: humEnabled ? 1 : 0.5,
                         pointerEvents: humEnabled ? 'auto' : 'none'
                     }}>
-                        {activeProgram && (
-                            <div style={{
-                                marginBottom: 'var(--space-4)',
-                                padding: 'var(--space-3)',
-                                backgroundColor: '#e0f2fe',
-                                borderRadius: 'var(--radius-md)',
-                                border: '1px solid var(--color-info)'
-                            }}>
-                                <div style={{ fontWeight: 600, marginBottom: 'var(--space-2)', color: 'var(--color-info)' }}>
-                                    Programma: {activeProgram.name}
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontSize: 'var(--font-size-sm)' }}>
-                                    <Clock size={16} />
-                                    <span>Tempo rimanente: {formatTime(timeRemaining)}</span>
-                                </div>
-                            </div>
-                        )}
                         <SliderControl
                             label={humEnabled && (status?.setpoints?.humidity ?? 0) > 0 ? `Target: ${humTarget}%` : 'Target: --'}
                             value={humTarget}
@@ -384,37 +354,23 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                             unit="%"
                             step={1}
                         />
-                        {activeProgram ? (
-                            <button
-                                className="btn btn-sm"
-                                style={{
-                                    marginTop: '12px',
-                                    width: '100%',
-                                    backgroundColor: 'var(--color-error)',
-                                    color: 'white',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    gap: 'var(--space-2)'
-                                }}
-                                onClick={handleCancelProgram}
-                            >
-                                <X size={16} />
-                                Annulla Programma
-                            </button>
-                        ) : (
-                            <button
-                                className="btn btn-sm btn-primary"
-                                style={{ marginTop: '12px', width: '100%' }}
-                                onClick={() => {
-                                    setLastInteraction(Date.now());
-                                    commitSettings('hum');
-                                }}
-                                disabled={loading}
-                            >
-                                {loading ? '...' : 'Aggiorna Umidità'}
-                            </button>
-                        )}
+                        <button
+                            className="btn btn-sm btn-primary"
+                            style={{
+                                marginTop: '12px',
+                                width: '100%',
+                                opacity: activeProgram ? 0.6 : 1,
+                                cursor: activeProgram ? 'not-allowed' : 'pointer'
+                            }}
+                            onClick={() => {
+                                if (activeProgram) return;
+                                setLastInteraction(Date.now());
+                                commitSettings('hum');
+                            }}
+                            disabled={loading || !!activeProgram}
+                        >
+                            {loading ? '...' : 'Aggiorna Umidità'}
+                        </button>
                     </div>
                 </div>
 
