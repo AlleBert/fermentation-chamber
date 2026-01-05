@@ -149,7 +149,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     addLog({
                         ...logPayload,
                         timestamp: logPayload.timestamp || Date.now(),
-                        id: crypto.randomUUID()
+                        id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
                     });
                 } catch (e) {
                     console.error('Failed to parse log', e);

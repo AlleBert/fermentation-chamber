@@ -126,26 +126,36 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
 
   StaticJsonDocument<768> doc;
   DeserializationError error = deserializeJson(doc, jsonBuffer);
-  if (error)
+  if (error) {
+    DEBUG_PRINTLN("JSON Parse Error");
     return;
-
-  if (doc.containsKey("mode")) {
-    const char *mode = doc["mode"];
-    if (strcmp(mode, "auto") == 0)
-      _control->setMode(MODE_AUTO);
-    else if (strcmp(mode, "manual") == 0)
-      _control->setMode(MODE_MANUAL);
   }
 
-  if (doc.containsKey("temperature")) {
-    _control->setTemperatureSetpoint(doc["temperature"]);
-  }
-  if (doc.containsKey("humidity")) {
-    _control->setHumiditySetpoint(doc["humidity"]);
+  DEBUG_PRINTF("MQTT Received: %s\n", jsonBuffer);
+
+  // Handle manual commands (mode, setpoints) ONLY if no specific action is
+  // requested
+  if (!doc.containsKey("action")) {
+    DEBUG_PRINTLN("Processing as Manual Command");
+    if (doc.containsKey("mode")) {
+      const char *mode = doc["mode"];
+      if (strcmp(mode, "auto") == 0)
+        _control->setMode(MODE_AUTO);
+      else if (strcmp(mode, "manual") == 0)
+        _control->setMode(MODE_MANUAL);
+    }
+
+    if (doc.containsKey("temperature")) {
+      _control->setTemperatureSetpoint(doc["temperature"]);
+    }
+    if (doc.containsKey("humidity")) {
+      _control->setHumiditySetpoint(doc["humidity"]);
+    }
   }
 
   // Handle Program Actions
   if (doc.containsKey("action")) {
+    DEBUG_PRINTLN("Processing as Action Command");
     String action = doc["action"].as<String>();
     if (action == "start_program") {
       String name = doc["name"] | "Programma";
