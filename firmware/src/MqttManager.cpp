@@ -6,7 +6,6 @@ extern DisplayManager display;
 #include "ControlLogic.h"
 #include "HardwareManager.h"
 #include <ArduinoJson.h>
-#include <memory>
 
 // HiveMQ Cloud Root CA (ISRG Root X1)
 // Validity: until 2035
@@ -105,12 +104,13 @@ boolean MqttManager::reconnect() {
   if (_mqttClient.connect(clientId.c_str(), MQTT_USERNAME, MQTT_PASSWORD,
                           willTopic, 1, true, "offline")) {
     DEBUG_PRINTLN("connected");
-    String topic = String("chamber/") + DEVICE_ID + "/set";
-    _mqttClient.subscribe(topic.c_str());
-    // Segnale online rimosso da qui e spostato in publishStatus per heartbeat
-    // continuo
+    String setTopic = String("chamber/") + DEVICE_ID + "/set";
+    String presetSetTopic = String("chamber/") + DEVICE_ID + "/preset/set";
+    _mqttClient.subscribe(setTopic.c_str());
+    _mqttClient.subscribe(presetSetTopic.c_str());
+
     publishLog("success", "MQTT", "Connesso al Broker");
-    publishPresets(); // Broadcast presets on connection
+    publishPresets();
     return true;
   } else {
     DEBUG_PRINT("failed, rc=");
@@ -121,31 +121,28 @@ boolean MqttManager::reconnect() {
 }
 
 void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
-  // Use a heap-allocated buffer for the JSON string to save stack space
-  std::unique_ptr<char[]> jsonBuffer(new char[length + 1]);
-  memcpy(jsonBuffer.get(), payload, length);
+  char jsonBuffer[length + 1];
+  memcpy(jsonBuffer, payload, length);
   jsonBuffer[length] = '\0';
 
-  // Use DynamicJsonDocument on the heap for better stability with larger
-  // messages
-  DynamicJsonDocument doc(1024);
-  DeserializationError error = deserializeJson(doc, jsonBuffer.get());
-
+  // INCREASED BUFFER: Presets with long IDs/Names need more space
+  StaticJsonDocument<1536> doc;
+  DeserializationError error = deserializeJson(doc, jsonBuffer);
   if (error) {
-    DEBUG_PRINTLN("JSON Parse Error");
+    DEBUG_PRINTF("JSON Parse Error: %s\n", error.c_str());
     return;
   }
 
-  DEBUG_PRINTF("MQTT Received: %s\n", jsonBuffer.get());
+  DEBUG_PRINTF("MQTT Received: %s\n", jsonBuffer);
 
-  // CRITICAL FIX: Only process manual setpoints if NO action is present
-  // and the message is NOT a preset-related update.
-  bool isAction = doc.containsKey("action");
+  // --- ROUTE BY TOPIC ---
+  String sTopic = String(topic);
+  bool isPresetTopic = sTopic.endsWith("/preset/set");
+  bool isControlTopic = sTopic.endsWith("/set") && !isPresetTopic;
 
-  if (!isAction) {
-    DEBUG_PRINTLN("Processing as Manual Command");
-
-    // Mode control
+  // 1. Handle Control Commands (only from .../set)
+  if (isControlTopic) {
+    DEBUG_PRINTLN("Target: Control");
     if (doc.containsKey("mode")) {
       const char *mode = doc["mode"];
       if (strcmp(mode, "auto") == 0)
@@ -154,62 +151,58 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
         _control->setMode(MODE_MANUAL);
     }
 
-    // Manual Setpoints: Only update if explicitly provided and no action is in
-    // progress
     if (doc.containsKey("temperature")) {
       float t = doc["temperature"];
       _control->setTemperatureSetpoint(t);
       DEBUG_PRINTF("Manual Temp Setpoint updated to: %.1f\n", t);
     }
-
     if (doc.containsKey("humidity")) {
       float h = doc["humidity"];
       _control->setHumiditySetpoint(h);
       DEBUG_PRINTF("Manual Hum Setpoint updated to: %.1f\n", h);
     }
+
+    if (doc.containsKey("action")) {
+      String action = doc["action"].as<String>();
+      if (action == "start_program") {
+        String name = doc["name"] | "Programma";
+        float temp = doc["temperature"] | 0.0f;
+        float hum = doc["humidity"] | 0.0f;
+        uint32_t duration = doc["durationMinutes"] | 0;
+        if (duration > 0)
+          _control->startProgram(name, temp, hum, duration);
+      } else if (action == "stop_program") {
+        _control->stopProgram();
+      }
+    }
   }
 
-  // Handle Program Actions
-  if (doc.containsKey("action")) {
-    DEBUG_PRINTLN("Processing as Action Command");
+  // 2. Handle Preset Management (only from .../preset/set)
+  if (isPresetTopic) {
+    DEBUG_PRINTLN("Target: Presets");
     String action = doc["action"].as<String>();
-    if (action == "start_program") {
-      String name = doc["name"] | "Programma";
-      float temp = doc["temperature"] | 0.0f;
-      float hum = doc["humidity"] | 0.0f;
-      uint32_t duration = doc["durationMinutes"] | 0;
-      if (duration > 0) {
-        _control->startProgram(name, temp, hum, duration);
-      }
-    } else if (action == "stop_program") {
-      _control->stopProgram();
-    } else if (action == "create_preset") {
-      String msg;
-      // Pass the heap-allocated buffer to avoid nested stack allocations
+    String msg;
+
+    if (action == "create_preset") {
       if (_api->handleCreatePreset(payload, length, msg)) {
-        publishLog("success", "Presets", "Programma creato via MQTT");
+        publishLog("success", "Presets", "Programma creato");
         publishPresets();
-      } else {
+      } else
         publishLog("error", "Presets", msg.c_str());
-      }
     } else if (action == "update_preset") {
       String id = doc["id"] | "";
-      String msg;
       if (id != "" && _api->handleUpdatePreset(id, payload, length, msg)) {
-        publishLog("success", "Presets", "Programma aggiornato via MQTT");
+        publishLog("success", "Presets", "Programma aggiornato");
         publishPresets();
-      } else {
+      } else
         publishLog("error", "Presets", msg == "" ? "ID mancante" : msg.c_str());
-      }
     } else if (action == "delete_preset") {
       String id = doc["id"] | "";
-      String msg;
       if (id != "" && _api->handleDeletePreset(id, msg)) {
-        publishLog("success", "Presets", "Programma eliminato via MQTT");
+        publishLog("success", "Presets", "Programma eliminato");
         publishPresets();
-      } else {
+      } else
         publishLog("error", "Presets", msg == "" ? "ID mancante" : msg.c_str());
-      }
     } else if (action == "request_presets") {
       publishPresets();
     }
@@ -221,7 +214,7 @@ void MqttManager::publishPresets() {
     return;
 
   String json = _api->getPresetsJson();
-  String topic = String("chamber/") + DEVICE_ID + "/presets";
+  String topic = String("chamber/") + DEVICE_ID + "/preset/list";
 
   // Publish with retain so clients get the list immediately on connect
   _mqttClient.publish(topic.c_str(), json.c_str(), true);

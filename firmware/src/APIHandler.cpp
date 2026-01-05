@@ -339,10 +339,7 @@ String APIHandler::getPresetsJson() {
 
 bool APIHandler::handleCreatePreset(uint8_t *data, size_t len,
                                     String &responseMsg) {
-  // Use heap-allocated DynamicJsonDocument to save stack space
-  auto presetsDoc =
-      std::unique_ptr<DynamicJsonDocument>(new DynamicJsonDocument(4096));
-  DynamicJsonDocument &presets = *presetsDoc;
+  DynamicJsonDocument presets(4096);
 
   if (!loadPresets(presets)) {
     responseMsg = "Failed to load presets";
@@ -392,10 +389,7 @@ bool APIHandler::handleCreatePreset(uint8_t *data, size_t len,
 
 bool APIHandler::handleUpdatePreset(const String &id, uint8_t *data, size_t len,
                                     String &responseMsg) {
-  // Use heap-allocated DynamicJsonDocument to save stack space
-  auto presetsDoc =
-      std::unique_ptr<DynamicJsonDocument>(new DynamicJsonDocument(4096));
-  DynamicJsonDocument &presets = *presetsDoc;
+  DynamicJsonDocument presets(4096);
 
   if (!loadPresets(presets)) {
     responseMsg = "Failed to load presets";
@@ -456,10 +450,7 @@ bool APIHandler::handleUpdatePreset(const String &id, uint8_t *data, size_t len,
 }
 
 bool APIHandler::handleDeletePreset(const String &id, String &responseMsg) {
-  // Use heap-allocated DynamicJsonDocument to save stack space
-  auto presetsDoc =
-      std::unique_ptr<DynamicJsonDocument>(new DynamicJsonDocument(4096));
-  DynamicJsonDocument &presets = *presetsDoc;
+  DynamicJsonDocument presets(4096);
 
   if (!loadPresets(presets)) {
     responseMsg = "Failed to load presets";

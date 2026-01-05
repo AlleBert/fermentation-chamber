@@ -129,7 +129,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 'chamber/+/status',
                 'chamber/+/log',
                 'chamber/+/availability',
-                'chamber/+/presets'
+                'chamber/+/preset/list'
             ]);
         });
 
@@ -159,7 +159,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 if (status === 'online' || status === 'offline') {
                     setDeviceAvailability(status as 'online' | 'offline');
                 }
-            } else if (topic.endsWith('/presets')) {
+            } else if (topic.endsWith('/preset/list')) {
                 try {
                     const payload = JSON.parse(payloadStr);
                     if (Array.isArray(payload)) {

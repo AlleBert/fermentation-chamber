@@ -261,32 +261,33 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
     };
 
     const handleSavePreset = async (newPreset: Omit<FermentationPreset, 'id'>) => {
+        console.log('[DEBUG-FLOW] Save button clicked. Payload prepared:', newPreset);
         setLoading(true);
         const deviceId = telemetry?.device_id || 'chamber-001';
         try {
-            console.log('[DEBUG-PRESETS] handleSavePreset called with:', newPreset);
             if (editingPreset) {
-                console.log('[DEBUG-PRESETS] Updating existing preset ID:', editingPreset.id);
-                publish(`chamber/${deviceId}/set`, JSON.stringify({
+                const payload = {
                     action: 'update_preset',
                     id: editingPreset.id,
                     ...newPreset
-                }));
+                };
+                publish(`chamber/${deviceId}/preset/set`, JSON.stringify(payload));
             } else {
                 const id = Date.now().toString();
-                console.log('[DEBUG-PRESETS] Creating new preset with temporary ID:', id);
-                publish(`chamber/${deviceId}/set`, JSON.stringify({
+                const payload = {
                     action: 'create_preset',
                     id,
                     ...newPreset
-                }));
+                };
+                publish(`chamber/${deviceId}/preset/set`, JSON.stringify(payload));
             }
             setIsModalOpen(false);
             showToast(editingPreset ? 'Richiesta aggiornamento inviata' : 'Richiesta creazione inviata', 'success');
         } catch (error) {
-            console.error('Failed to save preset:', error);
+            console.error('[DEBUG-FLOW] Error during handleSavePreset:', error);
             showToast('Errore invio comando', 'error');
         } finally {
+            console.log('[DEBUG-FLOW] handleSavePreset finished');
             setLoading(false);
         }
     };
@@ -300,7 +301,7 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
         if (!presetToDelete) return;
         const deviceId = telemetry?.device_id || 'chamber-001';
         try {
-            publish(`chamber/${deviceId}/set`, JSON.stringify({
+            publish(`chamber/${deviceId}/preset/set`, JSON.stringify({
                 action: 'delete_preset',
                 id: presetToDelete.id
             }));
