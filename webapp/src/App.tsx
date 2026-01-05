@@ -32,7 +32,7 @@ function App() {
     const [chartData, setChartData] = useState<DataPoint[]>([]);
     const [activePage, setActivePage] = useState<Page>('dashboard');
     // const { data: wsData, connected } = useWebSocket(); // Replaced by MQTT
-    const { telemetry, connectionStatus, deviceAvailability, isConfigured } = useMqtt();
+    const { telemetry, deviceAvailability, isConfigured } = useMqtt();
 
     // Fetch initial status (via API if local, or rely on MQTT retained message)
     const fetchStatus = async () => {
