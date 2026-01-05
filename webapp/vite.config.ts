@@ -29,11 +29,11 @@ export default defineConfig({
         port: 3000,
         proxy: {
             '/api': {
-                target: 'http://fermentation-chamber.local',
+                target: 'http://192.168.1.18',
                 changeOrigin: true,
             },
             '/ws': {
-                target: 'ws://fermentation-chamber.local',
+                target: 'http://192.168.1.18',
                 ws: true,
             },
         },

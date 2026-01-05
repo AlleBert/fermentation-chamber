@@ -138,9 +138,9 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     console.error('Failed to parse log', e);
                 }
             } else if (topic.endsWith('/availability')) {
-                const status = message.toString();
+                const status = message.toString().trim();
                 if (status === 'online' || status === 'offline') {
-                    setDeviceAvailability(status);
+                    setDeviceAvailability(status as 'online' | 'offline');
                 }
             }
         });

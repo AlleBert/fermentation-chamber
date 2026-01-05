@@ -145,7 +145,7 @@ function App() {
                             <Dashboard
                                 status={status}
                                 liveData={null}
-                                connected={deviceAvailability === 'online' && connectionStatus === 'Connected'}
+                                connected={deviceAvailability === 'online'}
                                 onUpdate={fetchStatus}
                             />
 
