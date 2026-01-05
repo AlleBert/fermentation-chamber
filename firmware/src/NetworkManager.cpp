@@ -1,5 +1,6 @@
 #include "NetworkManager.h"
 #include <ArduinoOTA.h>
+#include <ESPmDNS.h>
 
 NetworkManager::NetworkManager() : lastReconnectAttempt(0) {}
 
@@ -41,6 +42,14 @@ bool NetworkManager::connect() {
 
   // Setup OTA
   setupOTA();
+
+  // Setup mDNS
+  if (!MDNS.begin(WIFI_HOSTNAME)) {
+    DEBUG_PRINTLN("Error setting up MDNS responder!");
+  } else {
+    DEBUG_PRINTLN("mDNS responder started: fermentation-chamber.local");
+    MDNS.addService("http", "tcp", 80);
+  }
 
   return true;
 }

@@ -29,11 +29,11 @@ export default defineConfig({
         port: 3000,
         proxy: {
             '/api': {
-                target: 'http://192.168.1.100', // Change to your ESP32 IP
+                target: 'http://fermentation-chamber.local',
                 changeOrigin: true,
             },
             '/ws': {
-                target: 'ws://192.168.1.100', // Change to your ESP32 IP
+                target: 'ws://fermentation-chamber.local',
                 ws: true,
             },
         },

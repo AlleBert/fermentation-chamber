@@ -36,8 +36,17 @@ function App() {
 
     // Fetch initial status (via API if local, or rely on MQTT retained message)
     const fetchStatus = async () => {
-        // REMOVED: deviceAvailability check. 
-        // We want to fetch status from the local IP regardless of MQTT state.
+        // Suppress local API calls if on a public domain (e.g., Vercel)
+        const isLocal = window.location.hostname === 'localhost' ||
+            window.location.hostname === '127.0.0.1' ||
+            window.location.hostname.endsWith('.local') ||
+            window.location.hostname.startsWith('192.168.');
+
+        if (!isLocal) {
+            // console.log('Skipping local API fetch on public domain');
+            return;
+        }
+
         try {
             const data = await apiClient.getStatus();
             setStatus(data);

@@ -285,10 +285,11 @@ void WebServerManager::setupAPIEndpoints() {
       "/api/ota", HTTP_POST,
       [](AsyncWebServerRequest *request) {
         bool success = !Update.hasError();
-        String json = success ? "{\"success\":true,\"message\":\"Update "
-                                "completato. Riavvio...\"}"
-                              : "{\"success\":false,\"message\":\"Errore "
-                                "durante l'aggiornamento\"}";
+        String json =
+            success ? "{\"success\":true,\"message\":\"Update "
+                      "completato. Riavvio...\"}"
+                    : String("{\"success\":false,\"message\":\"Errore OTA: ") +
+                          Update.errorString() + "\"}";
 
         AsyncWebServerResponse *response = request->beginResponse(
             success ? 200 : 500, "application/json", json);
@@ -313,6 +314,7 @@ void WebServerManager::setupAPIEndpoints() {
           DEBUG_PRINTF("Inizio OTA: %s\n", filename.c_str());
           totalSize = 0;
           if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+            DEBUG_PRINTF("OTA Begin Error: %s\n", Update.errorString());
             Update.printError(Serial);
           }
         }
@@ -331,6 +333,7 @@ void WebServerManager::setupAPIEndpoints() {
           if (Update.end(true)) {
             DEBUG_PRINTLN("OTA completato con successo");
           } else {
+            DEBUG_PRINTF("OTA End Error: %s\n", Update.errorString());
             Update.printError(Serial);
           }
         }
