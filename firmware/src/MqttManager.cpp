@@ -2,7 +2,6 @@
 #include "APIHandler.h"
 #include "DisplayManager.h"
 
-
 extern DisplayManager display;
 #include "ControlLogic.h"
 #include "HardwareManager.h"
@@ -110,6 +109,7 @@ boolean MqttManager::reconnect() {
     // Segnale online rimosso da qui e spostato in publishStatus per heartbeat
     // continuo
     publishLog("success", "MQTT", "Connesso al Broker");
+    publishPresets(); // Broadcast presets on connection
     return true;
   } else {
     DEBUG_PRINT("failed, rc=");

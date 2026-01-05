@@ -131,10 +131,6 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 'chamber/+/availability',
                 'chamber/+/presets'
             ]);
-
-            // Request initial presets
-            const deviceId = localStorage.getItem('last_device_id') || '+';
-            newClient.publish(`chamber/${deviceId}/set`, JSON.stringify({ action: 'request_presets' }));
         });
 
         newClient.on('message', (topic, message) => {
