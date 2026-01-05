@@ -238,8 +238,7 @@ function ConfirmDeleteModal({ isOpen, onClose, onConfirm, presetName }: { isOpen
 
 export function Presets({ status, onNavigate }: { status: any, onNavigate: () => void }) {
     const { showToast } = useToast();
-    const { publish, isConfigured, telemetry } = useMqtt();
-    const [presets, setPresets] = useState<FermentationPreset[]>([]);
+    const { publish, isConfigured, telemetry, presets } = useMqtt();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isConfirmOpen, setIsConfirmOpen] = useState(false);
     const [presetToDelete, setPresetToDelete] = useState<FermentationPreset | null>(null);
@@ -249,26 +248,7 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
     const activeProgram = status?.active_program?.active ? status.active_program : null;
     const timeRemaining = status?.active_program?.remaining ?? 0;
 
-    const loadPresets = async () => {
-        setLoading(true);
-        try {
-            const data = await apiClient.getPresets();
-            if (data && Array.isArray(data)) {
-                setPresets(data);
-                localStorage.setItem('fermentation_presets', JSON.stringify(data));
-            }
-        } catch (e) {
-            console.error('Failed to load presets:', e);
-            const stored = localStorage.getItem('fermentation_presets');
-            if (stored) setPresets(JSON.parse(stored));
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        loadPresets();
-    }, []);
+    // We now use global presets from MqttContext
 
     const handleAddPreset = () => {
         setEditingPreset(undefined);
@@ -282,24 +262,29 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
 
     const handleSavePreset = async (newPreset: Omit<FermentationPreset, 'id'>) => {
         setLoading(true);
+        const deviceId = telemetry?.device_id || 'chamber-001';
         try {
-            let updatedPresets: FermentationPreset[];
             if (editingPreset) {
-                await apiClient.updatePreset(editingPreset.id, newPreset);
-                updatedPresets = presets.map(p => p.id === editingPreset.id ? { ...newPreset, id: editingPreset.id } : p);
+                // Update via MQTT
+                publish(`chamber/${deviceId}/set`, JSON.stringify({
+                    action: 'update_preset',
+                    id: editingPreset.id,
+                    ...newPreset
+                }));
             } else {
+                // Create via MQTT
                 const id = Date.now().toString();
-                const created = { ...newPreset, id };
-                await apiClient.createPreset(created);
-                updatedPresets = [...presets, created];
+                publish(`chamber/${deviceId}/set`, JSON.stringify({
+                    action: 'create_preset',
+                    id,
+                    ...newPreset
+                }));
             }
-            setPresets(updatedPresets);
-            localStorage.setItem('fermentation_presets', JSON.stringify(updatedPresets));
             setIsModalOpen(false);
-            showToast(editingPreset ? 'Programma aggiornato' : 'Programma creato', 'success');
+            showToast(editingPreset ? 'Richiesta aggiornamento inviata' : 'Richiesta creazione inviata', 'success');
         } catch (error) {
             console.error('Failed to save preset:', error);
-            showToast('Errore salvataggio', 'error');
+            showToast('Errore invio comando', 'error');
         } finally {
             setLoading(false);
         }
@@ -312,15 +297,16 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
 
     const confirmDelete = async () => {
         if (!presetToDelete) return;
+        const deviceId = telemetry?.device_id || 'chamber-001';
         try {
-            await apiClient.deletePreset(presetToDelete.id);
-            const updatedPresets = presets.filter(p => p.id !== presetToDelete.id);
-            setPresets(updatedPresets);
-            localStorage.setItem('fermentation_presets', JSON.stringify(updatedPresets));
-            showToast('Programma eliminato', 'success');
+            publish(`chamber/${deviceId}/set`, JSON.stringify({
+                action: 'delete_preset',
+                id: presetToDelete.id
+            }));
+            showToast('Richiesta eliminazione inviata', 'success');
         } catch (e) {
             console.error('Failed to delete preset:', e);
-            showToast('Errore eliminazione', 'error');
+            showToast('Errore invio comando', 'error');
         } finally {
             setIsConfirmOpen(false);
             setPresetToDelete(null);

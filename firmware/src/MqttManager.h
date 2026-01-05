@@ -9,10 +9,12 @@
 // Forward declarations
 class ControlLogic;
 class HardwareManager;
+class APIHandler;
 
 class MqttManager {
 public:
-  MqttManager(ControlLogic *control, HardwareManager *hardware);
+  MqttManager(ControlLogic *control, HardwareManager *hardware,
+              APIHandler *api);
   void begin();
   void update();
   void loop();
@@ -22,10 +24,12 @@ public:
                      const char *mode);
   void publishLog(const char *level, const char *component,
                   const char *message);
+  void publishPresets();
 
 private:
   ControlLogic *_control;
   HardwareManager *_hardware;
+  APIHandler *_api;
 
   WiFiClientSecure _wifiClient;
   PubSubClient _mqttClient;

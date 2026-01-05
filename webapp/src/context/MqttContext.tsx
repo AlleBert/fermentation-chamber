@@ -30,11 +30,20 @@ interface TelemetryData {
     };
 }
 
+export interface FermentationPreset {
+    id: string;
+    name: string;
+    temperature?: number;
+    humidity?: number;
+    durationMinutes: number;
+}
+
 interface MqttContextType {
     client: MqttClient | null;
     connectionStatus: 'Connected' | 'Disconnected' | 'Connecting' | 'Error';
     deviceAvailability: 'online' | 'offline' | 'unknown';
     telemetry: TelemetryData | null;
+    presets: FermentationPreset[];
     logs: any[];
     connect: (brokerUrl: string, options: any) => void;
     disconnect: () => void;
@@ -50,6 +59,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const [connectionStatus, setConnectionStatus] = useState<'Connected' | 'Disconnected' | 'Connecting' | 'Error'>('Disconnected');
     const [deviceAvailability, setDeviceAvailability] = useState<'online' | 'offline' | 'unknown'>('unknown');
     const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
+    const [presets, setPresets] = useState<FermentationPreset[]>([]);
     const [isConfigured, setIsConfigured] = useState(false);
     const [logs, setLogs] = useState<any[]>([]);
 
@@ -114,8 +124,17 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             // Save valid config
             localStorage.setItem('mqtt_config', JSON.stringify({ brokerUrl, options }));
 
-            // Subscribe to status AND logs AND availability
-            newClient.subscribe(['chamber/+/status', 'chamber/+/log', 'chamber/+/availability']);
+            // Subscribe to status AND logs AND availability AND presets
+            newClient.subscribe([
+                'chamber/+/status',
+                'chamber/+/log',
+                'chamber/+/availability',
+                'chamber/+/presets'
+            ]);
+
+            // Request initial presets
+            const deviceId = localStorage.getItem('last_device_id') || '+';
+            newClient.publish(`chamber/${deviceId}/set`, JSON.stringify({ action: 'request_presets' }));
         });
 
         newClient.on('message', (topic, message) => {
@@ -143,6 +162,15 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 const status = payloadStr.trim();
                 if (status === 'online' || status === 'offline') {
                     setDeviceAvailability(status as 'online' | 'offline');
+                }
+            } else if (topic.endsWith('/presets')) {
+                try {
+                    const payload = JSON.parse(payloadStr);
+                    if (Array.isArray(payload)) {
+                        setPresets(payload);
+                    }
+                } catch (e) {
+                    console.error('Failed to parse presets', e);
                 }
             }
         });
@@ -181,7 +209,10 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
 
     return (
-        <MqttContext.Provider value={{ client, connectionStatus, deviceAvailability, telemetry, logs, connect, disconnect, publish, clearLogs, isConfigured }}>
+        <MqttContext.Provider value={{
+            client, connectionStatus, deviceAvailability, telemetry,
+            presets, logs, connect, disconnect, publish, clearLogs, isConfigured
+        }}>
             {children}
         </MqttContext.Provider>
     );

@@ -104,7 +104,7 @@ function App() {
                     : base.active_program;
 
 
-                return {
+                const result = {
                     ...base,
                     ...telemetry,
                     mode: (telemetry.mode as 'auto' | 'manual') || base.mode || 'manual',
@@ -115,6 +115,12 @@ function App() {
                     } : base.wifi,
                     active_program
                 } as SystemStatus;
+
+                if (telemetry?.device_id) {
+                    localStorage.setItem('last_device_id', telemetry.device_id);
+                }
+
+                return result;
             });
         }
     }, [telemetry]);

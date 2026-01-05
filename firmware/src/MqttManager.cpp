@@ -1,5 +1,7 @@
 #include "MqttManager.h"
+#include "APIHandler.h"
 #include "DisplayManager.h"
+
 
 extern DisplayManager display;
 #include "ControlLogic.h"
@@ -42,9 +44,10 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
 -----END CERTIFICATE-----
 )EOF";
 
-MqttManager::MqttManager(ControlLogic *control, HardwareManager *hardware)
-    : _control(control), _hardware(hardware), _lastReconnectAttempt(0),
-      _lastStatusPublish(0) {
+MqttManager::MqttManager(ControlLogic *control, HardwareManager *hardware,
+                         APIHandler *api)
+    : _control(control), _hardware(hardware), _api(api),
+      _lastReconnectAttempt(0), _lastStatusPublish(0) {
   _mqttClient.setClient(_wifiClient);
   _mqttClient.setBufferSize(1024);
 }
@@ -154,8 +157,49 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       }
     } else if (action == "stop_program") {
       _control->stopProgram();
+    } else if (action == "create_preset") {
+      String msg;
+      if (_api->handleCreatePreset(payload, length, msg)) {
+        publishLog("success", "Presets", "Programma creato via MQTT");
+        publishPresets();
+      } else {
+        publishLog("error", "Presets", msg.c_str());
+      }
+    } else if (action == "update_preset") {
+      String id = doc["id"] | "";
+      String msg;
+      if (id != "" && _api->handleUpdatePreset(id, payload, length, msg)) {
+        publishLog("success", "Presets", "Programma aggiornato via MQTT");
+        publishPresets();
+      } else {
+        publishLog("error", "Presets", msg == "" ? "ID mancante" : msg.c_str());
+      }
+    } else if (action == "delete_preset") {
+      String id = doc["id"] | "";
+      String msg;
+      if (id != "" && _api->handleDeletePreset(id, msg)) {
+        publishLog("success", "Presets", "Programma eliminato via MQTT");
+        publishPresets();
+      } else {
+        publishLog("error", "Presets", msg == "" ? "ID mancante" : msg.c_str());
+      }
+    } else if (action == "request_presets") {
+      publishPresets();
     }
   }
+}
+
+void MqttManager::publishPresets() {
+  if (!_mqttClient.connected())
+    return;
+
+  String json = _api->getPresetsJson();
+  String topic = String("chamber/") + DEVICE_ID + "/presets";
+
+  // Publish with retain so clients get the list immediately on connect
+  _mqttClient.publish(topic.c_str(), json.c_str(), true);
+
+  DEBUG_PRINTLN("--- DEBUG: MQTT presets published ---");
 }
 
 void MqttManager::publishStatus(float temp, float hum, bool heater,

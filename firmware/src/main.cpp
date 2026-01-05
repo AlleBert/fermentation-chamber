@@ -21,7 +21,7 @@ SafetyManager safety;
 NetworkManager network;
 APIHandler api(&hardware, &control, &safety);
 WebServerManager webServer(&network, &api);
-MqttManager mqtt(&control, &hardware);
+MqttManager mqtt(&control, &hardware, &api);
 DisplayManager display;
 PIDAutotune autotune;
 

@@ -76,11 +76,9 @@ void WebServerManager::listDir(const char *dirname, uint8_t levels) {
 }
 
 void WebServerManager::setupRoutes() {
-  // setupStaticFiles(); // This will be handled by the server.onNotFound more
-  // cleanly
-  setupStaticFiles();
-  setupWebSocket();
   setupAPIEndpoints();
+  setupWebSocket();
+  setupStaticFiles();
 }
 
 void WebServerManager::setupStaticFiles() {
@@ -104,6 +102,12 @@ void WebServerManager::setupStaticFiles() {
   // Add custom request handler for serving files from LittleFS
   server.onNotFound([this](AsyncWebServerRequest *request) {
     String url = request->url();
+
+    // Ignore API requests - they should be handled by registered routes.
+    // If they reach here, it's a real 404 for the API.
+    if (url.startsWith("/api/")) {
+      return;
+    }
 
     // Check if file exists (without .gz)
     String path = url;
@@ -175,6 +179,7 @@ void WebServerManager::setupStaticFiles() {
 }
 
 void WebServerManager::setupAPIEndpoints() {
+  DEBUG_PRINTLN("Registering API endpoints...");
   // GET endpoints
   server.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
     request->send(200, "application/json", api->getStatusJson(network));
