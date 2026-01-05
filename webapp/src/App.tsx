@@ -103,11 +103,6 @@ function App() {
                     ? telemetry.active_program
                     : base.active_program;
 
-                console.log('[App.tsx] Telemetry mapping:', {
-                    telemetry_active_program: telemetry.active_program,
-                    base_active_program: base.active_program,
-                    final_mapped: active_program
-                });
 
                 return {
                     ...base,

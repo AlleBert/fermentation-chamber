@@ -115,7 +115,7 @@
 // System Configuration
 // ============================================
 #define SERIAL_BAUD_RATE 115200
-#define ENABLE_DEBUG_LOGS true // Set to false for production
+#define ENABLE_DEBUG_LOGS false // Set to false for production
 
 // Debug logging macro
 #if ENABLE_DEBUG_LOGS

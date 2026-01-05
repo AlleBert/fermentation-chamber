@@ -105,14 +105,11 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         // Force WSS on port 8884 with /mqtt path (standard for HiveMQ Cloud WebSockets)
         const url = `wss://${hostname}:8884/mqtt`;
 
-        console.log('Connecting to:', url, 'as', options.username);
-
         const newClient = mqtt.connect(url, options);
 
         newClient.on('connect', () => {
             setConnectionStatus('Connected');
             setIsConfigured(true);
-            console.log('MQTT Connected');
 
             // Save valid config
             localStorage.setItem('mqtt_config', JSON.stringify({ brokerUrl, options }));

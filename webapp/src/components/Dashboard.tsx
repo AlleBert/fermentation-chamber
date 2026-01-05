@@ -40,7 +40,6 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     const activeProgram = status?.active_program?.active ? status.active_program : null;
     const timeRemaining = status?.active_program?.remaining ?? 0;
 
-    console.log('[Dashboard.tsx] Component Render. activeProgram:', activeProgram, 'status:', status?.active_program);
 
     // Update local state when status becomes available
     useEffect(() => {
