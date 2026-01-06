@@ -22,6 +22,7 @@ public:
 
   // Update method (call in loop for WebSocket broadcasts)
   void update(float temp, float humidity);
+  void broadcastUpdate(float temp, float humidity);
 
 private:
   // Component references
@@ -45,11 +46,9 @@ private:
   void listDir(const char *dirname, uint8_t levels);
   bool setupFileSystem();
 
-  // WebSocket handlers
   void onWebSocketEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
                         AwsEventType type, void *arg, uint8_t *data,
                         size_t len);
-  void broadcastUpdate(float temp, float humidity);
 
   // API helpers
   void sendJsonResponse(AsyncWebServerRequest *request, int code, bool success,

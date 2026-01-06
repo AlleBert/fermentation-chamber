@@ -81,6 +81,19 @@ void setup() {
   // Initialize PID Autotune
   autotune.begin();
 
+  // Connect API trigger to MQTT and WebSocket broadcasts for real-time sync
+  api.onSyncRequired([&]() {
+    mqtt.publishPIDParameters();
+    // Also trigger immediate status publish for setpoints, mode, etc.
+    float t, h;
+    hardware.readSensor(t, h);
+    mqtt.publishStatus(t, h, hardware.getHeaterState(),
+                       hardware.getHumidifierState(),
+                       control.getMode() == MODE_AUTO ? "auto" : "manual");
+    webServer.broadcastUpdate(t, h);
+    DEBUG_PRINTLN("[MAIN] Real-time sync triggered by API change");
+  });
+
   // Activate the system
   systemOperational = true;
   DEBUG_PRINTLN("\n>>> SYSTEM STATUS: OPERATIONAL <<<");

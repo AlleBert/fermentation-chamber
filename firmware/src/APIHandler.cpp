@@ -107,6 +107,7 @@ bool APIHandler::handleSetSetpoints(uint8_t *data, size_t len,
   control->setHumiditySetpoint(humidity);
 
   responseMsg = "Setpoints updated";
+  triggerSync();
   return true;
 }
 
@@ -124,6 +125,7 @@ bool APIHandler::handleSetHeater(uint8_t *data, size_t len,
 
   if (control->setManualHeater(state)) {
     responseMsg = state ? "Heater ON" : "Heater OFF";
+    triggerSync();
     return true;
   } else {
     responseMsg = "Not in manual mode";
@@ -145,6 +147,7 @@ bool APIHandler::handleSetHumidifier(uint8_t *data, size_t len,
 
   if (control->setManualHumidifier(state)) {
     responseMsg = state ? "Humidifier ON" : "Humidifier OFF";
+    triggerSync();
     return true;
   } else {
     responseMsg = "Not in manual mode";
@@ -166,10 +169,12 @@ bool APIHandler::handleSetMode(uint8_t *data, size_t len, String &responseMsg) {
   if (modeStr == "auto") {
     control->setMode(MODE_AUTO);
     responseMsg = "Switched to AUTO mode";
+    triggerSync();
     return true;
   } else if (modeStr == "manual") {
     control->setMode(MODE_MANUAL);
     responseMsg = "Switched to MANUAL mode";
+    triggerSync();
     return true;
   } else {
     responseMsg = "Invalid mode";
@@ -198,6 +203,7 @@ bool APIHandler::handleSetPID(uint8_t *data, size_t len, String &responseMsg) {
 
   control->setPIDParameters(kp, ki, kd);
   responseMsg = "PID parameters updated";
+  triggerSync();
   return true;
 }
 
@@ -516,6 +522,7 @@ bool APIHandler::handleStartProgram(uint8_t *data, size_t len,
 
   control->startProgram(name, temp, hum, duration);
   responseMsg = "Program '" + name + "' started";
+  triggerSync();
   return true;
 }
 
@@ -528,5 +535,6 @@ bool APIHandler::handleStopProgram(String &responseMsg) {
   String name = control->getProgramName();
   control->stopProgram();
   responseMsg = "Program '" + name + "' stopped";
+  triggerSync();
   return true;
 }

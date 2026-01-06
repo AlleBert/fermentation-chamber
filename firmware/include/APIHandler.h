@@ -7,6 +7,7 @@
 #include "SafetyManager.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <functional>
 
 class APIHandler {
 public:
@@ -42,7 +43,15 @@ public:
   bool handleStartProgram(uint8_t *data, size_t len, String &responseMsg);
   bool handleStopProgram(String &responseMsg);
 
+  typedef std::function<void()> SyncCallback;
+  void onSyncRequired(SyncCallback cb) { syncCb = cb; }
+
 private:
+  SyncCallback syncCb = nullptr;
+  void triggerSync() {
+    if (syncCb)
+      syncCb();
+  }
   HardwareManager *hardware;
   ControlLogic *control;
   SafetyManager *safety;
