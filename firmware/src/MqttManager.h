@@ -44,6 +44,9 @@ private:
   boolean reconnect();
   void callback(char *topic, byte *payload, unsigned int length);
   void setupTls();
+
+  // PID sync tracking
+  float _lastKp, _lastKi, _lastKd;
 };
 
 #endif

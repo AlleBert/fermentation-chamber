@@ -46,7 +46,8 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
 MqttManager::MqttManager(ControlLogic *control, HardwareManager *hardware,
                          APIHandler *api, SafetyManager *safety)
     : _control(control), _hardware(hardware), _api(api), _safety(safety),
-      _lastReconnectAttempt(0), _lastStatusPublish(0) {
+      _lastReconnectAttempt(0), _lastStatusPublish(0), _lastKp(-1.0f),
+      _lastKi(-1.0f), _lastKd(-1.0f) {
   _mqttClient.setClient(_wifiClient);
   _mqttClient.setBufferSize(1024);
 }
@@ -83,6 +84,20 @@ void MqttManager::update() {
     }
   } else {
     _mqttClient.loop();
+
+    // Automatic PID parameter synchronization
+    // If parameters changed (e.g. via REST API), broadcast them to all MQTT
+    // clients
+    float cKp, cKi, cKd;
+    _control->getPIDParameters(cKp, cKi, cKd);
+    if (abs(cKp - _lastKp) > 0.001f || abs(cKi - _lastKi) > 0.001f ||
+        abs(cKd - _lastKd) > 0.001f) {
+      _lastKp = cKp;
+      _lastKi = cKi;
+      _lastKd = cKd;
+      publishPIDParameters();
+      DEBUG_PRINTLN("[MQTT] Detected PID parameter change, broadcasting...");
+    }
   }
 }
 

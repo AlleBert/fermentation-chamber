@@ -109,9 +109,15 @@ function App() {
                     ? telemetry.active_program
                     : base.active_program;
 
+                // CRITICAL: Destructure telemetry to exclude 'pid' from general status updates.
+                // This ensures that PID parameters (Kp, Ki, Kd) are ONLY updated via their 
+                // dedicated /pid/status channel, preventing stale data in general 
+                // heartbeat messages from overwriting the current calibrated values.
+                const { pid: _unusedPid, ...telemetryWithoutPid } = telemetry;
+
                 return {
                     ...base,
-                    ...telemetry,
+                    ...telemetryWithoutPid,
                     mode: (telemetry.mode as 'auto' | 'manual') || base.mode || 'manual',
                     wifi: telemetry.ip ? {
                         rssi: telemetry.rssi ?? base.wifi?.rssi ?? 0,
