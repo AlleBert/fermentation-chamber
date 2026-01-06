@@ -34,9 +34,9 @@ public:
               bool &humidifierOutput);
 
   // PID tuning (with versioning support)
-  void setPIDParameters(float kp, float ki, float kd, uint32_t version = 0);
+  void setPIDParameters(float kp, float ki, float kd, uint64_t version = 0);
   void getPIDParameters(float &kp, float &ki, float &kd);
-  void getPIDParameters(float &kp, float &ki, float &kd, uint32_t &version);
+  void getPIDParameters(float &kp, float &ki, float &kd, uint64_t &version);
   uint32_t getFwSeq() const { return currentFwSeq; }
 
   // PID Hardening and Monitoring
@@ -99,7 +99,7 @@ private:
   float pidKp, pidKi, pidKd;
 
   // PID Versioning and Persistence
-  uint32_t lastAppliedVersion;
+  uint64_t lastAppliedVersion;
   uint32_t currentFwSeq;
   bool isPidDirty;
   unsigned long lastPidUpdateMillis;

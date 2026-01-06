@@ -12,9 +12,10 @@ interface SettingsProps {
 
 export function Settings({ status }: SettingsProps) {
     const { showToast } = useToast();
-    const { publish } = useMqtt();
+    const { publish, pidParams } = useMqtt();
     const [loading, setLoading] = useState(false);
     const [showResetModal, setShowResetModal] = useState(false);
+    const pendingVersion = useRef<number>(0);
 
     // Optimistic UI & synchronization lock
     const [isLockActive, setIsLockActive] = useState(false);
@@ -25,7 +26,6 @@ export function Settings({ status }: SettingsProps) {
     });
 
     const lockTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-    const publishDebounceRef = useRef<NodeJS.Timeout | null>(null);
 
     const [guardianLevel, setGuardianLevel] = useState(0);
 
@@ -38,7 +38,16 @@ export function Settings({ status }: SettingsProps) {
                 kd: status.pid.kd
             });
         }
-    }, [status?.pid, isLockActive]); // Using the object reference ensures we sync even if values match previous prop values
+    }, [status?.pid, isLockActive]);
+
+    // Confirmation Toast Logic
+    useEffect(() => {
+        if (pidParams?.ver && pendingVersion.current && pidParams.ver === pendingVersion.current) {
+            showToast('I parametri PID sono stati correttamente modificati', 'success');
+            pendingVersion.current = 0; // Reset
+            setIsLockActive(false);     // Fast-release lock
+        }
+    }, [pidParams?.ver, showToast]);
 
     // Autotune state
     const [autotuneRunning, setAutotuneRunning] = useState(false);
@@ -105,8 +114,14 @@ export function Settings({ status }: SettingsProps) {
         setLoading(true);
         try {
             const topic = `chamber/${status?.device_id}/pid/set`;
-            // Versioning (ver) is automatically added by MqttContext.publish
-            const message = JSON.stringify(targetPid);
+            const version = Date.now();
+            pendingVersion.current = version;
+
+            // MqttContext.publish will inject this version if we don't, 
+            // but we want to control it here to match with pendingVersion.
+            const payload = { ...targetPid, ver: version };
+            const message = JSON.stringify(payload);
+
             publish(topic, message);
             showToast('Richiesta aggiornamento PID inviata', 'success');
         } catch (error) {
@@ -117,7 +132,7 @@ export function Settings({ status }: SettingsProps) {
         }
     };
 
-    // Slider specific update with debounce and lock
+    // Slider specific update with lock - NO AUTO PUBLISH
     const handleSliderChange = (key: keyof typeof localPid, value: number) => {
         // 1. Update local state for instant feedback
         const nextPid = { ...localPid, [key]: value };
@@ -130,11 +145,7 @@ export function Settings({ status }: SettingsProps) {
             setIsLockActive(false);
         }, 3000);
 
-        // 3. Debounced publish to avoid MQTT flooding while sliding
-        if (publishDebounceRef.current) clearTimeout(publishDebounceRef.current);
-        publishDebounceRef.current = setTimeout(() => {
-            handlePIDUpdate(nextPid);
-        }, 400); // 400ms debounce
+        // AUTO-SAVE REMOVED per richiesta utente
     };
 
     const handlePIDReset = async () => {

@@ -279,7 +279,7 @@ void ControlLogic::loadPIDParametersFromFlash() {
 
 // Set PID Parameters with versioning
 void ControlLogic::setPIDParameters(float kp, float ki, float kd,
-                                    uint32_t version) {
+                                    uint64_t version) {
   // Validation
   if (!validatePID(kp, ki, kd)) {
     DEBUG_PRINTLN("[PID] setPIDParameters rejected: validation failed");
@@ -289,7 +289,7 @@ void ControlLogic::setPIDParameters(float kp, float ki, float kd,
   // Version check: reject if older than last applied (unless version is 0 = no
   // versioning)
   if (version != 0 && version < lastAppliedVersion) {
-    DEBUG_PRINTF("[PID] Rejected obsolete version: %u < %u\n", version,
+    DEBUG_PRINTF("[PID] Rejected obsolete version: %llu < %llu\n", version,
                  lastAppliedVersion);
     return;
   }
@@ -309,7 +309,7 @@ void ControlLogic::setPIDParameters(float kp, float ki, float kd,
   pidIntegral = 0.0f;
 
   DEBUG_PRINTF(
-      "[PID] Updated (RAM): Kp=%.2f, Ki=%.2f, Kd=%.2f (ver=%u, fw_seq=%u)\n",
+      "[PID] Updated (RAM): Kp=%.2f, Ki=%.2f, Kd=%.2f (ver=%llu, fw_seq=%u)\n",
       pidKp, pidKi, pidKd, version, currentFwSeq);
 }
 
@@ -322,10 +322,11 @@ void ControlLogic::getPIDParameters(float &kp, float &ki, float &kd) {
 
 // Get PID Parameters with version
 void ControlLogic::getPIDParameters(float &kp, float &ki, float &kd,
-                                    uint32_t &version) {
+                                    uint64_t &version) {
   kp = pidKp;
   ki = pidKi;
   kd = pidKd;
+  version = lastAppliedVersion;
 }
 
 bool ControlLogic::setManualHeater(bool state) {

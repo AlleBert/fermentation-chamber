@@ -250,7 +250,8 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   bool isPidSet = sTopic.endsWith("/pid/set");
   if (isPidSet) {
     DEBUG_PRINTLN("[MQTT] Target: PID Parameters");
-    uint32_t version = doc["ver"] | 0; // Extract version (0 if not present)
+    uint64_t version =
+        doc["ver"] | 0ULL; // Extract version 64-bit (0 if not present)
 
     if (doc.containsKey("reset") && doc["reset"] == true) {
       DEBUG_PRINTLN("[MQTT] Resetting PID to defaults");
@@ -287,7 +288,7 @@ void MqttManager::publishPIDParameters() {
   publishPIDStatus(0, "status");
 }
 
-void MqttManager::publishPIDStatus(uint32_t clientVer, const char *status) {
+void MqttManager::publishPIDStatus(uint64_t clientVer, const char *status) {
   if (!_mqttClient.connected())
     return;
 
@@ -314,7 +315,7 @@ void MqttManager::publishPIDStatus(uint32_t clientVer, const char *status) {
   String topic = String("chamber/") + DEVICE_ID + "/pid/status";
   _mqttClient.publish(topic.c_str(), buffer.c_str(), true); // Retained
 
-  DEBUG_PRINTF("[PID] Published status: ver=%u, fw_seq=%u, status=%s\n",
+  DEBUG_PRINTF("[PID] Published status: ver=%llu, fw_seq=%u, status=%s\n",
                clientVer, _control->getFwSeq(), status);
 }
 

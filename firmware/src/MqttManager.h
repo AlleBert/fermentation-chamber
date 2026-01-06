@@ -25,7 +25,7 @@ public:
   void publishLog(const char *level, const char *component,
                   const char *message);
   void publishPIDParameters();
-  void publishPIDStatus(uint32_t clientVer, const char *status);
+  void publishPIDStatus(uint64_t clientVer, const char *status);
   void publishPresets();
   void publishMetrics();
 
