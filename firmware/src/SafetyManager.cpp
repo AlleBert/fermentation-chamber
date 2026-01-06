@@ -4,14 +4,8 @@
 #include "SafetyManager.h"
 
 SafetyManager::SafetyManager()
-  : emergencyState(false),
-    lastError(""),
-    errorCount(0),
-    heaterOnTime(0),
-    heaterStartTime(0),
-    lastHeaterState(false),
-    lastWatchdogFeed(0) {
-}
+    : emergencyState(false), lastError(""), errorCount(0), heaterOnTime(0),
+      heaterStartTime(0), lastHeaterState(false), lastWatchdogFeed(0) {}
 
 void SafetyManager::begin() {
   DEBUG_PRINTLN("Initializing Safety Manager...");
@@ -20,17 +14,18 @@ void SafetyManager::begin() {
   errorCount = 0;
 }
 
-bool SafetyManager::checkSafety(float temperature, float humidity, bool sensorHealthy) {
+bool SafetyManager::checkSafety(float temperature, float humidity,
+                                bool sensorHealthy) {
   // Check temperature safety limits
   if (!checkTemperatureSafety(temperature)) {
     return false;
   }
-  
+
   // Check sensor health
   if (!checkSensorHealth(sensorHealthy)) {
     return false;
   }
-  
+
   // Check watchdog
   if (isWatchdogExpired()) {
     lastError = "Watchdog timeout - system not responding";
@@ -38,7 +33,7 @@ bool SafetyManager::checkSafety(float temperature, float humidity, bool sensorHe
     emergencyShutdown();
     return false;
   }
-  
+
   // Check heater runtime
   if (isHeaterRuntimeExceeded()) {
     lastError = "Heater runtime exceeded - possible malfunction";
@@ -46,7 +41,7 @@ bool SafetyManager::checkSafety(float temperature, float humidity, bool sensorHe
     emergencyShutdown();
     return false;
   }
-  
+
   return true;
 }
 
@@ -59,7 +54,7 @@ bool SafetyManager::checkTemperatureSafety(float temp) {
     DEBUG_PRINTLN(lastError);
     return false;
   }
-  
+
   // Check for freezing (too cold - sensor might be broken)
   if (temp < TEMP_SAFETY_MIN) {
     lastError = "WARNING: Temperature too low (" + String(temp, 1) + "°C)";
@@ -67,7 +62,7 @@ bool SafetyManager::checkTemperatureSafety(float temp) {
     DEBUG_PRINTLN(lastError);
     return false;
   }
-  
+
   return true;
 }
 
@@ -76,7 +71,7 @@ bool SafetyManager::checkSensorHealth(bool healthy) {
     lastError = "Sensor malfunction detected";
     errorCount++;
     DEBUG_PRINTLN(lastError);
-    
+
     // Don't immediately shutdown, but flag the error
     // Allow a few retries before emergency shutdown
     if (errorCount > SENSOR_ERROR_THRESHOLD * 2) {
@@ -84,7 +79,7 @@ bool SafetyManager::checkSensorHealth(bool healthy) {
       return false;
     }
   }
-  
+
   return true;
 }
 
@@ -96,9 +91,7 @@ void SafetyManager::emergencyShutdown() {
   }
 }
 
-bool SafetyManager::isEmergencyShutdown() {
-  return emergencyState;
-}
+bool SafetyManager::isEmergencyShutdown() { return emergencyState; }
 
 void SafetyManager::resetEmergency() {
   emergencyState = false;
@@ -109,12 +102,13 @@ void SafetyManager::resetEmergency() {
 
 void SafetyManager::updateHeaterRuntime(bool heaterState) {
   unsigned long now = millis();
-  
+
   // Detect heater state change
   if (heaterState && !lastHeaterState) {
-    // Heater just turned ON
+    // Heater just turned ON - START OF NEW CYCLE
     heaterStartTime = now;
-    DEBUG_PRINTLN("Heater ON - tracking runtime");
+    heaterOnTime = 0;
+    DEBUG_PRINTLN("Heater ON - new cycle tracking start");
   } else if (!heaterState && lastHeaterState) {
     // Heater just turned OFF
     if (heaterStartTime > 0) {
@@ -126,7 +120,7 @@ void SafetyManager::updateHeaterRuntime(bool heaterState) {
     // Heater still ON - update total runtime
     heaterOnTime = now - heaterStartTime;
   }
-  
+
   lastHeaterState = heaterState;
 }
 
@@ -141,18 +135,12 @@ bool SafetyManager::isHeaterRuntimeExceeded() {
   return false;
 }
 
-void SafetyManager::feedWatchdog() {
-  lastWatchdogFeed = millis();
-}
+void SafetyManager::feedWatchdog() { lastWatchdogFeed = millis(); }
 
 bool SafetyManager::isWatchdogExpired() {
   return (millis() - lastWatchdogFeed > WATCHDOG_TIMEOUT_MS);
 }
 
-String SafetyManager::getLastError() {
-  return lastError;
-}
+String SafetyManager::getLastError() { return lastError; }
 
-uint8_t SafetyManager::getErrorCount() {
-  return errorCount;
-}
+uint8_t SafetyManager::getErrorCount() { return errorCount; }

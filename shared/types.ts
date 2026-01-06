@@ -4,6 +4,7 @@
 export interface SystemStatus {
     temperature: number;
     humidity: number;
+    device_id?: string;
     setpoints: {
         temperature: number;
         humidity: number;
@@ -11,6 +12,20 @@ export interface SystemStatus {
     heater: boolean;
     humidifier: boolean;
     fan: boolean;
+    heater_power?: number;
+    cycle_energy?: number;
+    cycle_cost?: number;
+    pid_debug?: {
+        p: number;
+        i: number;
+        d: number;
+        output: number;
+    };
+    pid?: {
+        kp: number;
+        ki: number;
+        kd: number;
+    };
     mode: 'auto' | 'manual';
     errors: string[];
     uptime: number;

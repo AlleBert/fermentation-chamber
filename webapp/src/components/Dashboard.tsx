@@ -8,6 +8,7 @@ import { SliderControl } from './SliderControl';
 import { useMqtt } from '../context/MqttContext';
 import { apiClient } from '../api/client';
 import { Wifi, WifiOff, LogOut, Thermometer, Droplets, Flame, Wind, AlertTriangle, X, Clock } from 'lucide-react';
+import PowerMonitor from './PowerMonitor';
 
 interface DashboardProps {
     status: SystemStatus | null;
@@ -71,6 +72,19 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
             }
         }
     }, [status?.setpoints?.temperature, status?.setpoints?.humidity, status?.active_program?.active, lastInteraction]);
+
+    useEffect(() => {
+        if (status?.pid_debug) {
+            console.log('%c[PID-DEBUG]', 'color: #eab308; font-weight: bold;', {
+                P: status.pid_debug.p.toFixed(2),
+                I: status.pid_debug.i.toFixed(2),
+                D: status.pid_debug.d.toFixed(2),
+                Total: status.pid_debug.output.toFixed(2),
+                Target: status.setpoints.temperature,
+                Current: status.temperature
+            });
+        }
+    }, [status?.pid_debug]);
 
     const commitSettings = async (
         type: 'temp' | 'hum' | 'both',
@@ -178,6 +192,14 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                     </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                    {/* Power Consumption Monitor */}
+                    <PowerMonitor
+                        heaterActive={status?.heater ?? false}
+                        heaterPower={status?.heater_power ?? 0}
+                        cycleEnergy={status?.cycle_energy ?? 0}
+                        cycleCost={status?.cycle_cost ?? 0}
+                    />
+
                     {/* WiFi Icon (Simple MQTT Status) */}
                     <div style={{
                         color: connected ? 'var(--color-success)' : 'var(--color-error)',

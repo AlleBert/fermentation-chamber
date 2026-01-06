@@ -87,7 +87,13 @@ void HardwareManager::initPins() {
 
   // Ensure all actuators start OFF
   digitalWrite(PIN_SSR_HEATER, LOW);
-  digitalWrite(PIN_MOSFET_HUMIDIFIER, LOW);
+
+#if HUMIDIFIER_ACTIVE_LOW
+  digitalWrite(PIN_MOSFET_HUMIDIFIER, HIGH); // OFF for Active Low
+#else
+  digitalWrite(PIN_MOSFET_HUMIDIFIER, LOW); // OFF for Active High
+#endif
+
   digitalWrite(PIN_STATUS_LED, LOW);
 
   DEBUG_PRINTLN("Hardware pins initialized");
@@ -186,7 +192,11 @@ void HardwareManager::setHeater(bool state) {
 void HardwareManager::setHumidifier(bool state) {
   if (humidifierState != state) {
     humidifierState = state;
+#if HUMIDIFIER_ACTIVE_LOW
+    digitalWrite(PIN_MOSFET_HUMIDIFIER, state ? LOW : HIGH);
+#else
     digitalWrite(PIN_MOSFET_HUMIDIFIER, state ? HIGH : LOW);
+#endif
     DEBUG_PRINTF("Humidifier: %s\n", state ? "ON" : "OFF");
   }
 }

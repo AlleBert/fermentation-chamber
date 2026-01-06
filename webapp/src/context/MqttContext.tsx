@@ -28,6 +28,11 @@ interface TelemetryData {
         name: string;
         remaining: number;
     };
+    pid?: {
+        kp: number;
+        ki: number;
+        kd: number;
+    };
 }
 
 export interface FermentationPreset {
@@ -129,7 +134,8 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 'chamber/+/status',
                 'chamber/+/log',
                 'chamber/+/availability',
-                'chamber/+/preset/list'
+                'chamber/+/preset/list',
+                'chamber/+/pid/status'
             ]);
         });
 
@@ -167,6 +173,19 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     }
                 } catch (e) {
                     console.error('Failed to parse presets', e);
+                }
+            } else if (topic.endsWith('/pid/status')) {
+                try {
+                    const pidPayload = JSON.parse(payloadStr);
+                    setTelemetry(prev => {
+                        if (!prev) return null;
+                        return {
+                            ...prev,
+                            pid: pidPayload
+                        };
+                    });
+                } catch (e) {
+                    console.error('Failed to parse PID status', e);
                 }
             }
         });

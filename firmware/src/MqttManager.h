@@ -6,15 +6,15 @@
 #include <PubSubClient.h>
 #include <WiFiClientSecure.h>
 
-// Forward declarations
 class ControlLogic;
 class HardwareManager;
 class APIHandler;
+class SafetyManager;
 
 class MqttManager {
 public:
-  MqttManager(ControlLogic *control, HardwareManager *hardware,
-              APIHandler *api);
+  MqttManager(ControlLogic *control, HardwareManager *hardware, APIHandler *api,
+              SafetyManager *safety);
   void begin();
   void update();
   void loop();
@@ -24,12 +24,14 @@ public:
                      const char *mode);
   void publishLog(const char *level, const char *component,
                   const char *message);
+  void publishPIDParameters();
   void publishPresets();
 
 private:
   ControlLogic *_control;
   HardwareManager *_hardware;
   APIHandler *_api;
+  SafetyManager *_safety;
 
   WiFiClientSecure _wifiClient;
   PubSubClient _mqttClient;

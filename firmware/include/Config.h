@@ -40,8 +40,9 @@
 #define I2C_SCL 22
 
 // Actuator control pins
-#define PIN_SSR_HEATER 26        // SSR for 230V heating element
-#define PIN_MOSFET_HUMIDIFIER 25 // MOSFET for 5V humidifier
+#define PIN_SSR_HEATER 26           // SSR for 230V heating element
+#define PIN_MOSFET_HUMIDIFIER 25    // MOSFET for 5V humidifier
+#define HUMIDIFIER_ACTIVE_LOW false // Set to true if module is Active Low
 
 // Status LED (optional)
 #define PIN_STATUS_LED 2 // Moved from GPIO2 (used by display DC)
@@ -58,6 +59,12 @@
 #define TEMP_MIN 15.0f
 #define TEMP_MAX 40.0f
 #define TEMP_HYSTERESIS 0.5f // °C for ON/OFF control
+
+// Energy Calculation
+#define HEATER_METERS 8.0f       // Metri totali serpentina
+#define HEATER_W_PER_METER 17.0f // Potenza Watt per metro
+#define HEATER_TOTAL_POWER (HEATER_METERS * HEATER_W_PER_METER)
+#define ENERGY_COST_KWH 0.25f // Costo medio Euro al kWh
 
 // Humidity control
 #define HUMIDITY_SETPOINT_DEFAULT 0.0f // %

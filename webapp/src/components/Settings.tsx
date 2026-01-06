@@ -3,6 +3,7 @@ import { apiClient } from '../api/client';
 import { SliderControl } from './SliderControl';
 import { TriangleAlert, Brain, Zap, Download } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import { useMqtt } from '../context/MqttContext';
 import type { SystemStatus } from '../../../shared/types';
 
 interface SettingsProps {
@@ -11,12 +12,22 @@ interface SettingsProps {
 
 export function Settings({ status }: SettingsProps) {
     const { showToast } = useToast();
-    const [kp, setKp] = useState(2.0);
-    const [ki, setKi] = useState(0.5);
-    const [kd, setKd] = useState(1.0);
+    const { publish } = useMqtt();
+    const [kp, setKp] = useState(status?.pid?.kp ?? 2.0);
+    const [ki, setKi] = useState(status?.pid?.ki ?? 0.5);
+    const [kd, setKd] = useState(status?.pid?.kd ?? 1.0);
     const [loading, setLoading] = useState(false);
 
     const [guardianLevel, setGuardianLevel] = useState(0);
+
+    // Sync with external updates (MQTT status)
+    useEffect(() => {
+        if (status?.pid) {
+            setKp(status.pid.kp);
+            setKi(status.pid.ki);
+            setKd(status.pid.kd);
+        }
+    }, [status?.pid]);
 
     // Autotune state
     const [autotuneRunning, setAutotuneRunning] = useState(false);
@@ -81,8 +92,10 @@ export function Settings({ status }: SettingsProps) {
     const handlePIDUpdate = async () => {
         setLoading(true);
         try {
-            await apiClient.setPID(kp, ki, kd);
-            showToast('Parametri PID aggiornati con successo', 'success');
+            const topic = `chamber/${status?.device_id}/pid/set`;
+            const message = JSON.stringify({ kp, ki, kd });
+            publish(topic, message);
+            showToast('Richiesta aggiornamento PID inviata', 'success');
         } catch (error) {
             console.error('Failed to update PID:', error);
             showToast('Impossibile aggiornare i parametri PID', 'error');

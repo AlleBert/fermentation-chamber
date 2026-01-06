@@ -44,8 +44,8 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
 )EOF";
 
 MqttManager::MqttManager(ControlLogic *control, HardwareManager *hardware,
-                         APIHandler *api)
-    : _control(control), _hardware(hardware), _api(api),
+                         APIHandler *api, SafetyManager *safety)
+    : _control(control), _hardware(hardware), _api(api), _safety(safety),
       _lastReconnectAttempt(0), _lastStatusPublish(0) {
   _mqttClient.setClient(_wifiClient);
   _mqttClient.setBufferSize(1024);
@@ -106,11 +106,14 @@ boolean MqttManager::reconnect() {
     DEBUG_PRINTLN("connected");
     String setTopic = String("chamber/") + DEVICE_ID + "/set";
     String presetSetTopic = String("chamber/") + DEVICE_ID + "/preset/set";
+    String pidSetTopic = String("chamber/") + DEVICE_ID + "/pid/set";
     _mqttClient.subscribe(setTopic.c_str());
     _mqttClient.subscribe(presetSetTopic.c_str());
+    _mqttClient.subscribe(pidSetTopic.c_str());
 
     publishLog("success", "MQTT", "Connesso al Broker");
     publishPresets();
+    publishPIDParameters();
     return true;
   } else {
     DEBUG_PRINT("failed, rc=");
@@ -219,6 +222,21 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       publishPresets();
     }
   }
+
+  // 3. PID PARAMETERS (Only from .../pid/set)
+  bool isPidSet = sTopic.endsWith("/pid/set");
+  if (isPidSet) {
+    DEBUG_PRINTLN("[MQTT] Target: PID Parameters");
+    if (doc.containsKey("kp") && doc.containsKey("ki") &&
+        doc.containsKey("kd")) {
+      float kp = doc["kp"];
+      float ki = doc["ki"];
+      float kd = doc["kd"];
+      _control->setPIDParameters(kp, ki, kd);
+      publishLog("success", "Control", "Parametri PID aggiornati via MQTT");
+      publishPIDParameters(); // Sync back to all clients
+    }
+  }
 }
 
 void MqttManager::publishPresets() {
@@ -232,6 +250,27 @@ void MqttManager::publishPresets() {
   _mqttClient.publish(topic.c_str(), json.c_str(), true);
 
   DEBUG_PRINTLN("--- DEBUG: MQTT presets published ---");
+}
+
+void MqttManager::publishPIDParameters() {
+  if (!_mqttClient.connected())
+    return;
+
+  float kp, ki, kd;
+  _control->getPIDParameters(kp, ki, kd);
+
+  StaticJsonDocument<128> doc;
+  doc["kp"] = kp;
+  doc["ki"] = ki;
+  doc["kd"] = kd;
+
+  String buffer;
+  serializeJson(doc, buffer);
+  String topic = String("chamber/") + DEVICE_ID + "/pid/status";
+  _mqttClient.publish(topic.c_str(), buffer.c_str(),
+                      true); // Retain for new clients
+
+  DEBUG_PRINTLN("--- DEBUG: MQTT PID parameters published ---");
 }
 
 void MqttManager::publishStatus(float temp, float hum, bool heater,
@@ -253,6 +292,23 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     doc["version"] = FIRMWARE_VERSION;
     doc["sensor"] = "SHT40";
     doc["rssi"] = WiFi.RSSI();
+    doc["heater_power"] = HEATER_TOTAL_POWER;
+
+    // Calculate energy (Wh) = P(W) * t(h)
+    // heaterOnTime is in ms, so t(h) = heaterOnTime / 3600000
+    unsigned long heaterMs = _safety->getHeaterOnTime();
+    float cycleWh = (HEATER_TOTAL_POWER * heaterMs) / 3600000.0f;
+    doc["cycle_energy"] = cycleWh;
+    doc["cycle_cost"] = (cycleWh / 1000.0f) * ENERGY_COST_KWH;
+
+    // PID Debugging
+    float p, i, d, out;
+    _control->getPIDDebug(p, i, d, out);
+    JsonObject pidDebug = doc.createNestedObject("pid_debug");
+    pidDebug["p"] = p;
+    pidDebug["i"] = i;
+    pidDebug["d"] = d;
+    pidDebug["output"] = out;
 
     JsonObject setpoints = doc.createNestedObject("setpoints");
     setpoints["temperature"] = _control->getTemperatureSetpoint();

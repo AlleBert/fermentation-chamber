@@ -58,6 +58,14 @@ public:
   void setAutotuneOverride(bool enable, bool heaterState = false);
   bool isAutotuneOverride() const { return autotuneOverride; }
 
+  // PID Debugging
+  void getPIDDebug(float &p, float &i, float &d, float &output) {
+    p = curP;
+    i = curI;
+    d = curD;
+    output = curOutput;
+  }
+
   // Allow PIDAutotune to access private members
   friend class PIDAutotune;
 
@@ -90,6 +98,9 @@ private:
   // Autotune override
   bool autotuneOverride;
   bool autotuneHeaterState;
+
+  // PID debug values
+  float curP, curI, curD, curOutput;
 
   // Control methods
   bool computeTemperatureControl(float current, float setpoint);

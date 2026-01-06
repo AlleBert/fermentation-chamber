@@ -159,13 +159,16 @@ float ControlLogic::computePID(float current, float setpoint) {
   float derivative = (error - pidLastError) / dt;
   float D = pidKd * derivative;
 
-  float output = P + I + D;
+  curP = P;
+  curI = I;
+  curD = D;
+  curOutput = curP + curI + curD;
 
   // Update history
   pidLastError = error;
   pidLastTime = now;
 
-  return output;
+  return curOutput;
 }
 
 bool ControlLogic::computeHumidityControl(float current, float setpoint) {
