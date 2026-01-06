@@ -42,10 +42,17 @@ export function Settings({ status }: SettingsProps) {
 
     // Confirmation Toast Logic
     useEffect(() => {
-        if (pidParams?.ver && pendingVersion.current && pidParams.ver === pendingVersion.current) {
-            showToast('I parametri PID sono stati correttamente modificati', 'success');
-            pendingVersion.current = 0; // Reset
-            setIsLockActive(false);     // Fast-release lock
+        if (pidParams?.ver) {
+            console.log(`[PID SYNC] Device Feedback: RECEIVED ver=${pidParams.ver} (Pending: ${pendingVersion.current})`);
+
+            if (pendingVersion.current && pidParams.ver === pendingVersion.current) {
+                console.log(`[PID SYNC] SUCCESS: Versions match. Showing confirmation toast.`);
+                showToast('I parametri PID sono stati correttamente modificati', 'success');
+                pendingVersion.current = 0; // Reset
+                setIsLockActive(false);     // Fast-release lock
+            } else if (pendingVersion.current) {
+                console.log(`[PID SYNC] WAIT: Received version doesn't match pending. Data might be from another client or old.`);
+            }
         }
     }, [pidParams?.ver, showToast]);
 
@@ -112,10 +119,14 @@ export function Settings({ status }: SettingsProps) {
     const handlePIDUpdate = async (overriddenPid?: typeof localPid) => {
         const targetPid = overriddenPid || localPid;
         setLoading(true);
+        console.log(`[PID SYNC] ACTION: User clicked SAVE. Publishing values:`, targetPid);
+
         try {
             const topic = `chamber/${status?.device_id}/pid/set`;
             const version = Date.now();
             pendingVersion.current = version;
+
+            console.log(`[PID SYNC] OUTBOUND: WebApp -> Firmware (ver: ${version})`);
 
             // MqttContext.publish will inject this version if we don't, 
             // but we want to control it here to match with pendingVersion.
@@ -125,7 +136,7 @@ export function Settings({ status }: SettingsProps) {
             publish(topic, message);
             showToast('Richiesta aggiornamento PID inviata', 'success');
         } catch (error) {
-            console.error('Failed to update PID:', error);
+            console.error('[PID SYNC] ERROR: Failed to publish update:', error);
             showToast('Impossibile aggiornare i parametri PID', 'error');
         } finally {
             setLoading(false);
