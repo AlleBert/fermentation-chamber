@@ -32,7 +32,7 @@ function App() {
     const [chartData, setChartData] = useState<DataPoint[]>([]);
     const [activePage, setActivePage] = useState<Page>('dashboard');
     // const { data: wsData, connected } = useWebSocket(); // Replaced by MQTT
-    const { telemetry, deviceAvailability, isConfigured } = useMqtt();
+    const { telemetry, pidParams, deviceAvailability, isConfigured } = useMqtt();
 
     // Fetch initial status (via API if local, or rely on MQTT retained message)
     const fetchStatus = async () => {
@@ -90,23 +90,21 @@ function App() {
             });
 
             // Also update SystemStatus "status" object from telemetry so other components work
-            // SAFE MAPPING: Use nullish coalescing to prevent overwriting with undefined
             setStatus(prev => {
-                const base = prev || {
+                const base = prev || ({
                     setpoints: { temperature: 0, humidity: 0 },
                     wifi: { rssi: -100, ip: '', ssid: '' },
                     active_program: { active: false, name: '', remaining: 0 }
-                } as SystemStatus;
+                } as SystemStatus);
 
-                // CRITICAL: Ensure we don't drop active_program if telemetry is briefly missing it
                 const active_program = telemetry.active_program !== undefined
                     ? telemetry.active_program
                     : base.active_program;
 
-
-                const result = {
+                return {
                     ...base,
                     ...telemetry,
+                    pid: pidParams || telemetry.pid || base.pid,
                     mode: (telemetry.mode as 'auto' | 'manual') || base.mode || 'manual',
                     wifi: telemetry.ip ? {
                         rssi: telemetry.rssi ?? base.wifi?.rssi ?? 0,
@@ -115,15 +113,13 @@ function App() {
                     } : base.wifi,
                     active_program
                 } as SystemStatus;
-
-                if (telemetry?.device_id) {
-                    localStorage.setItem('last_device_id', telemetry.device_id);
-                }
-
-                return result;
             });
+
+            if (telemetry?.device_id) {
+                localStorage.setItem('last_device_id', telemetry.device_id);
+            }
         }
-    }, [telemetry]);
+    }, [telemetry, pidParams]);
 
     // Persist status to local storage whenever it changes
     useEffect(() => {
