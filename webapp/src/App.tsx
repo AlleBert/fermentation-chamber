@@ -49,7 +49,15 @@ function App() {
 
         try {
             const data = await apiClient.getStatus();
-            setStatus(data);
+            setStatus(prev => {
+                if (!prev) return data;
+                return {
+                    ...prev,
+                    ...data,
+                    // Preserve PID if already received via MQTT but not yet in REST
+                    pid: data.pid || prev.pid
+                };
+            });
         } catch (error) {
             console.error('Failed to fetch status:', error);
         }
@@ -72,7 +80,7 @@ function App() {
         };
     }, [status === null]);
 
-    // Update chart data from MQTT Telemetry
+    // Update SystemStatus from MQTT Telemetry
     useEffect(() => {
         if (telemetry) {
             const now = new Date();
@@ -89,7 +97,7 @@ function App() {
                 return newData.slice(-60);
             });
 
-            // Also update SystemStatus "status" object from telemetry so other components work
+            // Update sensor and program data in status
             setStatus(prev => {
                 const base = prev || ({
                     setpoints: { temperature: 0, humidity: 0 },
@@ -104,7 +112,6 @@ function App() {
                 return {
                     ...base,
                     ...telemetry,
-                    pid: pidParams || telemetry.pid || base.pid,
                     mode: (telemetry.mode as 'auto' | 'manual') || base.mode || 'manual',
                     wifi: telemetry.ip ? {
                         rssi: telemetry.rssi ?? base.wifi?.rssi ?? 0,
@@ -119,7 +126,25 @@ function App() {
                 localStorage.setItem('last_device_id', telemetry.device_id);
             }
         }
-    }, [telemetry, pidParams]);
+    }, [telemetry]);
+
+    // Update PID specifically (Event-driven)
+    useEffect(() => {
+        if (pidParams) {
+            setStatus(prev => {
+                const base = prev || ({
+                    setpoints: { temperature: 0, humidity: 0 },
+                    wifi: { rssi: -100, ip: '', ssid: '' },
+                    active_program: { active: false, name: '', remaining: 0 }
+                } as SystemStatus);
+
+                return {
+                    ...base,
+                    pid: pidParams
+                };
+            });
+        }
+    }, [pidParams]);
 
     // Persist status to local storage whenever it changes
     useEffect(() => {

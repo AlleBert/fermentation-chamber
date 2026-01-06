@@ -227,15 +227,20 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   bool isPidSet = sTopic.endsWith("/pid/set");
   if (isPidSet) {
     DEBUG_PRINTLN("[MQTT] Target: PID Parameters");
-    if (doc.containsKey("kp") && doc.containsKey("ki") &&
-        doc.containsKey("kd")) {
+    if (doc.containsKey("reset") && doc["reset"] == true) {
+      DEBUG_PRINTLN("[MQTT] Resetting PID to defaults");
+      _control->setPIDParameters(PID_KP, PID_KI, PID_KD);
+      publishLog("success", "Control",
+                 "Parametri PID ripristinati ai valori di default via MQTT");
+    } else if (doc.containsKey("kp") && doc.containsKey("ki") &&
+               doc.containsKey("kd")) {
       float kp = doc["kp"];
       float ki = doc["ki"];
       float kd = doc["kd"];
       _control->setPIDParameters(kp, ki, kd);
       publishLog("success", "Control", "Parametri PID aggiornati via MQTT");
-      publishPIDParameters(); // Sync back to all clients
     }
+    publishPIDParameters(); // Sync back to all clients
   }
 }
 
@@ -260,9 +265,9 @@ void MqttManager::publishPIDParameters() {
   _control->getPIDParameters(kp, ki, kd);
 
   StaticJsonDocument<128> doc;
-  doc["kp"] = kp;
-  doc["ki"] = ki;
-  doc["kd"] = kd;
+  doc["kp"] = round(kp * 100) / 100.0;
+  doc["ki"] = round(ki * 100) / 100.0;
+  doc["kd"] = round(kd * 100) / 100.0;
 
   String buffer;
   serializeJson(doc, buffer);

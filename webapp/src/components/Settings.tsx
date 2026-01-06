@@ -17,6 +17,7 @@ export function Settings({ status }: SettingsProps) {
     const [ki, setKi] = useState(status?.pid?.ki ?? 0.5);
     const [kd, setKd] = useState(status?.pid?.kd ?? 1.0);
     const [loading, setLoading] = useState(false);
+    const [showResetModal, setShowResetModal] = useState(false);
 
     const [guardianLevel, setGuardianLevel] = useState(0);
 
@@ -27,7 +28,7 @@ export function Settings({ status }: SettingsProps) {
             setKi(status.pid.ki);
             setKd(status.pid.kd);
         }
-    }, [status?.pid]);
+    }, [status?.pid]); // Using the object reference ensures we sync even if values match previous prop values
 
     // Autotune state
     const [autotuneRunning, setAutotuneRunning] = useState(false);
@@ -99,6 +100,27 @@ export function Settings({ status }: SettingsProps) {
         } catch (error) {
             console.error('Failed to update PID:', error);
             showToast('Impossibile aggiornare i parametri PID', 'error');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handlePIDReset = async () => {
+        setShowResetModal(false);
+        setLoading(true);
+        try {
+            // Optimistic update for immediate feedback
+            setKp(2.0);
+            setKi(0.5);
+            setKd(1.0);
+
+            const topic = `chamber/${status?.device_id}/pid/set`;
+            const message = JSON.stringify({ reset: true });
+            publish(topic, message);
+            showToast('Richiesta ripristino PID inviata', 'success');
+        } catch (error) {
+            console.error('Failed to reset PID:', error);
+            showToast('Impossibile ripristinare i parametri PID', 'error');
         } finally {
             setLoading(false);
         }
@@ -291,14 +313,25 @@ export function Settings({ status }: SettingsProps) {
                             </div>
                         </div>
 
-                        <button
-                            onClick={handlePIDUpdate}
-                            disabled={loading}
-                            className="btn btn-primary"
-                            style={{ width: '100%', marginTop: 'var(--space-6)' }}
-                        >
-                            {loading ? 'Aggiornamento...' : 'Salva Parametri PID'}
-                        </button>
+                        <div style={{ display: 'flex', gap: 'var(--space-3)', marginTop: 'var(--space-6)' }}>
+                            <button
+                                onClick={() => setShowResetModal(true)}
+                                disabled={loading}
+                                className="btn btn-secondary"
+                                style={{ flex: 1 }}
+                                title="Ripristina valori di fabbrica (2.0, 0.5, 1.0)"
+                            >
+                                Ripristina Originali
+                            </button>
+                            <button
+                                onClick={handlePIDUpdate}
+                                disabled={loading}
+                                className="btn btn-primary"
+                                style={{ flex: 2 }}
+                            >
+                                {loading ? 'Aggiornamento...' : 'Salva Parametri PID'}
+                            </button>
+                        </div>
                     </div>
 
                     {/* PID Autotune Section */}
@@ -581,6 +614,85 @@ export function Settings({ status }: SettingsProps) {
                                 <span className="label">Uptime</span>
                                 <span className="value">{status?.uptime ? `${Math.floor(status.uptime / 3600)}h ${Math.floor((status.uptime % 3600) / 60)}m` : '-'}</span>
                             </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* RESET CONFIRMATION MODAL */}
+            {showResetModal && (
+                <div className="modal-overlay animate-fade-in" style={{
+                    position: 'fixed',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+                    backdropFilter: 'blur(4px)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    zIndex: 2000,
+                    padding: 'var(--space-4)'
+                }}>
+                    <div className="animate-scale-up" style={{
+                        backgroundColor: 'white',
+                        maxWidth: '400px',
+                        width: '90%',
+                        padding: 'var(--space-8)',
+                        textAlign: 'center',
+                        borderRadius: 'var(--radius-xl)',
+                        boxShadow: 'var(--shadow-lg)'
+                    }}>
+                        <div style={{
+                            width: '60px',
+                            height: '60px',
+                            borderRadius: '50%',
+                            backgroundColor: '#fee2e2',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            margin: '0 auto var(--space-4)'
+                        }}>
+                            <TriangleAlert size={30} style={{ color: 'var(--color-error)' }} />
+                        </div>
+
+                        <h3 style={{ margin: '0 0 var(--space-2)', fontSize: 'var(--font-size-xl)', color: 'var(--color-gray-900)' }}>
+                            Ripristina Parametri
+                        </h3>
+                        <p style={{
+                            color: 'var(--color-gray-500)',
+                            fontSize: 'var(--font-size-base)',
+                            lineHeight: '1.5',
+                            margin: '0 0 var(--space-8)'
+                        }}>
+                            Sei sicuro di voler ripristinare i parametri PID ai valori di fabbrica? <br />
+                            <strong style={{ color: 'var(--color-gray-900)' }}>
+                                (Kp: 2.0, Ki: 0.5, Kd: 1.0)
+                            </strong>
+                        </p>
+
+                        <div style={{ display: 'flex', gap: 'var(--space-4)', justifyContent: 'center' }}>
+                            <button
+                                onClick={() => setShowResetModal(false)}
+                                className="btn btn-secondary"
+                                style={{ flex: 1, padding: 'var(--space-3) var(--space-6)', borderRadius: 'var(--radius-lg)' }}
+                            >
+                                Annulla
+                            </button>
+                            <button
+                                onClick={handlePIDReset}
+                                className="btn btn-primary"
+                                style={{
+                                    flex: 1,
+                                    padding: 'var(--space-3) var(--space-6)',
+                                    borderRadius: 'var(--radius-lg)',
+                                    backgroundColor: 'var(--color-error)',
+                                    borderColor: 'var(--color-error)'
+                                }}
+                            >
+                                Sì, Ripristina
+                            </button>
                         </div>
                     </div>
                 </div>

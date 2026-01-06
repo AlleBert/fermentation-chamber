@@ -23,6 +23,14 @@ String APIHandler::getStatusJson(NetworkManager *network) {
   setpoints["temperature"] = control->getTemperatureSetpoint();
   setpoints["humidity"] = control->getHumiditySetpoint();
 
+  // Add PID values so webapp has them on refresh
+  float kp, ki, kd;
+  control->getPIDParameters(kp, ki, kd);
+  JsonObject pid = doc.createNestedObject("pid");
+  pid["kp"] = round(kp * 100) / 100.0;
+  pid["ki"] = round(ki * 100) / 100.0;
+  pid["kd"] = round(kd * 100) / 100.0;
+
   doc["heater"] = hardware->getHeaterState();
   doc["humidifier"] = hardware->getHumidifierState();
   doc["mode"] = getModeString(control->getMode());
