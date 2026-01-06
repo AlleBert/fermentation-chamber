@@ -24,6 +24,7 @@ public:
   bool handleSetHumidifier(uint8_t *data, size_t len, String &responseMsg);
   bool handleSetMode(uint8_t *data, size_t len, String &responseMsg);
   bool handleSetPID(uint8_t *data, size_t len, String &responseMsg);
+  bool handleSetHumidityPID(uint8_t *data, size_t len, String &responseMsg);
 
   // Autotune API
   String getAutotuneStatusJson();
@@ -31,6 +32,12 @@ public:
   bool handleAutotuneAbort(String &responseMsg);
   String getAutotuneResultsJson();
   String getAutotuneLogCsv();
+
+  // Humidity Autotune API
+  String getHumidityAutotuneStatusJson();
+  bool handleHumidityAutotuneStart(String &responseMsg);
+  bool handleHumidityAutotuneAbort(String &responseMsg);
+  String getHumidityAutotuneResultsJson();
 
   // Preset Management API
   String getPresetsJson();

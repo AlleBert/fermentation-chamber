@@ -140,10 +140,12 @@ void loop() {
       hardware.setHeater(heaterOutput);
       hardware.setHumidifier(humidifierOutput);
       safety.updateHeaterRuntime(heaterOutput);
+      safety.updateHumidifierRuntime(humidifierOutput);
     } else {
       hardware.setHeater(false);
       hardware.setHumidifier(false);
       safety.updateHeaterRuntime(false);
+      safety.updateHumidifierRuntime(false);
     }
   } else {
     // SYSTEM OFF or SENSOR ERROR
@@ -152,6 +154,7 @@ void loop() {
     hardware.setHeater(false);
     hardware.setHumidifier(false);
     safety.updateHeaterRuntime(false);
+    safety.updateHumidifierRuntime(false);
 
     if (!hardware.isSensorHealthy() && systemOperational) {
       static unsigned long lastErrorLog = 0;

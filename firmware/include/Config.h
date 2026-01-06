@@ -71,6 +71,8 @@
 #define HUMIDITY_MIN 40.0f
 #define HUMIDITY_MAX 90.0f
 #define HUMIDITY_HYSTERESIS 3.0f // % for ON/OFF control
+#define HUM_PI_KP 5.0f
+#define HUM_PI_KI 0.1f
 
 // PID parameters (for temperature control)
 #define PID_KP 2.0f

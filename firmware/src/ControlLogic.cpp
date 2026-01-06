@@ -1,4 +1,5 @@
 #include "ControlLogic.h"
+#include "HumidityControl.h"
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <Preferences.h>
@@ -30,6 +31,9 @@ void ControlLogic::begin() {
                humiditySetpoint);
   DEBUG_PRINTF("PID: Kp=%.2f, Ki=%.2f, Kd=%.2f (fw_seq=%u)\n", pidKp, pidKi,
                pidKd, currentFwSeq);
+
+  // Initialize humidity control
+  humidityControl->begin();
 }
 
 void ControlLogic::setTemperatureSetpoint(float temp) {
@@ -106,16 +110,25 @@ void ControlLogic::update(float currentTemp, float currentHumidity,
   // Check for autotune override first
   if (autotuneOverride) {
     heaterOutput = autotuneHeaterState;
-    humidifierOutput = false; // Always off during autotune
+    humidifierOutput = false; // Always off during thermal autotune
+    return;
+  }
+
+  // Humidity Autotune Override
+  if (humidityControl->isAutotuneRunning()) {
+    // Temperature PID still runs, but humidity is locked to autotune logic
+    heaterOutput = computeTemperatureControl(currentTemp, tempSetpoint);
+    humidityControl->update(currentHumidity, humiditySetpoint,
+                            humidifierOutput);
     return;
   }
 
   if (mode == MODE_AUTO) {
     // Automatic control - Temperature uses PID
     heaterOutput = computeTemperatureControl(currentTemp, tempSetpoint);
-    // Humidity uses simple Hysteresis
-    humidifierOutput =
-        computeHumidityControl(currentHumidity, humiditySetpoint);
+    // Humidity uses Temporal PI Control
+    humidityControl->update(currentHumidity, humiditySetpoint,
+                            humidifierOutput);
   } else {
     // Manual control
     heaterOutput = manualHeater;
@@ -318,6 +331,55 @@ void ControlLogic::getPIDParameters(float &kp, float &ki, float &kd) {
   kp = pidKp;
   ki = pidKi;
   kd = pidKd;
+}
+
+// Humidity PI Interface
+void ControlLogic::setHumidityPIParameters(float kp, float ki,
+                                           uint64_t version) {
+  humidityControl->setPIParameters(kp, ki, version);
+}
+
+void ControlLogic::getHumidityDebug(float &dc, float &integral) {
+  if (humidityControl) {
+    dc = humidityControl->getDutyCycle();
+    integral = humidityControl->getIntegral();
+  } else {
+    dc = 0;
+    integral = 0;
+  }
+}
+
+void ControlLogic::getHumidityPIParameters(float &kp, float &ki,
+                                           uint64_t &version) {
+  humidityControl->getPIParameters(kp, ki, version);
+}
+
+bool ControlLogic::startHumidityAutotune() {
+  if (mode != MODE_AUTO)
+    return false;
+  return humidityControl->startAutotune();
+}
+
+void ControlLogic::abortHumidityAutotune() { humidityControl->abortAutotune(); }
+
+bool ControlLogic::isHumidityAutotuneRunning() {
+  return humidityControl->isAutotuneRunning();
+}
+
+HumAutotuneResults ControlLogic::getHumidityAutotuneResults() {
+  if (humidityControl) {
+    return humidityControl->getResults();
+  }
+  HumAutotuneResults dummy;
+  dummy.success = false;
+  return dummy;
+}
+
+HumAutotuneState ControlLogic::getHumidityAutotuneState() {
+  if (humidityControl) {
+    return humidityControl->getAutotuneState();
+  }
+  return H_AT_IDLE;
 }
 
 // Get PID Parameters with version

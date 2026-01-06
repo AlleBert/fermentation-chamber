@@ -26,7 +26,7 @@ export const SliderControl: React.FC<SliderControlProps> = ({
 
     return (
         <div className="slider-control">
-            <div className="header">
+            <div className="header" style={{ marginBottom: '12px' }}>
                 <span className="label">{label}</span>
                 <div className="value-input-wrapper">
                     <input

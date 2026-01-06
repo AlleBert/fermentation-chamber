@@ -110,7 +110,7 @@ function App() {
                     ...telemetry,
                     mode: (telemetry.mode as 'auto' | 'manual') || base.mode || 'manual',
                     wifi: telemetry.ip ? {
-                        rssi: telemetry.rssi ?? base.wifi?.rssi ?? 0,
+                        rssi: telemetry.wifi?.rssi ?? base.wifi?.rssi ?? 0,
                         ip: telemetry.ip,
                         ssid: base.wifi?.ssid ?? ''
                     } : base.wifi

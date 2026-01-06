@@ -5,6 +5,7 @@
 extern DisplayManager display;
 #include "ControlLogic.h"
 #include "HardwareManager.h"
+#include "HumidityControl.h"
 #include <ArduinoJson.h>
 
 // HiveMQ Cloud Root CA (ISRG Root X1)
@@ -100,6 +101,17 @@ void MqttManager::update() {
       DEBUG_PRINTLN("[MQTT] Detected PID parameter change, broadcasting...");
     }
 
+    // Humidity PI sync
+    float chKp, chKi;
+    uint64_t chVer;
+    _control->getHumidityPIParameters(chKp, chKi, chVer);
+    if (abs(chKp - _lastHKp) > 0.001f || abs(chKi - _lastHKi) > 0.001f) {
+      _lastHKp = chKp;
+      _lastHKi = chKi;
+      publishPIDParameters();
+      DEBUG_PRINTLN("[MQTT] Detected Humidity PI change, broadcasting...");
+    }
+
     // Publish metrics every 5 minutes
     unsigned long now = millis();
     if (now - _lastMetricsPublish > 300000) { // 5 minutes
@@ -130,9 +142,12 @@ boolean MqttManager::reconnect() {
     String setTopic = String("chamber/") + DEVICE_ID + "/set";
     String presetSetTopic = String("chamber/") + DEVICE_ID + "/preset/set";
     String pidSetTopic = String("chamber/") + DEVICE_ID + "/pid/set";
+    String humPidSetTopic =
+        String("chamber/") + DEVICE_ID + "/pid/humidity/set";
     _mqttClient.subscribe(setTopic.c_str());
     _mqttClient.subscribe(presetSetTopic.c_str());
     _mqttClient.subscribe(pidSetTopic.c_str());
+    _mqttClient.subscribe(humPidSetTopic.c_str());
 
     publishLog("success", "MQTT", "Connesso al Broker");
     publishPresets();
@@ -268,6 +283,26 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     }
     publishPIDStatus(version, "ram"); // Immediate confirmation with version
   }
+
+  // 4. HUMIDITY PI PARAMETERS (Only from .../pid/humidity/set)
+  bool isHumPidSet = sTopic.endsWith("/pid/humidity/set");
+  if (isHumPidSet) {
+    DEBUG_PRINTLN("[MQTT] Target: Humidity PI Parameters");
+    uint64_t version = doc["ver"] | 0ULL;
+    if (doc.containsKey("reset") && doc["reset"] == true) {
+      DEBUG_PRINTLN("[MQTT] Resetting Hum PI to defaults");
+      _control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI, version);
+      publishLog("success", "Control",
+                 "Parametri PI Umidità ripristinati via MQTT");
+    } else if (doc.containsKey("kp") && doc.containsKey("ki")) {
+      float kp = doc["kp"];
+      float ki = doc["ki"];
+      _control->setHumidityPIParameters(kp, ki, version);
+      publishLog("success", "Control",
+                 "Parametri PI Umidità aggiornati via MQTT");
+    }
+    publishPIDStatus(version, "status");
+  }
 }
 
 void MqttManager::publishPresets() {
@@ -302,6 +337,14 @@ void MqttManager::publishPIDStatus(uint64_t clientVer, const char *status) {
   doc["ver"] = clientVer;
   doc["fw_seq"] = _control->getFwSeq();
   doc["status"] = status;
+
+  // Add Humidity PI
+  float h_kp, h_ki;
+  uint64_t h_ver;
+  _control->getHumidityPIParameters(h_kp, h_ki, h_ver);
+  JsonObject h_pid = doc.createNestedObject("humidity_pid");
+  h_pid["kp"] = round(h_kp * 100) / 100.0;
+  h_pid["ki"] = round(h_ki * 100) / 100.0;
 
   // Boot flag: notify clients of firmware restart
   if (_isFirstPublishPostBoot) {
@@ -355,6 +398,13 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     pidDebug["i"] = i;
     pidDebug["d"] = d;
     pidDebug["output"] = out;
+
+    // Humidity Debug
+    float h_dc, h_int;
+    _control->getHumidityDebug(h_dc, h_int);
+    JsonObject humDebug = doc.createNestedObject("humidity_debug");
+    humDebug["dc"] = round(h_dc * 10) / 10.0;
+    humDebug["int"] = round(h_int * 10) / 10.0;
 
     JsonObject setpoints = doc.createNestedObject("setpoints");
     setpoints["temperature"] = _control->getTemperatureSetpoint();

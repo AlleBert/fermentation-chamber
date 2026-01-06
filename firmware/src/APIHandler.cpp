@@ -31,6 +31,14 @@ String APIHandler::getStatusJson(NetworkManager *network) {
   pid["ki"] = round(ki * 100) / 100.0;
   pid["kd"] = round(kd * 100) / 100.0;
 
+  // Add Humidity PI values
+  float h_kp, h_ki;
+  uint64_t h_ver;
+  control->getHumidityPIParameters(h_kp, h_ki, h_ver);
+  JsonObject h_pid = doc.createNestedObject("humidity_pid");
+  h_pid["kp"] = round(h_kp * 100) / 100.0;
+  h_pid["ki"] = round(h_ki * 100) / 100.0;
+
   doc["heater"] = hardware->getHeaterState();
   doc["humidifier"] = hardware->getHumidifierState();
   doc["mode"] = getModeString(control->getMode());
@@ -207,6 +215,30 @@ bool APIHandler::handleSetPID(uint8_t *data, size_t len, String &responseMsg) {
   return true;
 }
 
+bool APIHandler::handleSetHumidityPID(uint8_t *data, size_t len,
+                                      String &responseMsg) {
+  StaticJsonDocument<200> doc;
+  DeserializationError error = deserializeJson(doc, data, len);
+
+  if (error) {
+    responseMsg = "Invalid JSON";
+    return false;
+  }
+
+  if (!doc.containsKey("kp") || !doc.containsKey("ki")) {
+    responseMsg = "Missing Humidity PI parameters";
+    return false;
+  }
+
+  float kp = doc["kp"];
+  float ki = doc["ki"];
+
+  control->setHumidityPIParameters(kp, ki);
+  responseMsg = "Humidity PI parameters updated";
+  triggerSync();
+  return true;
+}
+
 String APIHandler::getModeString(ControlMode mode) {
   switch (mode) {
   case MODE_MANUAL:
@@ -258,6 +290,55 @@ bool APIHandler::handleAutotuneAbort(String &responseMsg) {
   autotune.abort();
   responseMsg = "Autotune aborted";
   return true;
+}
+
+// Humidity Autotune Implementations
+String APIHandler::getHumidityAutotuneStatusJson() {
+  StaticJsonDocument<256> doc;
+  doc["running"] = control->isHumidityAutotuneRunning();
+  doc["state"] = (int)control->getHumidityAutotuneState();
+  // Progress is simplified
+  doc["progress"] = control->isHumidityAutotuneRunning() ? 50 : 0;
+
+  String response;
+  serializeJson(doc, response);
+  return response;
+}
+
+bool APIHandler::handleHumidityAutotuneStart(String &responseMsg) {
+  if (control->isHumidityAutotuneRunning()) {
+    responseMsg = "Humidity autotune already running";
+    return false;
+  }
+  if (control->startHumidityAutotune()) {
+    responseMsg = "Humidity autotune started";
+    return true;
+  }
+  responseMsg = "Failed to start humidity autotune";
+  return false;
+}
+
+bool APIHandler::handleHumidityAutotuneAbort(String &responseMsg) {
+  control->abortHumidityAutotune();
+  responseMsg = "Humidity autotune aborted";
+  return true;
+}
+
+String APIHandler::getHumidityAutotuneResultsJson() {
+  HumAutotuneResults res = control->getHumidityAutotuneResults();
+  StaticJsonDocument<512> doc;
+  doc["success"] = res.success;
+  doc["kp"] = res.Kp;
+  doc["ki"] = res.Ki;
+  doc["deadTime"] = res.model.deadTime;
+  doc["ascentRate"] = res.model.ascentRate;
+  if (!res.success) {
+    doc["error"] = res.errorMessage;
+  }
+
+  String response;
+  serializeJson(doc, response);
+  return response;
 }
 
 String APIHandler::getAutotuneResultsJson() {

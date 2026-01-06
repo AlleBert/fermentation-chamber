@@ -26,6 +26,10 @@ export interface SystemStatus {
         ki: number;
         kd: number;
     };
+    humidity_pid?: {
+        kp: number;
+        ki: number;
+    };
     mode: 'auto' | 'manual';
     errors: string[];
     uptime: number;

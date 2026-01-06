@@ -7,7 +7,6 @@
 #include "Config.h"
 #include <Arduino.h>
 
-
 class SafetyManager {
 public:
   SafetyManager();
@@ -26,10 +25,17 @@ public:
   // Heater runtime tracking
   void updateHeaterRuntime(bool heaterState);
   bool isHeaterRuntimeExceeded();
+  bool isHumidifierRuntimeExceeded();
   unsigned long getHeaterOnTime() { return heaterOnTime; }
+  unsigned long getHumidifierOnTime() { return humidifierOnTime; }
   void resetHeaterRuntime() {
     heaterOnTime = 0;
     heaterStartTime = millis();
+  }
+  void updateHumidifierRuntime(bool humidifierState);
+  void resetHumidifierRuntime() {
+    humidifierOnTime = 0;
+    humidifierStartTime = millis();
   }
 
   // Watchdog
@@ -50,6 +56,11 @@ private:
   unsigned long heaterOnTime;
   unsigned long heaterStartTime;
   bool lastHeaterState;
+
+  // Humidifier runtime tracking
+  unsigned long humidifierOnTime;
+  unsigned long humidifierStartTime;
+  bool lastHumidifierState;
 
   // Watchdog
   unsigned long lastWatchdogFeed;

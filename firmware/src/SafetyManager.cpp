@@ -5,7 +5,8 @@
 
 SafetyManager::SafetyManager()
     : emergencyState(false), lastError(""), errorCount(0), heaterOnTime(0),
-      heaterStartTime(0), lastHeaterState(false), lastWatchdogFeed(0) {}
+      heaterStartTime(0), lastHeaterState(false), humidifierOnTime(0),
+      humidifierStartTime(0), lastHumidifierState(false), lastWatchdogFeed(0) {}
 
 void SafetyManager::begin() {
   DEBUG_PRINTLN("Initializing Safety Manager...");
@@ -37,6 +38,14 @@ bool SafetyManager::checkSafety(float temperature, float humidity,
   // Check heater runtime
   if (isHeaterRuntimeExceeded()) {
     lastError = "Heater runtime exceeded - possible malfunction";
+    errorCount++;
+    emergencyShutdown();
+    return false;
+  }
+
+  // Check humidifier runtime (Safety Parity)
+  if (isHumidifierRuntimeExceeded()) {
+    lastError = "Humidifier runtime exceeded - possible empty tank or leak";
     errorCount++;
     emergencyShutdown();
     return false;
@@ -136,6 +145,30 @@ bool SafetyManager::isHeaterRuntimeExceeded() {
 }
 
 void SafetyManager::feedWatchdog() { lastWatchdogFeed = millis(); }
+
+void SafetyManager::updateHumidifierRuntime(bool state) {
+  if (state && !lastHumidifierState) {
+    humidifierStartTime = millis();
+  } else if (!state && lastHumidifierState) {
+    if (humidifierStartTime > 0) {
+      humidifierOnTime += (millis() - humidifierStartTime);
+      humidifierStartTime = 0;
+    }
+  }
+  lastHumidifierState = state;
+}
+
+bool SafetyManager::isHumidifierRuntimeExceeded() {
+  if (humidifierStartTime == 0)
+    return false;
+
+// Define MAX_HUMIDIFIER_ON_TIME here if not in config
+#ifndef MAX_HUMIDIFIER_ON_TIME
+#define MAX_HUMIDIFIER_ON_TIME 1800000 // 30 minutes
+#endif
+
+  return (millis() - humidifierStartTime) > MAX_HUMIDIFIER_ON_TIME;
+}
 
 bool SafetyManager::isWatchdogExpired() {
   return (millis() - lastWatchdogFeed > WATCHDOG_TIMEOUT_MS);

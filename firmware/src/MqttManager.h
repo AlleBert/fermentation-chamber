@@ -49,6 +49,7 @@ private:
 
   // PID sync tracking
   float _lastKp, _lastKi, _lastKd;
+  float _lastHKp, _lastHKi;
 
   // Boot flag for firmware restart detection
   bool _isFirstPublishPostBoot;

@@ -142,6 +142,18 @@ void WebServerManager::setupAPIEndpoints() {
                             api->getAutotuneResultsJson());
             });
 
+  server.on("/api/autotune/humidity/status", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              request->send(200, "application/json",
+                            api->getHumidityAutotuneStatusJson());
+            });
+
+  server.on("/api/autotune/humidity/results", HTTP_GET,
+            [this](AsyncWebServerRequest *request) {
+              request->send(200, "application/json",
+                            api->getHumidityAutotuneResultsJson());
+            });
+
   server.on("/api/autotune/log", HTTP_GET,
             [this](AsyncWebServerRequest *request) {
               request->send(200, "text/csv", api->getAutotuneLogCsv());
@@ -162,6 +174,7 @@ void WebServerManager::setupAPIEndpoints() {
       {"/api/humidifier", &APIHandler::handleSetHumidifier},
       {"/api/mode", &APIHandler::handleSetMode},
       {"/api/pid", &APIHandler::handleSetPID},
+      {"/api/pid/humidity", &APIHandler::handleSetHumidityPID},
       {"/api/presets", &APIHandler::handleCreatePreset},
       {"/api/program/start", &APIHandler::handleStartProgram}};
 
@@ -184,6 +197,10 @@ void WebServerManager::setupAPIEndpoints() {
   const ActionEndpoint actionEndpoints[] = {
       {"/api/autotune/start", &APIHandler::handleAutotuneStart},
       {"/api/autotune/abort", &APIHandler::handleAutotuneAbort},
+      {"/api/autotune/humidity/start",
+       &APIHandler::handleHumidityAutotuneStart},
+      {"/api/autotune/humidity/abort",
+       &APIHandler::handleHumidityAutotuneAbort},
       {"/api/program/stop", &APIHandler::handleStopProgram}};
 
   for (const auto &endpoint : actionEndpoints) {

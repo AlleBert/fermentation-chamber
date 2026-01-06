@@ -1,48 +1,12 @@
 import React, { createContext, useContext, useEffect, useState, useRef, ReactNode } from 'react';
 import mqtt, { MqttClient } from 'mqtt';
 import { logger } from '../utils/logger';
+import { SystemStatus } from '../../../shared/types';
 
-interface TelemetryData {
-    temperature: number;
-    humidity: number;
-    heater: boolean;
-    humidifier: boolean;
-    fan: boolean;
-    mode: string;
-    device_id: string;
-    uptime: number;
-    rssi?: number;
-    ip?: string;
-    version?: string;
-    sensor?: string;
-    setpoints: {
-        temperature: number;
-        humidity: number;
-    };
-    limits?: {
-        tempMax: number;
-        tempMin: number;
-        heaterTimeout: number;
-    };
-    active_program?: {
-        active: boolean;
-        name: string;
-        remaining: number;
-    };
-    pid?: {
-        kp: number;
-        ki: number;
-        kd: number;
-    };
-}
+// Use SystemStatus directly instead of redefining TelemetryData
+// but alias it for compatibility if needed, or just replace usages.
+type TelemetryData = SystemStatus;
 
-export interface FermentationPreset {
-    id: string;
-    name: string;
-    temperature?: number;
-    humidity?: number;
-    durationMinutes: number;
-}
 
 interface MqttContextType {
     client: MqttClient | null;
@@ -50,7 +14,7 @@ interface MqttContextType {
     deviceAvailability: 'online' | 'offline' | 'unknown';
     telemetry: TelemetryData | null;
     pidParams: any | null;
-    presets: FermentationPreset[];
+    presets: any[];
     logs: any[];
     connect: (brokerUrl: string, options: any) => void;
     disconnect: () => void;
@@ -67,7 +31,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const [deviceAvailability, setDeviceAvailability] = useState<'online' | 'offline' | 'unknown'>('unknown');
     const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
     const [pidParams, setPidParams] = useState<any | null>(null);
-    const [presets, setPresets] = useState<FermentationPreset[]>([]);
+    const [presets, setPresets] = useState<any[]>([]);
     const [isConfigured, setIsConfigured] = useState(false);
     const [logs, setLogs] = useState<any[]>([]);
 

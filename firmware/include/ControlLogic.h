@@ -5,12 +5,14 @@
 #define CONTROL_LOGIC_H
 
 #include "Config.h"
+#include "HumidityTypes.h"
 #include <Arduino.h>
 
 enum ControlMode { MODE_AUTO, MODE_MANUAL };
 
-// Forward declaration
+// Forward declarations
 class PIDAutotune;
+class HumidityControl;
 
 class ControlLogic {
 public:
@@ -28,6 +30,17 @@ public:
   // Mode management
   void setMode(ControlMode mode);
   ControlMode getMode();
+
+  // Humidity PI tuning (Parity with Thermal PID)
+  void setHumidityPIParameters(float kp, float ki, uint64_t version = 0);
+  void getHumidityPIParameters(float &kp, float &ki, uint64_t &version);
+
+  // Humidity Autotune Access
+  bool startHumidityAutotune();
+  void abortHumidityAutotune();
+  bool isHumidityAutotuneRunning();
+  HumAutotuneResults getHumidityAutotuneResults();
+  HumAutotuneState getHumidityAutotuneState();
 
   // Control update (call with current readings)
   void update(float currentTemp, float currentHumidity, bool &heaterOutput,
@@ -77,9 +90,11 @@ public:
     d = curD;
     output = curOutput;
   }
+  void getHumidityDebug(float &dc, float &integral);
 
-  // Allow PIDAutotune to access private members
+  // Allow PIDAutotune and HumidityControl to access private members
   friend class PIDAutotune;
+  friend class HumidityControl;
 
 private:
   // Setpoints
@@ -129,6 +144,9 @@ private:
   // PID Persistence (async)
   void savePIDParametersToFlash();
   void loadPIDParametersFromFlash();
+
+  // Humidity Control System (Temporal PI)
+  HumidityControl *humidityControl;
 
   // Timing
   unsigned long lastControlUpdate;
