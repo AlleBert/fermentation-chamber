@@ -2,6 +2,7 @@
 // Handles WebSocket connection with auto-reconnect
 
 import type { WebSocketUpdate } from '../../../shared/types';
+import { logger } from '../utils/logger';
 
 type UpdateCallback = (data: WebSocketUpdate['data']) => void;
 
@@ -15,12 +16,12 @@ class WebSocketClient {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${window.location.host}/ws`;
 
-        console.log('Connecting to WebSocket:', wsUrl);
+        logger.state('WS', `Connecting: ${wsUrl}`);
 
         this.ws = new WebSocket(wsUrl);
 
         this.ws.onopen = () => {
-            console.log('WebSocket connected');
+            logger.state('WS', 'Connected');
             if (this.reconnectTimer) {
                 clearTimeout(this.reconnectTimer);
                 this.reconnectTimer = null;
@@ -43,7 +44,7 @@ class WebSocketClient {
         };
 
         this.ws.onclose = () => {
-            console.log('WebSocket disconnected, reconnecting...');
+            logger.state('WS', 'Disconnected, reconnecting...');
             this.scheduleReconnect();
         };
     }

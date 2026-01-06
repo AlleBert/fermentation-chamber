@@ -3,6 +3,7 @@ import { Plus, Edit2, Trash2, Play, Thermometer, Droplets, Clock, X } from 'luci
 import { useToast } from '../context/ToastContext';
 import { apiClient } from '../api/client';
 import { useMqtt } from '../context/MqttContext';
+import { logger } from '../utils/logger';
 
 export interface FermentationPreset {
     id: string;
@@ -261,7 +262,7 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
     };
 
     const handleSavePreset = async (newPreset: Omit<FermentationPreset, 'id'>) => {
-        console.log('[DEBUG-FLOW] Save button clicked. Payload prepared:', newPreset);
+        logger.info('Save preset clicked. Payload prepared:', newPreset);
         setLoading(true);
         const deviceId = telemetry?.device_id || 'chamber-001';
         try {
@@ -272,7 +273,7 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
                     ...newPreset
                 };
                 const jsonString = JSON.stringify(payload);
-                console.log(`[DEBUG-FLOW] Publishing update_preset (Size: ${new Blob([jsonString]).size} bytes):`, payload);
+                logger.info(`Publishing update_preset (Size: ${new Blob([jsonString]).size} bytes):`, payload);
                 publish(`chamber/${deviceId}/preset/set`, jsonString);
             } else {
                 const id = Date.now().toString();
@@ -282,16 +283,15 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
                     ...newPreset
                 };
                 const jsonString = JSON.stringify(payload);
-                console.log(`[DEBUG-FLOW] Publishing create_preset (Size: ${new Blob([jsonString]).size} bytes):`, payload);
+                logger.info(`Publishing create_preset (Size: ${new Blob([jsonString]).size} bytes):`, payload);
                 publish(`chamber/${deviceId}/preset/set`, jsonString);
             }
             setIsModalOpen(false);
             showToast(editingPreset ? 'Richiesta aggiornamento inviata' : 'Richiesta creazione inviata', 'success');
         } catch (error) {
-            console.error('[DEBUG-FLOW] Error during handleSavePreset:', error);
+            logger.mqtt.error('Error during handleSavePreset:', error);
             showToast('Errore invio comando', 'error');
         } finally {
-            console.log('[DEBUG-FLOW] handleSavePreset finished');
             setLoading(false);
         }
     };

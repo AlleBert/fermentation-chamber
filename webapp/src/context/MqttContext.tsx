@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useRef, ReactNode } from 'react';
 import mqtt, { MqttClient } from 'mqtt';
+import { logger } from '../utils/logger';
 
 interface TelemetryData {
     temperature: number;
@@ -146,28 +147,28 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
         newClient.on('message', (topic, message) => {
             const payloadStr = message.toString();
-            console.log(`[MQTT RAW] Topic: ${topic}, Payload: ${payloadStr.substring(0, 100)}${payloadStr.length > 100 ? '...' : ''}`);
+            logger.mqtt.raw(topic, payloadStr);
 
             if (topic.endsWith('/pid/status')) {
                 try {
                     const pidPayload = JSON.parse(payloadStr);
-                    console.log(`[MQTT INBOUND] PID Status from Firmware:`, pidPayload);
+                    logger.mqtt.inbound('PID Status', pidPayload);
 
                     // RECONCILIATION LOGIC:
                     // 1. If 'boot' is true, firmware restarted - accept unconditionally as the new truth
                     // 2. Otherwise, only accept if version is >= last sent version (ignores old out-of-order messages)
                     if (pidPayload.boot || pidPayload.ver >= lastSentPidVersion.current) {
-                        console.log(`[MQTT] Syncing state: version ${pidPayload.ver} is valid.`);
+                        logger.state('MQTT', `Syncing PID state: version ${pidPayload.ver} is valid.`);
                         setPidParams(pidPayload);
                         // If it's a boot, we might want to reset our local version tracker to match
                         if (pidPayload.boot) {
                             lastSentPidVersion.current = pidPayload.ver || 0;
                         }
                     } else {
-                        console.log(`[MQTT] REJECTED stale PID update: ver=${pidPayload.ver} < last_sent=${lastSentPidVersion.current}`);
+                        logger.state('MQTT', `REJECTED stale PID update: ver=${pidPayload.ver} < last_sent=${lastSentPidVersion.current}`);
                     }
                 } catch (e) {
-                    console.error('[MQTT] Failed to parse PID status', e);
+                    logger.mqtt.error('Failed to parse PID status', e);
                 }
             } else if (topic.endsWith('/status')) {
                 try {
@@ -245,17 +246,17 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     // Track the exact version we are sending
                     lastSentPidVersion.current = payload.ver;
                     finalMessage = JSON.stringify(payload);
-                    console.log(`[MQTT OUTBOUND] PID SYNC ver=${payload.ver}`);
+                    logger.pid(`OUTBOUND SYNC: Sending version ${payload.ver}`);
                 } catch (e) {
-                    console.error('[MQTT] Malformed PID set message', e);
+                    logger.mqtt.error('Malformed PID set message', e);
                 }
             }
 
             try {
                 const parsed = JSON.parse(finalMessage);
-                console.log(`[MQTT OUTBOUND] Topic: ${topic}`, parsed);
+                logger.mqtt.outbound(topic, parsed);
             } catch (e) {
-                console.log(`[MQTT OUTBOUND] Topic: ${topic}`, finalMessage);
+                logger.mqtt.outbound(topic, finalMessage);
             }
             client.publish(topic, finalMessage, { qos: 1 });
         } else {

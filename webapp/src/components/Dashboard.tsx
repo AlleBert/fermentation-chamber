@@ -9,6 +9,7 @@ import { useMqtt } from '../context/MqttContext';
 import { apiClient } from '../api/client';
 import { Wifi, WifiOff, LogOut, Thermometer, Droplets, Flame, Wind, AlertTriangle, X, Clock } from 'lucide-react';
 import PowerMonitor from './PowerMonitor';
+import { logger } from '../utils/logger';
 
 interface DashboardProps {
     status: SystemStatus | null;
@@ -75,7 +76,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
 
     useEffect(() => {
         if (status?.pid_debug) {
-            console.log('%c[PID-DEBUG]', 'color: #eab308; font-weight: bold;', {
+            logger.pidDebug({
                 P: status.pid_debug.p.toFixed(2),
                 I: status.pid_debug.i.toFixed(2),
                 D: status.pid_debug.d.toFixed(2),
@@ -93,10 +94,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
         overrideTemp?: number,
         overrideHum?: number
     ) => {
-        console.log('[DEBUG-DASHBOARD] commitSettings triggered! Type:', type, {
-            forceTempEnabled, forceHumEnabled, overrideTemp, overrideHum,
-            tempEnabled, humEnabled, tempTarget, humTarget
-        });
+        logger.info('Updating Dashboard Setpoints', { type, forceTempEnabled, forceHumEnabled, overrideTemp, overrideHum });
         setLoading(true);
         try {
             const payload: any = {};

@@ -4,6 +4,7 @@ import { SliderControl } from './SliderControl';
 import { TriangleAlert, Brain, Zap, Download } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { useMqtt } from '../context/MqttContext';
+import { logger } from '../utils/logger';
 import type { SystemStatus } from '../../../shared/types';
 
 interface SettingsProps {
@@ -20,9 +21,9 @@ export function Settings({ status }: SettingsProps) {
     // Optimistic UI & synchronization lock
     const [isLockActive, setIsLockActive] = useState(false);
     const [localPid, setLocalPid] = useState({
-        kp: status?.pid?.kp ?? 2.0,
-        ki: status?.pid?.ki ?? 0.5,
-        kd: status?.pid?.kd ?? 1.0
+        kp: pidParams?.kp ?? status?.pid?.kp ?? 2.0,
+        ki: pidParams?.ki ?? status?.pid?.ki ?? 0.5,
+        kd: pidParams?.kd ?? status?.pid?.kd ?? 1.0
     });
 
     const lockTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -31,33 +32,35 @@ export function Settings({ status }: SettingsProps) {
 
     // Sync with external updates (MQTT status)
     useEffect(() => {
-        if (status?.pid && !isLockActive) {
+        const sourcePid = pidParams || status?.pid;
+        if (sourcePid && !isLockActive) {
+            logger.state('Settings', 'Updating local sliders from context', sourcePid);
             setLocalPid({
-                kp: status.pid.kp,
-                ki: status.pid.ki,
-                kd: status.pid.kd
+                kp: sourcePid.kp,
+                ki: sourcePid.ki,
+                kd: sourcePid.kd
             });
         }
-    }, [status?.pid, isLockActive]);
+    }, [pidParams, status?.pid, isLockActive]);
 
     useEffect(() => {
         if (pidParams) {
-            console.log(`[PID STATE] Settings received NEW pidParams from Context:`, pidParams);
+            logger.state('Settings', 'Received NEW pidParams from Context', pidParams);
         }
     }, [pidParams]);
 
     // Confirmation Toast Logic
     useEffect(() => {
         if (pidParams?.ver) {
-            console.log(`[PID SYNC] Device Feedback: RECEIVED ver=${pidParams.ver} (Pending: ${pendingVersion.current})`);
+            logger.pid(`Device Feedback: RECEIVED ver=${pidParams.ver} (Pending: ${pendingVersion.current})`);
 
             if (pendingVersion.current && pidParams.ver === pendingVersion.current) {
-                console.log(`[PID SYNC] SUCCESS: Versions match. Showing confirmation toast.`);
+                logger.pid(`SUCCESS: Versions match. Showing confirmation toast.`);
                 showToast('I parametri PID sono stati correttamente modificati', 'success');
                 pendingVersion.current = 0; // Reset
                 setIsLockActive(false);     // Fast-release lock
             } else if (pendingVersion.current) {
-                console.log(`[PID SYNC] WAIT: Received version doesn't match pending. Data might be from another client or old.`);
+                logger.pid(`WAIT: Received version doesn't match pending. Data might be from another client or old.`);
             }
         }
     }, [pidParams?.ver, showToast]);
@@ -125,7 +128,12 @@ export function Settings({ status }: SettingsProps) {
     const handlePIDUpdate = async (overriddenPid?: typeof localPid) => {
         const targetPid = overriddenPid || localPid;
         setLoading(true);
-        console.log(`[PID SYNC] ACTION: User clicked SAVE. Publishing values:`, targetPid);
+        logger.pid('ACTION: User clicked SAVE. Publishing values:', targetPid);
+
+        // UX Lock: prevent incoming stats from overwriting while saving
+        setIsLockActive(true);
+        if (lockTimeoutRef.current) clearTimeout(lockTimeoutRef.current);
+        lockTimeoutRef.current = setTimeout(() => setIsLockActive(false), 3000);
 
         try {
             const topic = `chamber/${status?.device_id}/pid/set`;
@@ -135,7 +143,7 @@ export function Settings({ status }: SettingsProps) {
             // MqttContext.publish will inject this version if we don't, 
             // but we want to control it here to match with pendingVersion.
             const payload = { ...targetPid, ver: version };
-            console.log(`[PID SYNC] SENDING PAYLOAD:`, payload);
+            logger.pid('SENDING PAYLOAD:', payload);
             const message = JSON.stringify(payload);
 
             publish(topic, message);
