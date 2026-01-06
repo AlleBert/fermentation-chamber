@@ -146,8 +146,30 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
         newClient.on('message', (topic, message) => {
             const payloadStr = message.toString();
+            console.log(`[MQTT RAW] Topic: ${topic}, Payload: ${payloadStr.substring(0, 100)}${payloadStr.length > 100 ? '...' : ''}`);
 
-            if (topic.endsWith('/status')) {
+            if (topic.endsWith('/pid/status')) {
+                try {
+                    const pidPayload = JSON.parse(payloadStr);
+                    console.log(`[MQTT INBOUND] PID Status from Firmware:`, pidPayload);
+
+                    // RECONCILIATION LOGIC:
+                    // 1. If 'boot' is true, firmware restarted - accept unconditionally as the new truth
+                    // 2. Otherwise, only accept if version is >= last sent version (ignores old out-of-order messages)
+                    if (pidPayload.boot || pidPayload.ver >= lastSentPidVersion.current) {
+                        console.log(`[MQTT] Syncing state: version ${pidPayload.ver} is valid.`);
+                        setPidParams(pidPayload);
+                        // If it's a boot, we might want to reset our local version tracker to match
+                        if (pidPayload.boot) {
+                            lastSentPidVersion.current = pidPayload.ver || 0;
+                        }
+                    } else {
+                        console.log(`[MQTT] REJECTED stale PID update: ver=${pidPayload.ver} < last_sent=${lastSentPidVersion.current}`);
+                    }
+                } catch (e) {
+                    console.error('[MQTT] Failed to parse PID status', e);
+                }
+            } else if (topic.endsWith('/status')) {
                 try {
                     const payload = JSON.parse(payloadStr);
                     setTelemetry(prev => {
@@ -181,27 +203,6 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     }
                 } catch (e) {
                     console.error('Failed to parse presets', e);
-                }
-            } else if (topic.endsWith('/pid/status')) {
-                try {
-                    const pidPayload = JSON.parse(payloadStr);
-                    console.log(`[MQTT INBOUND] PID Status from Firmware:`, pidPayload);
-
-                    // RECONCILIATION LOGIC:
-                    // 1. If 'boot' is true, firmware restarted - accept unconditionally as the new truth
-                    // 2. Otherwise, only accept if version is >= last sent version (ignores old out-of-order messages)
-                    if (pidPayload.boot || pidPayload.ver >= lastSentPidVersion.current) {
-                        console.log(`[MQTT] Syncing state: version ${pidPayload.ver} is valid.`);
-                        setPidParams(pidPayload);
-                        // If it's a boot, we might want to reset our local version tracker to match
-                        if (pidPayload.boot) {
-                            lastSentPidVersion.current = pidPayload.ver || 0;
-                        }
-                    } else {
-                        console.log(`[MQTT] REJECTED stale PID update: ver=${pidPayload.ver} < last_sent=${lastSentPidVersion.current}`);
-                    }
-                } catch (e) {
-                    console.error('[MQTT] Failed to parse PID status', e);
                 }
             }
         });

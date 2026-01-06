@@ -40,6 +40,12 @@ export function Settings({ status }: SettingsProps) {
         }
     }, [status?.pid, isLockActive]);
 
+    useEffect(() => {
+        if (pidParams) {
+            console.log(`[PID STATE] Settings received NEW pidParams from Context:`, pidParams);
+        }
+    }, [pidParams]);
+
     // Confirmation Toast Logic
     useEffect(() => {
         if (pidParams?.ver) {
@@ -126,11 +132,10 @@ export function Settings({ status }: SettingsProps) {
             const version = Date.now();
             pendingVersion.current = version;
 
-            console.log(`[PID SYNC] OUTBOUND: WebApp -> Firmware (ver: ${version})`);
-
             // MqttContext.publish will inject this version if we don't, 
             // but we want to control it here to match with pendingVersion.
             const payload = { ...targetPid, ver: version };
+            console.log(`[PID SYNC] SENDING PAYLOAD:`, payload);
             const message = JSON.stringify(payload);
 
             publish(topic, message);
