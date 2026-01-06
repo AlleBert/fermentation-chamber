@@ -9,24 +9,16 @@ WebServerManager::WebServerManager(NetworkManager *network, APIHandler *api)
 bool WebServerManager::begin() {
   DEBUG_PRINTLN("Initializing Web Server...");
 
-  // Initialize filesystem
   if (!setupFileSystem()) {
-    DEBUG_PRINTLN(
-        "ERROR: Filesystem initialization failed. Web server cannot start.");
+    DEBUG_PRINTLN("ERROR: Filesystem initialization failed.");
     return false;
   }
 
-  // Connect to WiFi via NetworkManager
   if (!network->begin()) {
-    DEBUG_PRINTLN(
-        "WARNING: WiFi connection timed out, but continuing startup...");
-    // Do not return false, let the server start! WiFi might connect later.
+    DEBUG_PRINTLN("WARNING: WiFi connection timed out.");
   }
 
-  // Setup all routes (includes WebSocket and APIs)
   setupRoutes();
-
-  // Start server
   server.begin();
 
   DEBUG_PRINTLN("Web server started successfully");
@@ -37,19 +29,14 @@ bool WebServerManager::begin() {
 
 bool WebServerManager::setupFileSystem() {
   DEBUG_PRINTLN("WebSrv: Filesystem ready.");
-  // listDir("/", 2); // Silent startup
   return true;
 }
 
 void WebServerManager::listDir(const char *dirname, uint8_t levels) {
   DEBUG_PRINTF("=== Listing directory: %s ===\n", dirname);
   File root = LittleFS.open(dirname);
-  if (!root) {
+  if (!root || !root.isDirectory()) {
     DEBUG_PRINTLN("!!! FAILED to open directory");
-    return;
-  }
-  if (!root.isDirectory()) {
-    DEBUG_PRINTLN("!!! NOT a directory");
     return;
   }
 
@@ -61,16 +48,14 @@ void WebServerManager::listDir(const char *dirname, uint8_t levels) {
     if (file.isDirectory()) {
       dirCount++;
       DEBUG_PRINTF("  [DIR]  %s\n", file.path());
-      if (levels) {
+      if (levels)
         listDir(file.path(), levels - 1);
-      }
     } else {
       fileCount++;
       DEBUG_PRINTF("  [FILE] %s (size: %u bytes)\n", file.path(), file.size());
     }
     file = root.openNextFile();
   }
-
   DEBUG_PRINTF("=== Total: %d files, %d directories ===\n", fileCount,
                dirCount);
 }
@@ -82,34 +67,11 @@ void WebServerManager::setupRoutes() {
 }
 
 void WebServerManager::setupStaticFiles() {
-
-  // Static files with automatic GZIP support
-  // DISABLE serveStatic TO DEBUG WITH CUSTOM HANDLER
-  // auto *handler = &server.serveStatic("/", LittleFS, "/");
-
-  // handler->setDefaultFile("index.html");
-  // handler->setCacheControl("max-age=3600"); // 1 hour cache for development
-
-  // CRITICAL: Enable automatic .gz file serving
-  // When browser requests /file.js, server will first try /file.js.gz
-  // handler->setTryGzipFirst(true);
-
-  DEBUG_PRINTLN("Static handler configured:");
-  DEBUG_PRINTLN("  - Default file: index.html");
-  DEBUG_PRINTLN("  - Cache control: max-age=3600");
-  DEBUG_PRINTLN("  - Try GZIP first: ENABLED");
-
-  // Add custom request handler for serving files from LittleFS
   server.onNotFound([this](AsyncWebServerRequest *request) {
     String url = request->url();
-
-    // Ignore API requests - they should be handled by registered routes.
-    // If they reach here, it's a real 404 for the API.
-    if (url.startsWith("/api/")) {
+    if (url.startsWith("/api/"))
       return;
-    }
 
-    // Check if file exists (without .gz)
     String path = url;
     if (path == "/")
       path = "/index.html";
@@ -133,46 +95,30 @@ void WebServerManager::setupStaticFiles() {
     else if (path.endsWith(".svg"))
       contentType = "image/svg+xml";
 
-    // Check for GZIP version
     String gzPath = path + ".gz";
     bool gzExists = LittleFS.exists(gzPath);
     bool fileExists = LittleFS.exists(path);
 
-    // Try to serve the file
-    if (gzExists) {
+    if (gzExists || fileExists) {
+      String finalPath = gzExists ? gzPath : path;
+
+      // Use the FS and path based beginResponse - it handles file
+      // opening/closing and chunking internally and safely for asynchronous
+      // responses.
       AsyncWebServerResponse *response =
-          request->beginResponse(LittleFS, gzPath, contentType);
+          request->beginResponse(LittleFS, finalPath, contentType);
 
-      if (response == NULL) {
-        DEBUG_PRINTF("!!! ERROR: Failed to serve %s (OOM/MaxFiles)\n",
-                     url.c_str());
-        request->send(500, "text/plain", "Internal Server Error");
-        return;
-      }
-
-      response->addHeader("Content-Encoding", "gzip");
-      response->addHeader("Cache-Control", "max-age=3600");
-      response->addHeader("Connection", "close");
-      request->send(response);
-      return;
-
-    } else if (fileExists) {
-      AsyncWebServerResponse *response =
-          request->beginResponse(LittleFS, path, contentType);
-
-      if (response == NULL) {
-        DEBUG_PRINTF("!!! ERROR: Failed to serve %s\n", url.c_str());
-        request->send(500, "text/plain", "Internal Server Error");
-        return;
+      if (gzExists) {
+        response->addHeader("Content-Encoding", "gzip");
       }
 
       response->addHeader("Cache-Control", "max-age=3600");
       response->addHeader("Connection", "close");
+
       request->send(response);
       return;
     }
 
-    // File not found
     DEBUG_PRINTF("404: %s\n", url.c_str());
     request->send(404, "text/plain", "File Not Found");
   });
@@ -180,7 +126,7 @@ void WebServerManager::setupStaticFiles() {
 
 void WebServerManager::setupAPIEndpoints() {
   DEBUG_PRINTLN("Registering API endpoints...");
-  // GET endpoints
+
   server.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
     request->send(200, "application/json", api->getStatusJson(network));
   });
@@ -205,7 +151,6 @@ void WebServerManager::setupAPIEndpoints() {
     request->send(200, "application/json", api->getPresetsJson());
   });
 
-  // POST endpoints with data body (JSON payload)
   struct DataEndpoint {
     const char *path;
     bool (APIHandler::*handler)(uint8_t *, size_t, String &);
@@ -220,27 +165,17 @@ void WebServerManager::setupAPIEndpoints() {
       {"/api/presets", &APIHandler::handleCreatePreset},
       {"/api/program/start", &APIHandler::handleStartProgram}};
 
-  // Register data endpoints (with JSON body)
   for (const auto &endpoint : dataEndpoints) {
     server.on(
-        endpoint.path, HTTP_POST,
-        [](AsyncWebServerRequest *request) {}, // Empty handler
-        NULL,                                  // No upload handler
+        endpoint.path, HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
         [this, endpoint](AsyncWebServerRequest *request, uint8_t *data,
                          size_t len, size_t index, size_t total) {
           String msg;
           bool success = (api->*(endpoint.handler))(data, len, msg);
-
-          int statusCode = 200;
-          if (!success) {
-            // Determine appropriate status code based on message
-            statusCode = (msg == "Not in manual mode") ? 403 : 400;
-          }
-          sendJsonResponse(request, statusCode, success, msg);
+          sendJsonResponse(request, success ? 200 : 400, success, msg);
         });
   }
 
-  // POST endpoints WITHOUT data body (simple actions)
   struct ActionEndpoint {
     const char *path;
     bool (APIHandler::*handler)(String &);
@@ -251,7 +186,6 @@ void WebServerManager::setupAPIEndpoints() {
       {"/api/autotune/abort", &APIHandler::handleAutotuneAbort},
       {"/api/program/stop", &APIHandler::handleStopProgram}};
 
-  // Register action endpoints (no body)
   for (const auto &endpoint : actionEndpoints) {
     server.on(endpoint.path, HTTP_POST,
               [this, endpoint](AsyncWebServerRequest *request) {
@@ -261,88 +195,57 @@ void WebServerManager::setupAPIEndpoints() {
               });
   }
 
-  // PUT endpoint for preset (handles ID in URL)
   server.on(
       "/api/presets/*", HTTP_PUT, [](AsyncWebServerRequest *request) {}, NULL,
       [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
              size_t index, size_t total) {
         String url = request->url();
-        int lastSlash = url.lastIndexOf('/');
-        String id = url.substring(lastSlash + 1);
-
+        String id = url.substring(url.lastIndexOf('/') + 1);
         String msg;
         bool success = api->handleUpdatePreset(id, data, len, msg);
         sendJsonResponse(request, success ? 200 : 400, success, msg);
       });
 
-  // DELETE endpoint for preset
   server.on("/api/presets/*", HTTP_DELETE,
             [this](AsyncWebServerRequest *request) {
               String url = request->url();
-              int lastSlash = url.lastIndexOf('/');
-              String id = url.substring(lastSlash + 1);
-
+              String id = url.substring(url.lastIndexOf('/') + 1);
               String msg;
               bool success = api->handleDeletePreset(id, msg);
               sendJsonResponse(request, success ? 200 : 400, success, msg);
             });
 
-  // OTA endpoint (special, requires separate handling)
   server.on(
       "/api/ota", HTTP_POST,
       [](AsyncWebServerRequest *request) {
         bool success = !Update.hasError();
-        String json =
-            success ? "{\"success\":true,\"message\":\"Update "
-                      "completato. Riavvio...\"}"
-                    : String("{\"success\":false,\"message\":\"Errore OTA: ") +
-                          Update.errorString() + "\"}";
-
+        String json = success
+                          ? "{\"success\":true,\"message\":\"Update "
+                            "completato. Riavvio...\"}"
+                          : "{\"success\":false,\"message\":\"Errore OTA\"}";
         AsyncWebServerResponse *response = request->beginResponse(
             success ? 200 : 500, "application/json", json);
         response->addHeader("Connection", "close");
-        response->addHeader("Access-Control-Allow-Origin", "*");
-
         if (success) {
           request->onDisconnect([]() {
-            DEBUG_PRINTLN("Restarting for OTA...");
             delay(100);
             ESP.restart();
           });
         }
-
         request->send(response);
       },
       [this](AsyncWebServerRequest *request, String filename, size_t index,
              uint8_t *data, size_t len, bool final) {
-        static size_t totalSize = 0;
-
         if (index == 0) {
-          DEBUG_PRINTF("Inizio OTA: %s\n", filename.c_str());
-          totalSize = 0;
           if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
-            DEBUG_PRINTF("OTA Begin Error: %s\n", Update.errorString());
             Update.printError(Serial);
           }
         }
-
         if (!Update.hasError()) {
-          size_t written = Update.write(data, len);
-          if (written != len) {
-            Update.printError(Serial);
-          } else {
-            totalSize += written;
-          }
+          Update.write(data, len);
         }
-
         if (final) {
-          DEBUG_PRINTF("OTA: %u bytes totali\n", totalSize);
-          if (Update.end(true)) {
-            DEBUG_PRINTLN("OTA completato con successo");
-          } else {
-            DEBUG_PRINTF("OTA End Error: %s\n", Update.errorString());
-            Update.printError(Serial);
-          }
+          Update.end(true);
         }
       });
 }
@@ -358,14 +261,16 @@ void WebServerManager::sendJsonResponse(AsyncWebServerRequest *request,
 void WebServerManager::setupWebSocket() {
   ws.onEvent([this](AsyncWebSocket *server, AsyncWebSocketClient *client,
                     AwsEventType type, void *arg, uint8_t *data, size_t len) {
-    this->onWebSocketEvent(server, client, type, arg, data, len);
+    if (type == WS_EVT_CONNECT)
+      DEBUG_PRINTF("WS client #%u connected\n", client->id());
+    else if (type == WS_EVT_DISCONNECT)
+      DEBUG_PRINTF("WS client #%u disconnected\n", client->id());
   });
   server.addHandler(&ws);
 }
 
 void WebServerManager::update(float temp, float humidity) {
   ws.cleanupClients();
-
   if (millis() - lastWSBroadcast >= WS_BROADCAST_INTERVAL) {
     broadcastUpdate(temp, humidity);
     lastWSBroadcast = millis();
@@ -376,11 +281,7 @@ void WebServerManager::onWebSocketEvent(AsyncWebSocket *server,
                                         AsyncWebSocketClient *client,
                                         AwsEventType type, void *arg,
                                         uint8_t *data, size_t len) {
-  if (type == WS_EVT_CONNECT) {
-    DEBUG_PRINTF("WebSocket client #%u connected\n", client->id());
-  } else if (type == WS_EVT_DISCONNECT) {
-    DEBUG_PRINTF("WebSocket client #%u disconnected\n", client->id());
-  }
+  // logic handled in setupWebSocket lambda
 }
 
 void WebServerManager::broadcastUpdate(float temp, float humidity) {
