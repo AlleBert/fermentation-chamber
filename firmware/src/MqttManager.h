@@ -25,7 +25,9 @@ public:
   void publishLog(const char *level, const char *component,
                   const char *message);
   void publishPIDParameters();
+  void publishPIDStatus(uint32_t clientVer, const char *status);
   void publishPresets();
+  void publishMetrics();
 
 private:
   ControlLogic *_control;
@@ -47,6 +49,12 @@ private:
 
   // PID sync tracking
   float _lastKp, _lastKi, _lastKd;
+
+  // Boot flag for firmware restart detection
+  bool _isFirstPublishPostBoot;
+
+  // Metrics timing
+  unsigned long _lastMetricsPublish;
 };
 
 #endif

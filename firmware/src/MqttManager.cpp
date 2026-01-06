@@ -47,7 +47,8 @@ MqttManager::MqttManager(ControlLogic *control, HardwareManager *hardware,
                          APIHandler *api, SafetyManager *safety)
     : _control(control), _hardware(hardware), _api(api), _safety(safety),
       _lastReconnectAttempt(0), _lastStatusPublish(0), _lastKp(-1.0f),
-      _lastKi(-1.0f), _lastKd(-1.0f) {
+      _lastKi(-1.0f), _lastKd(-1.0f), _isFirstPublishPostBoot(true),
+      _lastMetricsPublish(0) {
   _mqttClient.setClient(_wifiClient);
   _mqttClient.setBufferSize(1024);
 }
@@ -97,6 +98,13 @@ void MqttManager::update() {
       _lastKd = cKd;
       publishPIDParameters();
       DEBUG_PRINTLN("[MQTT] Detected PID parameter change, broadcasting...");
+    }
+
+    // Publish metrics every 5 minutes
+    unsigned long now = millis();
+    if (now - _lastMetricsPublish > 300000) { // 5 minutes
+      _lastMetricsPublish = now;
+      publishMetrics();
     }
   }
 }
@@ -242,9 +250,11 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   bool isPidSet = sTopic.endsWith("/pid/set");
   if (isPidSet) {
     DEBUG_PRINTLN("[MQTT] Target: PID Parameters");
+    uint32_t version = doc["ver"] | 0; // Extract version (0 if not present)
+
     if (doc.containsKey("reset") && doc["reset"] == true) {
       DEBUG_PRINTLN("[MQTT] Resetting PID to defaults");
-      _control->setPIDParameters(PID_KP, PID_KI, PID_KD);
+      _control->setPIDParameters(PID_KP, PID_KI, PID_KD, version);
       publishLog("success", "Control",
                  "Parametri PID ripristinati ai valori di default via MQTT");
     } else if (doc.containsKey("kp") && doc.containsKey("ki") &&
@@ -252,10 +262,10 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       float kp = doc["kp"];
       float ki = doc["ki"];
       float kd = doc["kd"];
-      _control->setPIDParameters(kp, ki, kd);
+      _control->setPIDParameters(kp, ki, kd, version);
       publishLog("success", "Control", "Parametri PID aggiornati via MQTT");
     }
-    publishPIDParameters(); // Sync back to all clients
+    publishPIDStatus(version, "ram"); // Immediate confirmation with version
   }
 }
 
@@ -273,24 +283,39 @@ void MqttManager::publishPresets() {
 }
 
 void MqttManager::publishPIDParameters() {
+  // Legacy method - calls new versioned method
+  publishPIDStatus(0, "status");
+}
+
+void MqttManager::publishPIDStatus(uint32_t clientVer, const char *status) {
   if (!_mqttClient.connected())
     return;
 
   float kp, ki, kd;
   _control->getPIDParameters(kp, ki, kd);
 
-  StaticJsonDocument<128> doc;
+  StaticJsonDocument<512> doc;
   doc["kp"] = round(kp * 100) / 100.0;
   doc["ki"] = round(ki * 100) / 100.0;
   doc["kd"] = round(kd * 100) / 100.0;
+  doc["ver"] = clientVer;
+  doc["fw_seq"] = _control->getFwSeq();
+  doc["status"] = status;
+
+  // Boot flag: notify clients of firmware restart
+  if (_isFirstPublishPostBoot) {
+    doc["boot"] = true;
+    _isFirstPublishPostBoot = false;
+    DEBUG_PRINTLN("[PID] Boot flag set - first publish after restart");
+  }
 
   String buffer;
   serializeJson(doc, buffer);
   String topic = String("chamber/") + DEVICE_ID + "/pid/status";
-  _mqttClient.publish(topic.c_str(), buffer.c_str(),
-                      true); // Retain for new clients
+  _mqttClient.publish(topic.c_str(), buffer.c_str(), true); // Retained
 
-  DEBUG_PRINTLN("--- DEBUG: MQTT PID parameters published ---");
+  DEBUG_PRINTF("[PID] Published status: ver=%u, fw_seq=%u, status=%s\n",
+               clientVer, _control->getFwSeq(), status);
 }
 
 void MqttManager::publishStatus(float temp, float hum, bool heater,
@@ -375,4 +400,24 @@ void MqttManager::publishLog(const char *level, const char *component,
   serializeJson(doc, buffer);
   String topic = String("chamber/") + DEVICE_ID + "/log";
   _mqttClient.publish(topic.c_str(), buffer, false);
+}
+
+void MqttManager::publishMetrics() {
+  if (!_mqttClient.connected())
+    return;
+
+  StaticJsonDocument<256> doc;
+  doc["pid_writes"] = _control->metrics.totalWrites;
+  doc["pid_errors"] = _control->metrics.failedWrites;
+  doc["nvs_crc_errors"] = _control->metrics.crcErrors;
+  doc["fw_seq"] = _control->getFwSeq();
+
+  String buffer;
+  serializeJson(doc, buffer);
+  String topic = String("chamber/") + DEVICE_ID + "/metrics";
+  _mqttClient.publish(topic.c_str(), buffer.c_str(), false);
+
+  DEBUG_PRINTF("[Metrics] Published: writes=%u, errors=%u, crc_errors=%u\n",
+               _control->metrics.totalWrites, _control->metrics.failedWrites,
+               _control->metrics.crcErrors);
 }

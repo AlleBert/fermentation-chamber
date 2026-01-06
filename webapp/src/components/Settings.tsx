@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { apiClient } from '../api/client';
 import { SliderControl } from './SliderControl';
 import { TriangleAlert, Brain, Zap, Download } from 'lucide-react';
@@ -13,22 +13,32 @@ interface SettingsProps {
 export function Settings({ status }: SettingsProps) {
     const { showToast } = useToast();
     const { publish } = useMqtt();
-    const [kp, setKp] = useState(status?.pid?.kp ?? 2.0);
-    const [ki, setKi] = useState(status?.pid?.ki ?? 0.5);
-    const [kd, setKd] = useState(status?.pid?.kd ?? 1.0);
     const [loading, setLoading] = useState(false);
     const [showResetModal, setShowResetModal] = useState(false);
+
+    // Optimistic UI & synchronization lock
+    const [isLockActive, setIsLockActive] = useState(false);
+    const [localPid, setLocalPid] = useState({
+        kp: status?.pid?.kp ?? 2.0,
+        ki: status?.pid?.ki ?? 0.5,
+        kd: status?.pid?.kd ?? 1.0
+    });
+
+    const lockTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const publishDebounceRef = useRef<NodeJS.Timeout | null>(null);
 
     const [guardianLevel, setGuardianLevel] = useState(0);
 
     // Sync with external updates (MQTT status)
     useEffect(() => {
-        if (status?.pid) {
-            setKp(status.pid.kp);
-            setKi(status.pid.ki);
-            setKd(status.pid.kd);
+        if (status?.pid && !isLockActive) {
+            setLocalPid({
+                kp: status.pid.kp,
+                ki: status.pid.ki,
+                kd: status.pid.kd
+            });
         }
-    }, [status?.pid]); // Using the object reference ensures we sync even if values match previous prop values
+    }, [status?.pid, isLockActive]); // Using the object reference ensures we sync even if values match previous prop values
 
     // Autotune state
     const [autotuneRunning, setAutotuneRunning] = useState(false);
@@ -90,11 +100,13 @@ export function Settings({ status }: SettingsProps) {
         }
     };
 
-    const handlePIDUpdate = async () => {
+    const handlePIDUpdate = async (overriddenPid?: typeof localPid) => {
+        const targetPid = overriddenPid || localPid;
         setLoading(true);
         try {
             const topic = `chamber/${status?.device_id}/pid/set`;
-            const message = JSON.stringify({ kp, ki, kd });
+            // Versioning (ver) is automatically added by MqttContext.publish
+            const message = JSON.stringify(targetPid);
             publish(topic, message);
             showToast('Richiesta aggiornamento PID inviata', 'success');
         } catch (error) {
@@ -105,14 +117,34 @@ export function Settings({ status }: SettingsProps) {
         }
     };
 
+    // Slider specific update with debounce and lock
+    const handleSliderChange = (key: keyof typeof localPid, value: number) => {
+        // 1. Update local state for instant feedback
+        const nextPid = { ...localPid, [key]: value };
+        setLocalPid(nextPid);
+
+        // 2. Activate UX lock to prevent "bouncing" when firmware sends its (maybe old) status
+        setIsLockActive(true);
+        if (lockTimeoutRef.current) clearTimeout(lockTimeoutRef.current);
+        lockTimeoutRef.current = setTimeout(() => {
+            setIsLockActive(false);
+        }, 3000);
+
+        // 3. Debounced publish to avoid MQTT flooding while sliding
+        if (publishDebounceRef.current) clearTimeout(publishDebounceRef.current);
+        publishDebounceRef.current = setTimeout(() => {
+            handlePIDUpdate(nextPid);
+        }, 400); // 400ms debounce
+    };
+
     const handlePIDReset = async () => {
         setShowResetModal(false);
         setLoading(true);
         try {
-            // Optimistic update for immediate feedback
-            setKp(2.0);
-            setKi(0.5);
-            setKd(1.0);
+            // Optimistic reset
+            const defaultPid = { kp: 2.0, ki: 0.5, kd: 1.0 };
+            setLocalPid(defaultPid);
+            setIsLockActive(true);
 
             const topic = `chamber/${status?.device_id}/pid/set`;
             const message = JSON.stringify({ reset: true });
@@ -264,8 +296,8 @@ export function Settings({ status }: SettingsProps) {
                             <div className="pid-control-block">
                                 <SliderControl
                                     label="Proporzionale (Kp)"
-                                    value={kp}
-                                    onChange={setKp}
+                                    value={localPid.kp}
+                                    onChange={(val) => handleSliderChange('kp', val)}
                                     min={0}
                                     max={10}
                                     unit=""
@@ -281,8 +313,8 @@ export function Settings({ status }: SettingsProps) {
                             <div className="pid-control-block">
                                 <SliderControl
                                     label="Integrale (Ki)"
-                                    value={ki}
-                                    onChange={setKi}
+                                    value={localPid.ki}
+                                    onChange={(val) => handleSliderChange('ki', val)}
                                     min={0}
                                     max={5}
                                     unit=""
@@ -298,8 +330,8 @@ export function Settings({ status }: SettingsProps) {
                             <div className="pid-control-block">
                                 <SliderControl
                                     label="Derivativo (Kd)"
-                                    value={kd}
-                                    onChange={setKd}
+                                    value={localPid.kd}
+                                    onChange={(val) => handleSliderChange('kd', val)}
                                     min={0}
                                     max={5}
                                     unit=""
@@ -324,7 +356,7 @@ export function Settings({ status }: SettingsProps) {
                                 Ripristina Originali
                             </button>
                             <button
-                                onClick={handlePIDUpdate}
+                                onClick={() => handlePIDUpdate()}
                                 disabled={loading}
                                 className="btn btn-primary"
                                 style={{ flex: 2 }}

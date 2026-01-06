@@ -2,6 +2,7 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <Preferences.h>
+#include <rom/crc.h>
 
 ControlLogic::ControlLogic()
     : tempSetpoint(TEMP_SETPOINT_DEFAULT),
@@ -10,22 +11,15 @@ ControlLogic::ControlLogic()
       pidLastError(0.0f), pidLastTime(0), manualHeater(false),
       manualHumidifier(false), autotuneOverride(false),
       autotuneHeaterState(false), lastControlUpdate(0), programActive(false),
-      programName(""), programStartTime(0), programDurationSec(0) {}
+      programName(""), programStartTime(0), programDurationSec(0),
+      lastAppliedVersion(0), currentFwSeq(0), isPidDirty(false),
+      lastPidUpdateMillis(0) {}
 
 void ControlLogic::begin() {
   DEBUG_PRINTLN("Initializing Control Logic...");
 
-  // Load PID parameters from Preferences if available
-  Preferences prefs;
-  if (prefs.begin("pid_params", true)) {
-    if (prefs.isKey("Kp")) {
-      pidKp = prefs.getFloat("Kp", PID_KP);
-      pidKi = prefs.getFloat("Ki", PID_KI);
-      pidKd = prefs.getFloat("Kd", PID_KD);
-      DEBUG_PRINTLN("Loaded PID parameters from Preferences");
-    }
-    prefs.end();
-  }
+  // Load PID parameters with CRC32 validation
+  loadPIDParametersFromFlash();
 
   pidLastTime = millis();
 
@@ -34,7 +28,8 @@ void ControlLogic::begin() {
 
   DEBUG_PRINTF("Setpoints: Temp=%.1f°C, Humidity=%.1f%%\n", tempSetpoint,
                humiditySetpoint);
-  DEBUG_PRINTF("PID: Kp=%.2f, Ki=%.2f, Kd=%.2f\n", pidKp, pidKi, pidKd);
+  DEBUG_PRINTF("PID: Kp=%.2f, Ki=%.2f, Kd=%.2f (fw_seq=%u)\n", pidKp, pidKi,
+               pidKd, currentFwSeq);
 }
 
 void ControlLogic::setTemperatureSetpoint(float temp) {
@@ -100,6 +95,12 @@ void ControlLogic::update(float currentTemp, float currentHumidity,
         saveProgramState();
       }
     }
+  }
+
+  // Asynchronous PID persistence (debounced)
+  if (isPidDirty && (millis() - lastPidUpdateMillis > PID_SAVE_DEBOUNCE_MS)) {
+    savePIDParametersToFlash();
+    isPidDirty = false;
   }
 
   // Check for autotune override first
@@ -187,27 +188,141 @@ bool ControlLogic::computeHumidityControl(float current, float setpoint) {
   return (error > 0); // Default if in band
 }
 
-void ControlLogic::setPIDParameters(float kp, float ki, float kd) {
+// PID Validation
+bool ControlLogic::validatePID(float kp, float ki, float kd) {
+  // Check for NaN
+  if (isnan(kp) || isnan(ki) || isnan(kd)) {
+    DEBUG_PRINTLN("[PID] Validation failed: NaN detected");
+    return false;
+  }
+  // Check range 0-100
+  if (kp < 0 || kp > 100 || ki < 0 || ki > 100 || kd < 0 || kd > 100) {
+    DEBUG_PRINTLN("[PID] Validation failed: Out of range (0-100)");
+    return false;
+  }
+  return true;
+}
+
+// CRC32 Checksum Calculation
+uint32_t ControlLogic::calculatePIDChecksum(float kp, float ki, float kd) {
+  float params[3] = {kp, ki, kd};
+  // Using ESP32's built-in CRC32 function
+  return crc32_le(0, (uint8_t *)params, sizeof(params));
+}
+
+// Async PID Save to Flash
+void ControlLogic::savePIDParametersToFlash() {
+  static int retryCount = 0;
+  Preferences prefs;
+
+  if (prefs.begin("pid_params", false)) {
+    uint32_t crc = calculatePIDChecksum(pidKp, pidKi, pidKd);
+    prefs.putFloat("kp", pidKp);
+    prefs.putFloat("ki", pidKi);
+    prefs.putFloat("kd", pidKd);
+    prefs.putUInt("crc", crc);
+    prefs.putUInt("fw_seq", currentFwSeq);
+    prefs.end();
+
+    metrics.totalWrites++;
+    retryCount = 0;
+    DEBUG_PRINTF("[PID] Saved to Flash: Kp=%.2f, Ki=%.2f, Kd=%.2f (CRC=0x%08X, "
+                 "seq=%u)\n",
+                 pidKp, pidKi, pidKd, crc, currentFwSeq);
+  } else {
+    retryCount++;
+    metrics.failedWrites++;
+    DEBUG_PRINTF("[PID] Flash write failed (retry %d/3)\n", retryCount);
+
+    if (retryCount >= 3) {
+      DEBUG_PRINTLN("[PID] CRITICAL: Flash failure after 3 retries");
+      // Error will be published via MQTT by MqttManager
+      retryCount = 0;
+    }
+  }
+}
+
+// Load PID from Flash with CRC32 validation
+void ControlLogic::loadPIDParametersFromFlash() {
+  Preferences prefs;
+  if (prefs.begin("pid_params", true)) { // Read-only
+    float k[3];
+    k[0] = prefs.getFloat("kp", PID_KP);
+    k[1] = prefs.getFloat("ki", PID_KI);
+    k[2] = prefs.getFloat("kd", PID_KD);
+    uint32_t savedCrc = prefs.getUInt("crc", 0);
+    uint32_t seq = prefs.getUInt("fw_seq", 0);
+
+    uint32_t calculatedCrc = calculatePIDChecksum(k[0], k[1], k[2]);
+
+    if (savedCrc != 0 && calculatedCrc == savedCrc) {
+      // CRC match - data is valid
+      pidKp = k[0];
+      pidKi = k[1];
+      pidKd = k[2];
+      currentFwSeq = seq;
+      DEBUG_PRINTF("[PID] Loaded from Flash: Kp=%.2f, Ki=%.2f, Kd=%.2f (CRC "
+                   "OK, seq=%u)\n",
+                   pidKp, pidKi, pidKd, currentFwSeq);
+    } else {
+      // CRC mismatch or no CRC - use defaults
+      metrics.crcErrors++;
+      pidKp = PID_KP;
+      pidKi = PID_KI;
+      pidKd = PID_KD;
+      DEBUG_PRINTLN(
+          "[PID] Flash corrupted or empty - using defaults from Config.h");
+    }
+    prefs.end();
+  }
+}
+
+// Set PID Parameters with versioning
+void ControlLogic::setPIDParameters(float kp, float ki, float kd,
+                                    uint32_t version) {
+  // Validation
+  if (!validatePID(kp, ki, kd)) {
+    DEBUG_PRINTLN("[PID] setPIDParameters rejected: validation failed");
+    return;
+  }
+
+  // Version check: reject if older than last applied (unless version is 0 = no
+  // versioning)
+  if (version != 0 && version < lastAppliedVersion) {
+    DEBUG_PRINTF("[PID] Rejected obsolete version: %u < %u\n", version,
+                 lastAppliedVersion);
+    return;
+  }
+
+  // Apply to RAM immediately
   pidKp = kp;
   pidKi = ki;
   pidKd = kd;
+  lastAppliedVersion = version;
+  currentFwSeq++;
 
-  // Save to Preferences
-  Preferences prefs;
-  if (prefs.begin("pid_params", false)) {
-    prefs.putFloat("Kp", pidKp);
-    prefs.putFloat("Ki", pidKi);
-    prefs.putFloat("Kd", pidKd);
-    prefs.end();
-  }
+  // Mark as dirty for async save
+  isPidDirty = true;
+  lastPidUpdateMillis = millis();
 
   // Reset integral when parameters change
   pidIntegral = 0.0f;
 
-  DEBUG_PRINTF("PID updated: Kp=%.2f, Ki=%.2f, Kd=%.2f\n", pidKp, pidKi, pidKd);
+  DEBUG_PRINTF(
+      "[PID] Updated (RAM): Kp=%.2f, Ki=%.2f, Kd=%.2f (ver=%u, fw_seq=%u)\n",
+      pidKp, pidKi, pidKd, version, currentFwSeq);
 }
 
+// Get PID Parameters (original signature)
 void ControlLogic::getPIDParameters(float &kp, float &ki, float &kd) {
+  kp = pidKp;
+  ki = pidKi;
+  kd = pidKd;
+}
+
+// Get PID Parameters with version
+void ControlLogic::getPIDParameters(float &kp, float &ki, float &kd,
+                                    uint32_t &version) {
   kp = pidKp;
   ki = pidKi;
   kd = pidKd;

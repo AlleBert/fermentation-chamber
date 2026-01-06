@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useState, useRef, ReactNode } from 'react';
 import mqtt, { MqttClient } from 'mqtt';
 
 interface TelemetryData {
@@ -69,6 +69,9 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const [presets, setPresets] = useState<FermentationPreset[]>([]);
     const [isConfigured, setIsConfigured] = useState(false);
     const [logs, setLogs] = useState<any[]>([]);
+
+    // Version tracking for PID synchronization to prevent race conditions
+    const lastSentPidVersion = useRef<number>(0);
 
     useEffect(() => {
         // Check for saved credentials on mount
@@ -182,7 +185,19 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             } else if (topic.endsWith('/pid/status')) {
                 try {
                     const pidPayload = JSON.parse(payloadStr);
-                    setPidParams(pidPayload);
+
+                    // RECONCILIATION LOGIC:
+                    // 1. If 'boot' is true, firmware restarted - accept unconditionally as the new truth
+                    // 2. Otherwise, only accept if version is >= last sent version (ignores old out-of-order messages)
+                    if (pidPayload.boot || pidPayload.ver >= lastSentPidVersion.current) {
+                        setPidParams(pidPayload);
+                        // If it's a boot, we might want to reset our local version tracker to match
+                        if (pidPayload.boot) {
+                            lastSentPidVersion.current = pidPayload.ver || 0;
+                        }
+                    } else {
+                        console.log(`[MQTT] Dropped stale PID update: ${pidPayload.ver} < ${lastSentPidVersion.current}`);
+                    }
                 } catch (e) {
                     console.error('Failed to parse PID status', e);
                 }
@@ -214,13 +229,32 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     const publish = (topic: string, message: string) => {
         if (client && client.connected) {
+            let finalMessage = message;
+
+            // Automatically inject version timestamp for PID set commands
+            if (topic.endsWith('/pid/set')) {
+                try {
+                    const payload = JSON.parse(message);
+                    // Add version if not present
+                    if (!payload.ver) {
+                        payload.ver = Date.now();
+                    }
+                    // Track the exact version we are sending
+                    lastSentPidVersion.current = payload.ver;
+                    finalMessage = JSON.stringify(payload);
+                    console.log(`[MQTT OUTBOUND] PID SYNC ver=${payload.ver}`);
+                } catch (e) {
+                    console.error('[MQTT] Malformed PID set message', e);
+                }
+            }
+
             try {
-                const parsed = JSON.parse(message);
+                const parsed = JSON.parse(finalMessage);
                 console.log(`[MQTT OUTBOUND] Topic: ${topic}`, parsed);
             } catch (e) {
-                console.log(`[MQTT OUTBOUND] Topic: ${topic}`, message);
+                console.log(`[MQTT OUTBOUND] Topic: ${topic}`, finalMessage);
             }
-            client.publish(topic, message, { qos: 1 });
+            client.publish(topic, finalMessage, { qos: 1 });
         } else {
             console.warn('[MQTT OUTBOUND] Cannot publish: client not connected');
         }

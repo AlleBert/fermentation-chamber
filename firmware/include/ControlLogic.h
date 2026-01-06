@@ -33,9 +33,21 @@ public:
   void update(float currentTemp, float currentHumidity, bool &heaterOutput,
               bool &humidifierOutput);
 
-  // PID tuning
-  void setPIDParameters(float kp, float ki, float kd);
+  // PID tuning (with versioning support)
+  void setPIDParameters(float kp, float ki, float kd, uint32_t version = 0);
   void getPIDParameters(float &kp, float &ki, float &kd);
+  void getPIDParameters(float &kp, float &ki, float &kd, uint32_t &version);
+  uint32_t getFwSeq() const { return currentFwSeq; }
+
+  // PID Hardening and Monitoring
+  bool validatePID(float kp, float ki, float kd);
+  uint32_t calculatePIDChecksum(float kp, float ki, float kd);
+
+  struct Metrics {
+    uint32_t totalWrites = 0;
+    uint32_t failedWrites = 0;
+    uint32_t crcErrors = 0;
+  } metrics;
 
   // Manual control (only works in MANUAL mode)
   bool setManualHeater(bool state);
@@ -86,6 +98,13 @@ private:
   // PID parameters
   float pidKp, pidKi, pidKd;
 
+  // PID Versioning and Persistence
+  uint32_t lastAppliedVersion;
+  uint32_t currentFwSeq;
+  bool isPidDirty;
+  unsigned long lastPidUpdateMillis;
+  static const unsigned long PID_SAVE_DEBOUNCE_MS = 5000; // 5 seconds
+
   // PID state
   float pidIntegral;
   float pidLastError;
@@ -106,6 +125,10 @@ private:
   bool computeTemperatureControl(float current, float setpoint);
   bool computeHumidityControl(float current, float setpoint);
   float computePID(float current, float setpoint);
+
+  // PID Persistence (async)
+  void savePIDParametersToFlash();
+  void loadPIDParametersFromFlash();
 
   // Timing
   unsigned long lastControlUpdate;
