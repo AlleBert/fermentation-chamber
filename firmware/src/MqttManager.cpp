@@ -292,12 +292,16 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     if (doc.containsKey("reset") && doc["reset"] == true) {
       DEBUG_PRINTLN("[MQTT] Resetting Hum PI to defaults");
       _control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI, version);
+      _lastHKp = HUM_PI_KP;
+      _lastHKi = HUM_PI_KI;
       publishLog("success", "Control",
                  "Parametri PI Umidità ripristinati via MQTT");
     } else if (doc.containsKey("kp") && doc.containsKey("ki")) {
       float kp = doc["kp"];
       float ki = doc["ki"];
       _control->setHumidityPIParameters(kp, ki, version);
+      _lastHKp = kp; // Update cache immediately to prevent ghost update loop
+      _lastHKi = ki;
       publishLog("success", "Control",
                  "Parametri PI Umidità aggiornati via MQTT");
     }

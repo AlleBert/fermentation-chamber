@@ -14,7 +14,9 @@ ControlLogic::ControlLogic()
       autotuneHeaterState(false), lastControlUpdate(0), programActive(false),
       programName(""), programStartTime(0), programDurationSec(0),
       lastAppliedVersion(0), currentFwSeq(0), isPidDirty(false),
-      lastPidUpdateMillis(0) {}
+      lastPidUpdateMillis(0) {
+  humidityControl = new HumidityControl();
+}
 
 void ControlLogic::begin() {
   DEBUG_PRINTLN("Initializing Control Logic...");
@@ -336,6 +338,7 @@ void ControlLogic::getPIDParameters(float &kp, float &ki, float &kd) {
 // Humidity PI Interface
 void ControlLogic::setHumidityPIParameters(float kp, float ki,
                                            uint64_t version) {
+  currentFwSeq++; // Increment global sequence for unified versioning
   humidityControl->setPIParameters(kp, ki, version);
 }
 

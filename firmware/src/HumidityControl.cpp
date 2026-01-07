@@ -24,6 +24,15 @@ bool HumidityControl::update(float rawHumidity, float setpoint, bool &output) {
   float dt = (float)(now - _lastUpdateTime) / 1000.0f;
   _lastUpdateTime = now;
 
+  // Input Sanitization / Firewall
+  if (isnan(rawHumidity) || rawHumidity < 0.0f || rawHumidity > 100.0f) {
+    DEBUG_PRINTLN("[HUM] Error: Invalid sensor reading, forcing OFF safely.");
+    _currentDutyCycle = 0.0f;
+    _integral = 0.0f; // Reset integral to prevent windup during sensor outage
+    output = false;   // Fail-safe state
+    return false;
+  }
+
   if (isAutotuneRunning()) {
     handleAutotune(filteredRH);
     // In autotune, handleAutotune sets _currentDutyCycle
@@ -152,7 +161,7 @@ void HumidityControl::setPIParameters(float kp, float ki, uint64_t version) {
   _kp = kp;
   _ki = ki;
   _currentVersion = version;
-  _integral = 0.0f;
+  _integral = 0.0f; // Reset integral to prevent windup on parameter change
   saveParams();
 }
 
@@ -169,19 +178,34 @@ uint32_t HumidityControl::calculateChecksum(float kp, float ki) {
 
 void HumidityControl::saveParams() {
   Preferences prefs;
-  if (prefs.begin("hum_params", false)) {
-    prefs.putFloat("kp", _kp);
-    prefs.putFloat("ki", _ki);
-    prefs.putUInt("crc", calculateChecksum(_kp, _ki));
-    prefs.putULong64("ver", _currentVersion);
-    prefs.end();
-    DEBUG_PRINTF("[HUM] Params saved: Kp=%.2f, Ki=%.2f\n", _kp, _ki);
+  if (!prefs.begin("hum_params", false)) {
+    DEBUG_PRINTLN("[HUM] NVS Error: Could not open preferences for writing!");
+    return;
   }
+
+  // existing put logic follows...
+  prefs.putFloat("kp", _kp);
+  prefs.putFloat("ki", _ki);
+  prefs.putUInt("crc", calculateChecksum(_kp, _ki));
+  prefs.putULong64("ver", _currentVersion);
+  prefs.end();
+  DEBUG_PRINTF("[HUM] Params saved: Kp=%.2f, Ki=%.2f\n", _kp, _ki);
 }
 
 void HumidityControl::loadParams() {
   Preferences prefs;
-  if (prefs.begin("hum_params", true)) {
+  // Defensive NVS: If begin() fails (e.g. partition error), strict fallback to
+  // defaults
+  if (!prefs.begin("hum_params", true)) {
+    DEBUG_PRINTLN(
+        "[HUM] NVS Error: Could not open preferences! Using defaults.");
+    _kp = HUM_PI_KP;
+    _ki = HUM_PI_KI;
+    return;
+  }
+
+  if (true) { // scoping block to match previous logic structure if needed, or
+              // just proceed
     float k[2];
     k[0] = prefs.getFloat("kp", HUM_PI_KP);
     k[1] = prefs.getFloat("ki", HUM_PI_KI);
@@ -191,6 +215,9 @@ void HumidityControl::loadParams() {
     if (savedCrc != 0 && calculateChecksum(k[0], k[1]) == savedCrc) {
       _kp = k[0];
       _ki = k[1];
+      // _currentVersion = prefs.getULong64("ver", 0); // DISABLED: Start with 0
+      // (RAM logic)
+      _currentVersion = 0;
       DEBUG_PRINTF("[HUM] Params loaded (CRC OK): Kp=%.2f, Ki=%.2f\n", _kp,
                    _ki);
     } else {
