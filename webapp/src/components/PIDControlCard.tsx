@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { SliderControl } from './SliderControl';
-import { TriangleAlert, Zap, Flame, Droplets } from 'lucide-react';
+import { TriangleAlert, Zap, Flame, Droplets, RotateCcw } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useMqtt } from '../context/MqttContext';
 import { useToast } from '../context/ToastContext';
@@ -506,26 +506,39 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
             )}
 
             {/* MODALS */}
+            {/* MODALS */}
             {showResetModal && (
-                <div className="modal-overlay">
-                    <div className="modal-content animate-scale-up" style={{ maxWidth: '400px', textAlign: 'center' }}>
-                        <h3 style={{ marginBottom: '16px' }}>Ripristina PID Termico?</h3>
-                        <p style={{ marginBottom: '24px', color: '#666' }}>Torna ai default (Kp: 2.0, Ki: 0.5, Kd: 1.0)</p>
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                            <button className="btn btn-secondary flex-1" onClick={() => setShowResetModal(false)}>Annulla</button>
-                            <button className="btn btn-primary flex-1 bg-red-500 border-red-500" onClick={() => handleReset('temp')}>Ripristina</button>
+                <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0, 0, 0, 0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, backdropFilter: 'blur(4px)' }}>
+                    <div className="animate-scale-up" style={{ backgroundColor: 'white', borderRadius: 'var(--radius-xl)', padding: 'var(--space-8)', maxWidth: '400px', width: '90%', textAlign: 'center', boxShadow: 'var(--shadow-lg)' }}>
+                        <div style={{ width: '60px', height: '60px', borderRadius: '50%', backgroundColor: '#fee2e2', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto var(--space-4)' }}>
+                            <RotateCcw size={30} style={{ color: 'var(--color-error)' }} />
+                        </div>
+                        <h3 style={{ margin: '0 0 var(--space-2)', fontSize: 'var(--font-size-xl)' }}>Ripristina PID Termico?</h3>
+                        <p style={{ margin: '0 0 var(--space-8)', color: 'var(--color-gray-500)', fontSize: 'var(--font-size-base)' }}>
+                            Sei sicuro di voler ripristinare i valori predefiniti?
+                            <br /><strong style={{ color: 'var(--color-gray-900)' }}>(Kp: 2.0, Ki: 0.5, Kd: 1.0)</strong>
+                        </p>
+                        <div style={{ display: 'flex', gap: 'var(--space-4)', justifyContent: 'center' }}>
+                            <button onClick={() => setShowResetModal(false)} className="btn btn-secondary" style={{ padding: 'var(--space-3) var(--space-6)', borderRadius: 'var(--radius-lg)', flex: 1 }}>Annulla</button>
+                            <button onClick={() => handleReset('temp')} className="btn btn-primary" style={{ padding: 'var(--space-3) var(--space-6)', borderRadius: 'var(--radius-lg)', backgroundColor: 'var(--color-error)', borderColor: 'var(--color-error)', flex: 1 }}>Ripristina</button>
                         </div>
                     </div>
                 </div>
             )}
             {showHumResetModal && (
-                <div className="modal-overlay">
-                    <div className="modal-content animate-scale-up" style={{ maxWidth: '400px', textAlign: 'center' }}>
-                        <h3 style={{ marginBottom: '16px' }}>Ripristina PI Umidità?</h3>
-                        <p style={{ marginBottom: '24px', color: '#666' }}>Torna ai default (Kp: 5.0, Ki: 0.1)</p>
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                            <button className="btn btn-secondary flex-1" onClick={() => setShowHumResetModal(false)}>Annulla</button>
-                            <button className="btn btn-primary flex-1 bg-red-500 border-red-500" onClick={() => handleReset('hum')}>Ripristina</button>
+                <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0, 0, 0, 0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, backdropFilter: 'blur(4px)' }}>
+                    <div className="animate-scale-up" style={{ backgroundColor: 'white', borderRadius: 'var(--radius-xl)', padding: 'var(--space-8)', maxWidth: '400px', width: '90%', textAlign: 'center', boxShadow: 'var(--shadow-lg)' }}>
+                        <div style={{ width: '60px', height: '60px', borderRadius: '50%', backgroundColor: '#fee2e2', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto var(--space-4)' }}>
+                            <RotateCcw size={30} style={{ color: 'var(--color-error)' }} />
+                        </div>
+                        <h3 style={{ margin: '0 0 var(--space-2)', fontSize: 'var(--font-size-xl)' }}>Ripristina PI Umidità?</h3>
+                        <p style={{ margin: '0 0 var(--space-8)', color: 'var(--color-gray-500)', fontSize: 'var(--font-size-base)' }}>
+                            Sei sicuro di voler ripristinare i valori predefiniti?
+                            <br /><strong style={{ color: 'var(--color-gray-900)' }}>(Kp: 5.0, Ki: 0.1)</strong>
+                        </p>
+                        <div style={{ display: 'flex', gap: 'var(--space-4)', justifyContent: 'center' }}>
+                            <button onClick={() => setShowHumResetModal(false)} className="btn btn-secondary" style={{ padding: 'var(--space-3) var(--space-6)', borderRadius: 'var(--radius-lg)', flex: 1 }}>Annulla</button>
+                            <button onClick={() => handleReset('hum')} className="btn btn-primary" style={{ padding: 'var(--space-3) var(--space-6)', borderRadius: 'var(--radius-lg)', backgroundColor: 'var(--color-error)', borderColor: 'var(--color-error)', flex: 1 }}>Ripristina</button>
                         </div>
                     </div>
                 </div>
