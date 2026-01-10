@@ -207,6 +207,25 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
         }
     };
 
+    const handleCancelAutotune = async (type: 'temp' | 'hum') => {
+        setLoading(true);
+        try {
+            if (type === 'hum') {
+                await apiClient.abortHumidityAutotune();
+                setHumAutotuneRunning(false);
+            } else {
+                await apiClient.abortAutotune();
+                setAutotuneRunning(false);
+            }
+            showToast('Calibrazione interrotta', 'info');
+        } catch (error) {
+            console.error('Failed to cancel autotune', error);
+            showToast('Errore interruzione', 'error');
+        } finally {
+            setLoading(false);
+        }
+    };
+
 
     return (
         <div className="settings-section" style={{ minHeight: '600px' }}>
@@ -362,7 +381,16 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
 
                         {autotuneRunning && (
                             <div className="status-box running" style={{ marginBottom: '16px' }}>
-                                <strong>Stato: {autotuneState} ({autotuneProgress}%)</strong>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <strong>Stato: {autotuneState} ({autotuneProgress}%)</strong>
+                                    <button
+                                        onClick={() => handleCancelAutotune('temp')}
+                                        className="btn btn-sm"
+                                        style={{ backgroundColor: 'var(--color-error)', color: 'white', padding: '2px 8px', fontSize: '12px' }}
+                                    >
+                                        Annulla
+                                    </button>
+                                </div>
                                 <div className="progress-bar-bg" style={{ marginTop: '8px' }}>
                                     <div className="progress-bar-fill" style={{ width: `${autotuneProgress}%` }}></div>
                                 </div>
@@ -476,7 +504,16 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
 
                         {humAutotuneRunning && (
                             <div className="status-box running" style={{ marginBottom: '16px' }}>
-                                <strong>Stato: {humAutotuneState} ({humAutotuneProgress}%)</strong>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <strong>Stato: {humAutotuneState} ({humAutotuneProgress}%)</strong>
+                                    <button
+                                        onClick={() => handleCancelAutotune('hum')}
+                                        className="btn btn-sm"
+                                        style={{ backgroundColor: 'var(--color-error)', color: 'white', padding: '2px 8px', fontSize: '12px' }}
+                                    >
+                                        Annulla
+                                    </button>
+                                </div>
                                 <div className="progress-bar-bg" style={{ marginTop: '8px' }}>
                                     <div className="progress-bar-fill" style={{ width: `${humAutotuneProgress}%` }}></div>
                                 </div>

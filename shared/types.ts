@@ -52,6 +52,11 @@ export interface SystemStatus {
         name: string;
         remaining: number;
     };
+    autotune?: {
+        running: boolean;
+        type: 'thermal' | 'humidity' | 'none';
+        progress: number;
+    };
 }
 
 export interface SetpointsRequest {

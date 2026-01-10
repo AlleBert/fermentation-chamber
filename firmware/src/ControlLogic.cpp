@@ -39,6 +39,13 @@ void ControlLogic::begin() {
 }
 
 void ControlLogic::setTemperatureSetpoint(float temp) {
+  // SECURITY GATE: Prevent changes during autotune
+  if (autotuneOverride ||
+      (humidityControl && humidityControl->isAutotuneRunning())) {
+    DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
+    return;
+  }
+
   // Allow 0.0 as a special "OFF" value, otherwise clamp to safety range
   if (temp < 0.1f) {
     tempSetpoint = 0.0f;
@@ -52,6 +59,13 @@ void ControlLogic::setTemperatureSetpoint(float temp) {
 }
 
 void ControlLogic::setHumiditySetpoint(float humidity) {
+  // SECURITY GATE: Prevent changes during autotune
+  if (autotuneOverride ||
+      (humidityControl && humidityControl->isAutotuneRunning())) {
+    DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
+    return;
+  }
+
   // Allow 0.0 as a special "OFF" value, otherwise clamp to safety range
   if (humidity < 0.1f) {
     humiditySetpoint = 0.0f;
@@ -65,6 +79,13 @@ float ControlLogic::getTemperatureSetpoint() { return tempSetpoint; }
 float ControlLogic::getHumiditySetpoint() { return humiditySetpoint; }
 
 void ControlLogic::setMode(ControlMode newMode) {
+  // SECURITY GATE: Prevent changes during autotune
+  if (autotuneOverride ||
+      (humidityControl && humidityControl->isAutotuneRunning())) {
+    DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
+    return;
+  }
+
   if (mode != newMode) {
     mode = newMode;
     DEBUG_PRINTF("Control mode: %s\n", mode == MODE_AUTO ? "AUTO" : "MANUAL");
@@ -395,6 +416,13 @@ void ControlLogic::getPIDParameters(float &kp, float &ki, float &kd,
 }
 
 bool ControlLogic::setManualHeater(bool state) {
+  // SECURITY GATE
+  if (autotuneOverride ||
+      (humidityControl && humidityControl->isAutotuneRunning())) {
+    DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
+    return false;
+  }
+
   if (mode != MODE_MANUAL) {
     return false;
   }
@@ -403,6 +431,13 @@ bool ControlLogic::setManualHeater(bool state) {
 }
 
 bool ControlLogic::setManualHumidifier(bool state) {
+  // SECURITY GATE
+  if (autotuneOverride ||
+      (humidityControl && humidityControl->isAutotuneRunning())) {
+    DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
+    return false;
+  }
+
   if (mode != MODE_MANUAL) {
     return false;
   }
@@ -417,6 +452,13 @@ void ControlLogic::setAutotuneOverride(bool enable, bool heaterState) {
 
 void ControlLogic::startProgram(const String &name, float temp, float humidity,
                                 uint32_t durationMinutes) {
+  // SECURITY GATE
+  if (autotuneOverride ||
+      (humidityControl && humidityControl->isAutotuneRunning())) {
+    DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
+    return;
+  }
+
   DEBUG_PRINTLN("--- DEBUG: startProgram called ---");
   programName = name;
   programDurationSec = durationMinutes * 60;

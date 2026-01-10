@@ -76,6 +76,22 @@ String APIHandler::getStatusJson(NetworkManager *network) {
     errors.add("Sensor malfunction");
   }
 
+  // Autotune Status
+  JsonObject at = doc.createNestedObject("autotune");
+  if (control->isHumidityAutotuneRunning()) {
+    at["running"] = true;
+    at["type"] = "humidity";
+    at["progress"] = 50; // Simplified progress for humidity
+  } else if (autotune.isRunning()) {
+    at["running"] = true;
+    at["type"] = "thermal";
+    at["progress"] = autotune.getProgress();
+  } else {
+    at["running"] = false;
+    at["type"] = "none";
+    at["progress"] = 0;
+  }
+
   String response;
   serializeJson(doc, response);
   return response;

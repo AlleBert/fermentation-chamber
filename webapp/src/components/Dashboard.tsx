@@ -41,6 +41,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     // Logic: Derive active program from status
     const activeProgram = status?.active_program?.active ? status.active_program : null;
     const timeRemaining = status?.active_program?.remaining ?? 0;
+    const autotuneActive = status?.autotune?.running ?? false;
 
 
     // Update local state when status becomes available
@@ -163,6 +164,23 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
             onUpdate();
         } catch (error) {
             console.error('Failed to stop program', error);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleCancelAutotune = async () => {
+        if (!status?.autotune?.running) return;
+        setLoading(true);
+        try {
+            if (status.autotune.type === 'humidity') {
+                await apiClient.abortHumidityAutotune();
+            } else {
+                await apiClient.abortAutotune();
+            }
+            onUpdate();
+        } catch (error) {
+            console.error('Failed to cancel autotune', error);
         } finally {
             setLoading(false);
         }
@@ -304,6 +322,58 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                     </div>
                 )}
 
+                {/* Autotune Banner */}
+                {autotuneActive && (
+                    <div className="glass" style={{
+                        padding: 'var(--space-3) var(--space-4)',
+                        borderRadius: 'var(--radius-lg)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        borderLeft: '4px solid var(--color-warning)',
+                        marginBottom: 'var(--space-1)'
+                    }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                            <div style={{
+                                width: '32px',
+                                height: '32px',
+                                borderRadius: '50%',
+                                backgroundColor: 'var(--color-warning-light)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center'
+                            }}>
+                                <AlertTriangle size={16} style={{ color: 'var(--color-warning)' }} />
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-gray-500)', textTransform: 'uppercase', letterSpacing: '0.05em', lineHeight: 1 }}>Calibrazione</div>
+                                <div style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-gray-900)' }}>
+                                    {status?.autotune?.type === 'humidity' ? 'Controllo Umidità' : 'Controllo Termico'} in corso ({status?.autotune?.progress}%)
+                                </div>
+                            </div>
+                        </div>
+                        <button
+                            onClick={handleCancelAutotune}
+                            className="btn btn-sm"
+                            style={{
+                                backgroundColor: 'var(--color-error)',
+                                color: 'white',
+                                padding: 'var(--space-2) var(--space-4)',
+                                borderRadius: 'var(--radius-md)',
+                                fontSize: 'var(--font-size-xs)',
+                                fontWeight: 700,
+                                border: 'none',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 'var(--space-2)'
+                            }}
+                        >
+                            <X size={14} />
+                            Stop
+                        </button>
+                    </div>
+                )}
+
                 {/* Temperature Card */}
                 <div className={`card control-card ${status?.heater ? 'heating' : ''}`}>
                     <div className="card-header-toggle">
@@ -319,8 +389,8 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
 
                     <div className="card-body" style={{
                         transition: 'opacity 0.3s ease',
-                        opacity: tempEnabled ? 1 : 0.5,
-                        pointerEvents: tempEnabled ? 'auto' : 'none'
+                        opacity: (tempEnabled && !autotuneActive) ? 1 : 0.5,
+                        pointerEvents: (tempEnabled && !autotuneActive) ? 'auto' : 'none'
                     }}>
                         <SliderControl
                             label={tempEnabled && (status?.setpoints?.temperature ?? 0) > 0 ? `Target: ${tempTarget.toFixed(1)}°C` : 'Target: --'}
@@ -369,8 +439,8 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
 
                     <div className="card-body" style={{
                         transition: 'opacity 0.3s ease',
-                        opacity: humEnabled ? 1 : 0.5,
-                        pointerEvents: humEnabled ? 'auto' : 'none'
+                        opacity: (humEnabled && !autotuneActive) ? 1 : 0.5,
+                        pointerEvents: (humEnabled && !autotuneActive) ? 'auto' : 'none'
                     }}>
                         <SliderControl
                             label={humEnabled && (status?.setpoints?.humidity ?? 0) > 0 ? `Target: ${humTarget}%` : 'Target: --'}
@@ -407,17 +477,19 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
             </div>
 
             {/* Errors Display */}
-            {status?.errors && status.errors.length > 0 && (
-                <div className="error-banner">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                        <AlertTriangle size={20} color="var(--color-error)" />
-                        <h4 style={{ margin: 0 }}>Avvisi</h4>
+            {
+                status?.errors && status.errors.length > 0 && (
+                    <div className="error-banner">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                            <AlertTriangle size={20} color="var(--color-error)" />
+                            <h4 style={{ margin: 0 }}>Avvisi</h4>
+                        </div>
+                        {status.errors.map((error, idx) => (
+                            <div key={idx}>{error}</div>
+                        ))}
                     </div>
-                    {status.errors.map((error, idx) => (
-                        <div key={idx}>{error}</div>
-                    ))}
-                </div>
-            )}
-        </div>
+                )
+            }
+        </div >
     );
 }
