@@ -1,8 +1,11 @@
 #include "MqttManager.h"
 #include "APIHandler.h"
 #include "DisplayManager.h"
+#include "PIDAutotune.h"
 
+extern PIDAutotune autotune;
 extern DisplayManager display;
+
 #include "ControlLogic.h"
 #include "HardwareManager.h"
 #include "HumidityControl.h"
@@ -144,10 +147,12 @@ boolean MqttManager::reconnect() {
     String pidSetTopic = String("chamber/") + DEVICE_ID + "/pid/set";
     String humPidSetTopic =
         String("chamber/") + DEVICE_ID + "/pid/humidity/set";
+    String autotuneSetTopic = String("chamber/") + DEVICE_ID + "/autotune/set";
     _mqttClient.subscribe(setTopic.c_str());
     _mqttClient.subscribe(presetSetTopic.c_str());
     _mqttClient.subscribe(pidSetTopic.c_str());
     _mqttClient.subscribe(humPidSetTopic.c_str());
+    _mqttClient.subscribe(autotuneSetTopic.c_str());
 
     publishLog("success", "MQTT", "Connesso al Broker");
     publishPresets();
@@ -307,6 +312,35 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     }
     publishPIDStatus(version, "status");
   }
+
+  // 5. AUTOTUNE CONTROL (Only from .../autotune/set)
+  bool isAutotuneSet = sTopic.endsWith("/autotune/set");
+  if (isAutotuneSet) {
+    DEBUG_PRINTLN("[MQTT] Target: Autotune Control");
+    String action = doc["action"] | "";
+    String type = doc["type"] | "temp"; // default to temp
+    String msg;
+
+    if (action == "start") {
+      if (type == "temp") {
+        _api->handleAutotuneStart(msg);
+        publishLog("info", "Autotune", "Calibrazione Termica avviata via MQTT");
+      } else if (type == "hum") {
+        _api->handleHumidityAutotuneStart(msg);
+        publishLog("info", "Autotune", "Calibrazione Umidità avviata via MQTT");
+      }
+    } else if (action == "abort") {
+      if (type == "temp") {
+        _api->handleAutotuneAbort(msg);
+        publishLog("info", "Autotune",
+                   "Calibrazione Termica interrotta via MQTT");
+      } else if (type == "hum") {
+        _api->handleHumidityAutotuneAbort(msg);
+        publishLog("info", "Autotune",
+                   "Calibrazione Umidità interrotta via MQTT");
+      }
+    }
+  }
 }
 
 void MqttManager::publishPresets() {
@@ -430,6 +464,26 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     DEBUG_PRINTF(
         "--- DEBUG: MQTT status publishing. programActive: %d, name: %s ---\n",
         isActive, isActive ? _control->getProgramName().c_str() : "N/A");
+
+    // Autotune Status Integration
+    JsonObject atStatus = doc.createNestedObject("autotune");
+    bool humRunning = _control->isHumidityAutotuneRunning();
+    bool thermalRunning = autotune.isRunning();
+
+    atStatus["running"] = humRunning || thermalRunning;
+    atStatus["type"] =
+        humRunning ? "humidity" : (thermalRunning ? "thermal" : "none");
+
+    if (thermalRunning) {
+      atStatus["state"] = autotune.getStateString();
+      atStatus["progress"] = autotune.getProgress();
+    } else if (humRunning) {
+      atStatus["state"] = String((int)_control->getHumidityAutotuneState());
+      atStatus["progress"] = 50; // Match APIHandler behavior
+    } else {
+      atStatus["state"] = "Idle";
+      atStatus["progress"] = 0;
+    }
 
     String buffer;
     serializeJson(doc, buffer);

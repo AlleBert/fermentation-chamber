@@ -55,6 +55,7 @@ export interface SystemStatus {
     autotune?: {
         running: boolean;
         type: 'thermal' | 'humidity' | 'none';
+        state: string;
         progress: number;
     };
 }

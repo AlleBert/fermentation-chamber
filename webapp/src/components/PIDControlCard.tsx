@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { SliderControl } from './SliderControl';
 import { TriangleAlert, Zap, Flame, Droplets, RotateCcw } from 'lucide-react';
-import { apiClient } from '../api/client';
 import { useMqtt } from '../context/MqttContext';
 import { useToast } from '../context/ToastContext';
 import { logger } from '../utils/logger';
@@ -13,7 +12,7 @@ interface PIDControlCardProps {
 
 export function PIDControlCard({ status }: PIDControlCardProps) {
     const { showToast } = useToast();
-    const { publish, pidParams } = useMqtt();
+    const { publish, pidParams, telemetry } = useMqtt();
     const [activeTab, setActiveTab] = useState<'temp' | 'hum'>('temp');
     const [loading, setLoading] = useState(false);
 
@@ -36,12 +35,10 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
     const [autotuneRunning, setAutotuneRunning] = useState(false);
     const [autotuneState, setAutotuneState] = useState('Idle');
     const [autotuneProgress, setAutotuneProgress] = useState(0);
-    const [autotuneResults, setAutotuneResults] = useState<any>(null);
 
     const [humAutotuneRunning, setHumAutotuneRunning] = useState(false);
-    const [humAutotuneState, setHumAutotuneState] = useState(0);
+    const [humAutotuneState, setHumAutotuneState] = useState('0');
     const [humAutotuneProgress, setHumAutotuneProgress] = useState(0);
-    const [humAutotuneResults, setHumAutotuneResults] = useState<any>(null);
 
     // --- LOCKING & SYNC ---
     const [isLockActive, setIsLockActive] = useState(false);
@@ -77,46 +74,21 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
         }
     }, [pidParams?.ver, showToast]);
 
-    // 3. Autotune Pollers
-    // Thermal
+    // 3. Autotune Sync from MQTT Telemetry
     useEffect(() => {
-        if (!autotuneRunning) return;
-        const interval = setInterval(async () => {
-            try {
-                const response = await apiClient.instance.get('/api/autotune/status');
-                setAutotuneState(response.data.state);
-                setAutotuneProgress(response.data.progress);
-                setAutotuneRunning(response.data.running);
-                if (!response.data.running && response.data.progress === 100) {
-                    const res = await apiClient.instance.get('/api/autotune/results');
-                    setAutotuneResults(res.data);
-                }
-            } catch (error) {
-                console.error('Autotune poll error', error);
+        const at = telemetry?.autotune;
+        if (at) {
+            if (at.type === 'thermal') {
+                setAutotuneRunning(at.running);
+                setAutotuneState(at.state);
+                setAutotuneProgress(at.progress);
+            } else if (at.type === 'humidity') {
+                setHumAutotuneRunning(at.running);
+                setHumAutotuneState(at.state);
+                setHumAutotuneProgress(at.progress);
             }
-        }, 3000);
-        return () => clearInterval(interval);
-    }, [autotuneRunning]);
-
-    // Humidity
-    useEffect(() => {
-        if (!humAutotuneRunning) return;
-        const interval = setInterval(async () => {
-            try {
-                const response = await apiClient.instance.get('/api/autotune/humidity/status');
-                setHumAutotuneState(response.data.state);
-                setHumAutotuneProgress(response.data.progress);
-                setHumAutotuneRunning(response.data.running);
-                if (!response.data.running && response.data.progress === 100) {
-                    const res = await apiClient.instance.get('/api/autotune/humidity/results');
-                    setHumAutotuneResults(res.data);
-                }
-            } catch (error) {
-                console.error('Hum Autotune poll error', error);
-            }
-        }, 2000);
-        return () => clearInterval(interval);
-    }, [humAutotuneRunning]);
+        }
+    }, [telemetry?.autotune]);
 
 
     // --- HANDLERS ---
@@ -193,34 +165,35 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
 
     const handleAutotuneStart = async (type: 'temp' | 'hum') => {
         try {
-            const endpoint = type === 'temp' ? '/api/autotune/start' : '/api/autotune/humidity/start';
-            const res = await apiClient.instance.post(endpoint, {}); // Empty body for default setpoint
-            if (res.data.success) {
-                if (type === 'temp') setAutotuneRunning(true);
-                else setHumAutotuneRunning(true);
-                showToast('Calibrazione avviata', 'success');
-            } else {
-                showToast(res.data.message || 'Errore avvio', 'error');
-            }
+            const topic = `chamber/${status?.device_id}/autotune/set`;
+            const payload = {
+                action: 'start',
+                type: type === 'temp' ? 'thermal' : 'humidity'
+            };
+            publish(topic, JSON.stringify(payload));
+            showToast('Richiesta avvio calibrazione inviata', 'info');
+
+            // Anticipiamo lo stato localmente per UI reattiva
+            if (type === 'temp') setAutotuneRunning(true);
+            else setHumAutotuneRunning(true);
         } catch (e) {
-            showToast('Errore API', 'error');
+            showToast('Errore invio comando', 'error');
         }
     };
 
     const handleCancelAutotune = async (type: 'temp' | 'hum') => {
         setLoading(true);
         try {
-            if (type === 'hum') {
-                await apiClient.abortHumidityAutotune();
-                setHumAutotuneRunning(false);
-            } else {
-                await apiClient.abortAutotune();
-                setAutotuneRunning(false);
-            }
-            showToast('Calibrazione interrotta', 'info');
+            const topic = `chamber/${status?.device_id}/autotune/set`;
+            const payload = {
+                action: 'abort',
+                type: type === 'temp' ? 'thermal' : 'humidity'
+            };
+            publish(topic, JSON.stringify(payload));
+            showToast('Richiesta interruzione inviata', 'info');
         } catch (error) {
             console.error('Failed to cancel autotune', error);
-            showToast('Errore interruzione', 'error');
+            showToast('Errore invio comando', 'error');
         } finally {
             setLoading(false);
         }
@@ -397,15 +370,6 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
                             </div>
                         )}
 
-                        {autotuneResults && (
-                            <div className={`status-box ${autotuneResults.success ? 'success' : 'error'}`} style={{ marginBottom: '16px' }}>
-                                {autotuneResults.success ? (
-                                    <span>Successo! Kp: {autotuneResults.kp.toFixed(2)}, Ki: {autotuneResults.ki.toFixed(2)}, Kd: {autotuneResults.kd.toFixed(2)}</span>
-                                ) : (
-                                    <span>Errore: {autotuneResults.error}</span>
-                                )}
-                            </div>
-                        )}
 
                         <button
                             className="btn btn-primary"
@@ -520,15 +484,6 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
                             </div>
                         )}
 
-                        {humAutotuneResults && (
-                            <div className={`status-box ${humAutotuneResults.success ? 'success' : 'error'}`} style={{ marginBottom: '16px' }}>
-                                {humAutotuneResults.success ? (
-                                    <span>Successo! Kp: {humAutotuneResults.kp.toFixed(2)}, Ki: {humAutotuneResults.ki.toFixed(2)}</span>
-                                ) : (
-                                    <span>Errore: {humAutotuneResults.error}</span>
-                                )}
-                            </div>
-                        )}
 
                         <button
                             className="btn btn-primary"
