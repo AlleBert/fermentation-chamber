@@ -322,19 +322,19 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     String msg;
 
     if (action == "start") {
-      if (type == "temp") {
+      if (type == "thermal" || type == "temp") {
         _api->handleAutotuneStart(msg);
         publishLog("info", "Autotune", "Calibrazione Termica avviata via MQTT");
-      } else if (type == "hum") {
+      } else if (type == "humidity" || type == "hum") {
         _api->handleHumidityAutotuneStart(msg);
         publishLog("info", "Autotune", "Calibrazione Umidità avviata via MQTT");
       }
     } else if (action == "abort") {
-      if (type == "temp") {
+      if (type == "thermal" || type == "temp") {
         _api->handleAutotuneAbort(msg);
         publishLog("info", "Autotune",
                    "Calibrazione Termica interrotta via MQTT");
-      } else if (type == "hum") {
+      } else if (type == "humidity" || type == "hum") {
         _api->handleHumidityAutotuneAbort(msg);
         publishLog("info", "Autotune",
                    "Calibrazione Umidità interrotta via MQTT");
