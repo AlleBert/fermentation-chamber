@@ -173,12 +173,12 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
         if (!status?.autotune?.running) return;
         setLoading(true);
         try {
-            if (status.autotune.type === 'humidity') {
-                await apiClient.abortHumidityAutotune();
-            } else {
-                await apiClient.abortAutotune();
-            }
-            onUpdate();
+            const topic = `chamber/${deviceId}/autotune/set`;
+            const payload = {
+                action: 'abort',
+                type: status.autotune.type === 'humidity' ? 'humidity' : 'thermal'
+            };
+            publish(topic, JSON.stringify(payload));
         } catch (error) {
             console.error('Failed to cancel autotune', error);
         } finally {

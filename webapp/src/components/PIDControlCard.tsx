@@ -78,14 +78,24 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
     useEffect(() => {
         const at = telemetry?.autotune;
         if (at) {
+            // Se non sta correndo, resettiamo entrambi i flag locali
+            if (!at.running) {
+                setAutotuneRunning(false);
+                setHumAutotuneRunning(false);
+                return;
+            }
+
+            // Se sta correndo, aggiorniamo solo quello del tipo corrispondente
             if (at.type === 'thermal') {
-                setAutotuneRunning(at.running);
+                setAutotuneRunning(true);
                 setAutotuneState(at.state);
                 setAutotuneProgress(at.progress);
+                setHumAutotuneRunning(false); // Sicurezza: uno esclude l'altro
             } else if (at.type === 'humidity') {
-                setHumAutotuneRunning(at.running);
+                setHumAutotuneRunning(true);
                 setHumAutotuneState(at.state);
                 setHumAutotuneProgress(at.progress);
+                setAutotuneRunning(false); // Sicurezza
             }
         }
     }, [telemetry?.autotune]);
@@ -191,6 +201,10 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
             };
             publish(topic, JSON.stringify(payload));
             showToast('Richiesta interruzione inviata', 'info');
+
+            // Reset ottimistico immediato per UI fluida
+            if (type === 'temp') setAutotuneRunning(false);
+            else setHumAutotuneRunning(false);
         } catch (error) {
             console.error('Failed to cancel autotune', error);
             showToast('Errore invio comando', 'error');

@@ -82,16 +82,6 @@ class ApiClient {
         return response.data;
     }
 
-    // Autotune
-    async abortAutotune(): Promise<ApiResponse> {
-        const response = await this.instance.post<ApiResponse>('/api/autotune/abort');
-        return response.data;
-    }
-
-    async abortHumidityAutotune(): Promise<ApiResponse> {
-        const response = await this.instance.post<ApiResponse>('/api/autotune/humidity/abort');
-        return response.data;
-    }
 }
 
 export const apiClient = new ApiClient();

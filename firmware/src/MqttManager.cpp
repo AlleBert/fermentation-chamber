@@ -185,17 +185,27 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
                length);
 
   // --- ROBUST ROUTING ---
-  // Using endsWith is safer against leading slashes or varying base topics
-  bool isPresetSet = sTopic.endsWith("/preset/set");
-  bool isManualSet = sTopic.endsWith("/set") && !isPresetSet;
+  String base = String("chamber/") + DEVICE_ID;
+  bool isControlSet = (sTopic == base + "/set");
+  bool isPresetSet = (sTopic == base + "/preset/set");
+  bool isPidSet = (sTopic == base + "/pid/set");
+  bool isHumPidSet = (sTopic == base + "/pid/humidity/set");
+  bool isAutotuneSet = (sTopic == base + "/autotune/set");
 
-  DEBUG_PRINTF("[MQTT] Routing -> Manual: %d, Preset: %d\n", isManualSet,
-               isPresetSet);
+  // Diagnostics (visible in webapp)
+  if (isControlSet)
+    publishLog("info", "MQTT-Route", "Target: Control/Active");
+  if (isPresetSet)
+    publishLog("info", "MQTT-Route", "Target: Presets");
+  if (isPidSet)
+    publishLog("info", "MQTT-Route", "Target: Thermal PID");
+  if (isHumPidSet)
+    publishLog("info", "MQTT-Route", "Target: Humidity PID");
+  if (isAutotuneSet)
+    publishLog("info", "MQTT-Route", "Target: Autotune");
 
-  // 1. CONTROL COMMANDS (Only from .../set)
-  if (isManualSet) {
-    DEBUG_PRINTLN("[MQTT] Target: Control/Active");
-
+  // 1. CONTROL COMMANDS
+  if (isControlSet) {
     // Manual Setpoints
     if (doc.containsKey("temperature")) {
       float t = doc["temperature"];
@@ -232,19 +242,16 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     }
   }
 
-  // 2. PRESET MANAGEMENT (Only from .../preset/set)
-  if (isPresetSet) {
-    DEBUG_PRINTLN("[MQTT] Target: Preset Database");
+  // 2. PRESET MANAGEMENT
+  else if (isPresetSet) {
     String action = doc["action"].as<String>();
     String msg;
 
     if (action == "create_preset") {
-      DEBUG_PRINTLN("[MQTT] Executing handleCreatePreset...");
       if (_api->handleCreatePreset(payload, length, msg)) {
         publishLog("success", "Presets", "Programma creato");
         publishPresets();
       } else {
-        DEBUG_PRINTF("[MQTT] Create Failed: %s\n", msg.c_str());
         publishLog("error", "Presets", msg.c_str());
       }
     } else if (action == "update_preset") {
@@ -266,18 +273,14 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     }
   }
 
-  // 3. PID PARAMETERS (Only from .../pid/set)
-  bool isPidSet = sTopic.endsWith("/pid/set");
-  if (isPidSet) {
-    DEBUG_PRINTLN("[MQTT] Target: PID Parameters");
-    uint64_t version =
-        doc["ver"] | 0ULL; // Extract version 64-bit (0 if not present)
+  // 3. PID PARAMETERS
+  else if (isPidSet) {
+    uint64_t version = doc["ver"] | 0ULL;
 
     if (doc.containsKey("reset") && doc["reset"] == true) {
-      DEBUG_PRINTLN("[MQTT] Resetting PID to defaults");
       _control->setPIDParameters(PID_KP, PID_KI, PID_KD, version);
       publishLog("success", "Control",
-                 "Parametri PID ripristinati ai valori di default via MQTT");
+                 "Parametri PID ripristinati ai valori di default");
     } else if (doc.containsKey("kp") && doc.containsKey("ki") &&
                doc.containsKey("kd")) {
       float kp = doc["kp"];
@@ -286,58 +289,57 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       _control->setPIDParameters(kp, ki, kd, version);
       publishLog("success", "Control", "Parametri PID aggiornati via MQTT");
     }
-    publishPIDStatus(version, "ram"); // Immediate confirmation with version
+    publishPIDStatus(version, "ram");
   }
 
-  // 4. HUMIDITY PI PARAMETERS (Only from .../pid/humidity/set)
-  bool isHumPidSet = sTopic.endsWith("/pid/humidity/set");
-  if (isHumPidSet) {
-    DEBUG_PRINTLN("[MQTT] Target: Humidity PI Parameters");
+  // 4. HUMIDITY PI PARAMETERS
+  else if (isHumPidSet) {
     uint64_t version = doc["ver"] | 0ULL;
     if (doc.containsKey("reset") && doc["reset"] == true) {
-      DEBUG_PRINTLN("[MQTT] Resetting Hum PI to defaults");
       _control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI, version);
       _lastHKp = HUM_PI_KP;
       _lastHKi = HUM_PI_KI;
-      publishLog("success", "Control",
-                 "Parametri PI Umidità ripristinati via MQTT");
+      publishLog("success", "Control", "Parametri PI Umidità ripristinati");
     } else if (doc.containsKey("kp") && doc.containsKey("ki")) {
       float kp = doc["kp"];
       float ki = doc["ki"];
       _control->setHumidityPIParameters(kp, ki, version);
-      _lastHKp = kp; // Update cache immediately to prevent ghost update loop
+      _lastHKp = kp;
       _lastHKi = ki;
-      publishLog("success", "Control",
-                 "Parametri PI Umidità aggiornati via MQTT");
+      publishLog("success", "Control", "Parametri PI Umidità aggiornati");
     }
     publishPIDStatus(version, "status");
   }
 
-  // 5. AUTOTUNE CONTROL (Only from .../autotune/set)
-  bool isAutotuneSet = sTopic.endsWith("/autotune/set");
-  if (isAutotuneSet) {
-    DEBUG_PRINTLN("[MQTT] Target: Autotune Control");
+  // 5. AUTOTUNE CONTROL
+  else if (isAutotuneSet) {
     String action = doc["action"] | "";
-    String type = doc["type"] | "temp"; // default to temp
+    String type = doc["type"] | "thermal";
     String msg;
 
     if (action == "start") {
       if (type == "thermal" || type == "temp") {
-        _api->handleAutotuneStart(msg);
-        publishLog("info", "Autotune", "Calibrazione Termica avviata via MQTT");
+        if (_api->handleAutotuneStart(msg)) {
+          publishLog("success", "Autotune",
+                     "Calibrazione Termica avviata correttamente");
+        } else {
+          publishLog("error", "Autotune", msg.c_str());
+        }
       } else if (type == "humidity" || type == "hum") {
-        _api->handleHumidityAutotuneStart(msg);
-        publishLog("info", "Autotune", "Calibrazione Umidità avviata via MQTT");
+        if (_api->handleHumidityAutotuneStart(msg)) {
+          publishLog("success", "Autotune",
+                     "Calibrazione Umidità avviata correttamente");
+        } else {
+          publishLog("error", "Autotune", msg.c_str());
+        }
       }
     } else if (action == "abort") {
       if (type == "thermal" || type == "temp") {
         _api->handleAutotuneAbort(msg);
-        publishLog("info", "Autotune",
-                   "Calibrazione Termica interrotta via MQTT");
+        publishLog("info", "Autotune", "Calibrazione Termica interrotta");
       } else if (type == "humidity" || type == "hum") {
         _api->handleHumidityAutotuneAbort(msg);
-        publishLog("info", "Autotune",
-                   "Calibrazione Umidità interrotta via MQTT");
+        publishLog("info", "Autotune", "Calibrazione Umidità interrotta");
       }
     }
   }
