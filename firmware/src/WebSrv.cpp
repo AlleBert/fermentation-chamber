@@ -101,6 +101,8 @@ void WebServerManager::setupStaticFiles() {
 
     if (gzExists || fileExists) {
       String finalPath = gzExists ? gzPath : path;
+      DEBUG_PRINTF("[REQ] %s (Free Heap: %u bytes)\n", finalPath.c_str(),
+                   ESP.getFreeHeap());
 
       // Use the FS and path based beginResponse - it handles file
       // opening/closing and chunking internally and safely for asynchronous
@@ -119,7 +121,8 @@ void WebServerManager::setupStaticFiles() {
       return;
     }
 
-    DEBUG_PRINTF("404: %s\n", url.c_str());
+    DEBUG_PRINTF("[404] %s (Free Heap: %u bytes)\n", url.c_str(),
+                 ESP.getFreeHeap());
     request->send(404, "text/plain", "File Not Found");
   });
 }

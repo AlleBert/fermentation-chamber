@@ -18,12 +18,23 @@ export default defineConfig({
         outDir: 'dist',
         assetsDir: 'assets',
         minify: 'esbuild',
+        manifest: true,
         rollupOptions: {
+            input: {
+                index: './index.html',
+                main: './src/index.tsx'
+            },
             output: {
-                manualChunks: (id) => 'app', // MERGE EVERYTHING into one file
+                // Rimuoviamo manualChunks per avere un unico bundle app.js 
+                // Questo riduce il numero di richieste HTTP all'ESP32
+                manualChunks: undefined,
+                entryFileNames: 'assets/[name]-[hash].js',
+                chunkFileNames: 'assets/[name]-[hash].js',
+                assetFileNames: 'assets/[name]-[hash].[ext]'
             },
         },
-        chunkSizeWarningLimit: 500,
+        chunkSizeWarningLimit: 1000,
+        modulePreload: false,
     },
     server: {
         port: 3000,

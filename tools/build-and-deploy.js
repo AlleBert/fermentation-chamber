@@ -33,7 +33,21 @@ console.log('✅ Directory cleaned\n');
 // Step 3: Copy dist files to firmware/data
 console.log('Step 3/3: Copying files to firmware/data...');
 try {
-    const totalSize = copyRecursive(DIST_DIR, FIRMWARE_DATA_DIR);
+    let totalSize = 0;
+
+    // First, copy boot.js from webapp/public (pure JS, NOT the .gz from dist)
+    const bootJsSrc = path.join(WEBAPP_DIR, 'public', 'boot.js');
+    const bootJsDest = path.join(FIRMWARE_DATA_DIR, 'boot.js');
+    if (fs.existsSync(bootJsSrc)) {
+        fs.copyFileSync(bootJsSrc, bootJsDest);
+        const bootStats = fs.statSync(bootJsSrc);
+        totalSize += bootStats.size;
+        console.log(`  📄 boot.js (uncompiled)           (${(bootStats.size / 1024).toFixed(2)} KB)`);
+    }
+
+    // Then copy all other files from dist (excluding boot.js.gz to avoid duplication)
+    totalSize += copyRecursive(DIST_DIR, FIRMWARE_DATA_DIR, true);
+
     const partitionSize = getPartitionSize('spiffs');
 
     console.log('✅ Files copied successfully\n');
@@ -54,9 +68,8 @@ try {
         console.log('   ⚠️  Could not find spiffs partition size in CSV.');
     }
 
-    console.log('\nℹ️  NOTA: Il tool è impostato per copiare SOLO i file .gz nella cartella data.');
-    console.log('   Per copiare tutti i file, modifica la funzione copyRecursive in tools/build-and-deploy.js');
-    console.log('   rimuovendo il filtro "entry.name.endsWith(\'.gz\')".\n');
+    console.log('\nℹ️  NOTA: Il tool copia boot.js non compilato da public/ e i file .gz da dist/');
+    console.log('   Per copiare anche i file non compressi, modifica la funzione copyRecursive.\n');
 } catch (error) {
     console.error('❌ Copy failed:', error.message);
     process.exit(1);
@@ -74,7 +87,7 @@ console.log('   cd ../firmware; pio run --target upload');
 console.log('========================================\n');
 
 // Helper function to copy directory recursively
-function copyRecursive(src, dest) {
+function copyRecursive(src, dest, skipBootJs = false) {
     const entries = fs.readdirSync(src, { withFileTypes: true });
     let totalSize = 0;
 
@@ -82,15 +95,33 @@ function copyRecursive(src, dest) {
         const srcPath = path.join(src, entry.name);
         const destPath = path.join(dest, entry.name);
 
+        // Skip boot.js.gz to avoid duplication (we copy uncompressed boot.js from public/)
+        if (skipBootJs && entry.name === 'boot.js.gz') {
+            console.log(`  ⏭️  ${entry.name.padEnd(30)} (skipped - using uncompressed from public/)`);
+            continue;
+        }
+
         if (entry.isDirectory()) {
-            fs.mkdirSync(destPath, { recursive: true });
-            totalSize += copyRecursive(srcPath, destPath);
-        } else if (entry.name.endsWith('.gz') || entry.name === 'favicon.ico') { // <--- CANCELLA QUESTA RIGA PER COPIARE TUTTI I FILE
-            fs.copyFileSync(srcPath, destPath);
+            // Include .vite directory (for manifest)
+            if (entry.name === '.vite' || !entry.name.startsWith('.')) {
+                fs.mkdirSync(destPath, { recursive: true });
+                totalSize += copyRecursive(srcPath, destPath, skipBootJs);
+            }
+        } else if (entry.name.endsWith('.gz') || entry.name === 'favicon.ico' ||
+            entry.name === 'boot.js' || entry.name === 'manifest.json' ||
+            entry.name.endsWith('.svg')) {
             const stats = fs.statSync(srcPath);
+
+            // Validation for critical files
+            if ((entry.name.endsWith('.gz') || entry.name.endsWith('.json')) && stats.size === 0) {
+                console.error(`  ❌ ERROR: ${entry.name} is empty! Build might be corrupt.`);
+                process.exit(1);
+            }
+
+            fs.copyFileSync(srcPath, destPath);
             totalSize += stats.size;
             console.log(`  📄 ${entry.name.padEnd(30)} (${(stats.size / 1024).toFixed(2)} KB)`);
-        } // <--- E CANCELLA QUESTA CHIUSURA SE VUOI TORNARE ALLA COPIA TOTALE
+        }
     }
     return totalSize;
 }

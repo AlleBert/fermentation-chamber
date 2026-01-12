@@ -13,6 +13,11 @@
     box-sizing: border-box;
 }
 
+html {
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
 body {
     font-family: var(--font-body);
     background: linear-gradient(135deg, var(--color-rose-light) 0%, var(--color-cream) 100%) fixed;
@@ -21,6 +26,14 @@ body {
     line-height: var(--line-height-normal);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+#root {
+    min-height: 100vh;
+    overflow-y: auto;
+    overflow-x: hidden;
 }
 
 .app {

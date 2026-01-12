@@ -1,0 +1,15 @@
+SEZIONE A: CAUSE IDENTIFICATE
+
+1. Corruzione del file .gz su LittleFS: Il file è stato caricato in modo incompleto o corrotto durante la procedura di "uploadfs", rendendo l'archivio Gzip illeggibile dal browser nonostante l'invio dell'header corretto.
+2. File rinominato ma non compresso: Il file possiede l'estensione .gz nel filesystem dell'ESP32, ma il contenuto effettivo è rimasto in chiaro (plain text). Questo accade se il processo di build fallisce la compressione ma mantiene l'estensione desiderata.
+3. Dimensione del file (Content-Length) errata: Se il server calcola o riceve una dimensione del file diversa da quella reale dell'archivio compresso, il browser interrompe la decodifica segnalando un errore di integrità del flusso.
+4. Esaurimento della memoria (Heap) sull'ESP32: Durante l'invio di asset gzippati di grandi dimensioni, l'ESP32 potrebbe terminare la memoria RAM disponibile per i buffer di rete, troncando la risposta HTTP e invalidando il checksum Gzip.
+5. Incompatibilità nella gestione degli stream: L'uso di 'beginResponse' con file già compressi può talvolta causare un'errata interpretazione degli offset o della testata 'Content-Length' da parte della libreria ESPAsyncWebServer.
+
+SEZIONE B: SOLUZIONI CORRISPONDENTI
+
+1. Riesecuzione della procedura di Deploy: Eseguire un nuovo build della webapp e forzare il ricaricamento del filesystem tramite 'pio run --target uploadfs' per garantire l'integrità dei dati sulla flash.
+2. Validazione locale degli asset: Verificare manualmente che i file prodotti nella cartella 'dist/' siano archivi Gzip validi prima del trasferimento sulla memoria dell'ESP32.
+3. Utilizzo di 'beginResponseStream': Modificare la logica del server in WebSrv.cpp per utilizzare 'request->beginResponseStream' specificamente per i file .gz, assicurando un trasferimento del flusso di byte senza elaborazioni aggiuntive.
+4. Verifica delle partizioni flash: Controllare che lo spazio allocato in 'partitions.csv' per LittleFS sia sufficiente e che la memoria flash non presenti settori danneggiati o sovrapposizioni.
+5. Monitoraggio dell'Heap: Implementare log di debug per visualizzare la memoria libera (ESP.getFreeHeap()) durante le richieste di file statici, ottimizzando eventualmente la dimensione dei pacchetti TCP.

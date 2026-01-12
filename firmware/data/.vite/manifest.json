@@ -1,0 +1,11 @@
+{
+  "src/index.tsx": {
+    "file": "assets/main-CXs4sm4F.js",
+    "name": "main",
+    "src": "src/index.tsx",
+    "isEntry": true,
+    "css": [
+      "assets/main-DxFN_d2w.css"
+    ]
+  }
+}
