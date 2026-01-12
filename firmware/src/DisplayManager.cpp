@@ -164,6 +164,9 @@ void DisplayManager::update() {
 }
 
 void DisplayManager::drawDashboard(bool force) {
+  if (force) {
+    tft.fillScreen(CLR_CREAM);
+  }
   drawFooter();
   drawHeader();
   // Le card vengono gestite dalla logica granulare in setData

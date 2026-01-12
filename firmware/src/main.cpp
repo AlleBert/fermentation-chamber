@@ -2,6 +2,7 @@
 // Fermentation Chamber Control System - ESP32
 
 #include "APIHandler.h"
+#include "BootView.h"
 #include "Config.h"
 #include "ControlLogic.h"
 #include "DisplayManager.h"
@@ -13,6 +14,7 @@
 #include "WebSrv.h"
 #include <Arduino.h>
 #include <LittleFS.h>
+
 
 // Global component instances
 HardwareManager hardware;
@@ -59,13 +61,17 @@ void setup() {
   // Initialize Display
   DEBUG_PRINTLN("Step 2/5: Initializing display...");
   display.begin();
+  BootView::show(display.getTft());
+  BootView::setProgress(10, "Avvio display...");
 
   // Initialize control logic
   DEBUG_PRINTLN("Step 3/5: Initializing control logic...");
+  BootView::setProgress(30, "Logica di controllo...");
   control.begin();
 
   // Initialize safety manager
   DEBUG_PRINTLN("Step 4/5: Initializing safety manager...");
+  BootView::setProgress(50, "Sicurezza e Watchdog...");
   safety.begin();
 
   // Initialize web server
@@ -74,12 +80,16 @@ void setup() {
     DEBUG_PRINTLN("WARNING: Web server initialization failed!");
     DEBUG_PRINTLN("System will continue without web interface.");
   }
+  BootView::setProgress(80, "Server Web...");
 
   // Initialize MQTT
   mqtt.begin();
 
   // Initialize PID Autotune
   autotune.begin();
+
+  BootView::setProgress(100, "Sistema Pronto!");
+  delay(500); // Mostra il 100% per un istante
 
   // Connect API trigger to MQTT and WebSocket broadcasts for real-time sync
   api.onSyncRequired([&]() {

@@ -14,6 +14,7 @@ public:
   void update();
   void calibrateTouch();
   bool getTouch(uint16_t &x, uint16_t &y);
+  TFT_eSPI *getTft() { return &tft; }
 
 private:
   TFT_eSPI tft;
