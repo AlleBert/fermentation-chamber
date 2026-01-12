@@ -173,19 +173,10 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
         if (!status?.autotune?.running) return;
         setLoading(true);
         try {
-            if (isConfigured) {
-                const topic = `chamber/${deviceId}/autotune/set`;
-                const payload = {
-                    action: 'abort',
-                    type: status.autotune.type // 'thermal' or 'humidity' as per MQTT status
-                };
-                publish(topic, JSON.stringify(payload));
+            if (status.autotune.type === 'humidity') {
+                await apiClient.abortHumidityAutotune();
             } else {
-                if (status.autotune.type === 'humidity') {
-                    await apiClient.abortHumidityAutotune();
-                } else {
-                    await apiClient.abortAutotune();
-                }
+                await apiClient.abortAutotune();
             }
             onUpdate();
         } catch (error) {
