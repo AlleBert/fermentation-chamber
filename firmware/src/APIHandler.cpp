@@ -11,10 +11,11 @@ APIHandler::APIHandler(HardwareManager *hw, ControlLogic *ctrl,
 String APIHandler::getStatusJson(NetworkManager *network) {
   DynamicJsonDocument doc(2048); // Increased size and moved to heap
 
-  // Read current sensor values (has internal rate limiting)
-  float temp = 0.0f;
-  float humidity = 0.0f;
-  hardware->readSensor(temp, humidity);
+  // Use the last successful reading cached by the loop. Calling readSensor
+  // here is almost always rate-limited (the loop reads every iteration) and
+  // would report 0.
+  float temp = hardware->getLastTemperature();
+  float humidity = hardware->getLastHumidity();
 
   doc["temperature"] = round(temp * 10) / 10.0;
   doc["humidity"] = round(humidity * 10) / 10.0;

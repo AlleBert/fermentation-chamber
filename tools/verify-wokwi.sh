@@ -106,6 +106,12 @@ info "5. E2E gateway (optional: needs VS Code simulator + Private IoT Gateway)"
 if curl -sf -m 4 -o /tmp/verify-gw.json "http://localhost:8180/api/status"; then
   if [ -s /tmp/verify-gw.json ]; then
     pass "gateway http://localhost:8180/api/status reachable"
+    temp="$(python3 -c "import json;print(json.load(open('/tmp/verify-gw.json'))['temperature'])" 2>/dev/null)"
+    if [ -n "$temp" ] && [ "$temp" != "0" ] && [ "$temp" != "0.0" ]; then
+      pass "gateway temperature non-zero ($temp)"
+    else
+      fail "gateway temperature is zero ($temp) - status likely rate-limited"
+    fi
   else
     fail "gateway returned empty body"
   fi

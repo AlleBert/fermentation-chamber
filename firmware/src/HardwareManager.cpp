@@ -5,7 +5,8 @@
 
 HardwareManager::HardwareManager()
     : heaterState(false), humidifierState(false), sensorErrorCount(0),
-      lastSuccessfulRead(0), lastSensorRead(0)
+      lastSuccessfulRead(0), lastSensorRead(0), lastTemperature(0.0f),
+      lastHumidity(0.0f)
 #ifdef SIMULATOR_AVAILABLE
       ,
       usingSimulator(false)
@@ -135,6 +136,8 @@ bool HardwareManager::readSensor(float &temperature, float &humidity) {
   // Successful read
   sensorErrorCount = 0;
   lastSuccessfulRead = millis();
+  lastTemperature = temperature;
+  lastHumidity = humidity;
 
   return true;
 }
@@ -204,6 +207,10 @@ void HardwareManager::setHumidifier(bool state) {
 bool HardwareManager::getHeaterState() { return heaterState; }
 
 bool HardwareManager::getHumidifierState() { return humidifierState; }
+
+float HardwareManager::getLastTemperature() const { return lastTemperature; }
+
+float HardwareManager::getLastHumidity() const { return lastHumidity; }
 
 uint8_t HardwareManager::getErrorCount() { return sensorErrorCount; }
 
