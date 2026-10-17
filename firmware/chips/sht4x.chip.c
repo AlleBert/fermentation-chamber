@@ -17,6 +17,7 @@ typedef struct {
 
   uint8_t command;
   uint8_t read_index;
+  uint8_t write_index;
   uint8_t response[6];
 } chip_state_t;
 
@@ -63,6 +64,7 @@ static void build_response(chip_state_t *chip) {
 static bool on_i2c_connect(void *user_data, uint32_t address, bool read) {
   chip_state_t *chip = user_data;
   chip->read_index = 0;
+  chip->write_index = 0;
   if (read) {
     build_response(chip);
   }
@@ -71,7 +73,9 @@ static bool on_i2c_connect(void *user_data, uint32_t address, bool read) {
 
 static bool on_i2c_write(void *user_data, uint8_t data) {
   chip_state_t *chip = user_data;
-  chip->command = data;
+  if (chip->write_index++ == 0) {
+    chip->command = data;
+  }
   return true;
 }
 
