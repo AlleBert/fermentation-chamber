@@ -36,6 +36,10 @@ public:
   bool getHeaterState();
   bool getHumidifierState();
 
+  // Last successful sensor reading (cached, rate-limit safe for status/API)
+  float getLastTemperature() const;
+  float getLastHumidity() const;
+
   // Error handling
   uint8_t getErrorCount();
   void resetErrorCount();
@@ -61,6 +65,10 @@ private:
 
   // Timing
   unsigned long lastSensorRead;
+
+  // Last successful reading cache
+  float lastTemperature;
+  float lastHumidity;
 
   // Helper methods
   void initPins();

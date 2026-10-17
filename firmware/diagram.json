@@ -5,7 +5,7 @@
   "parts": [
     { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
     { "type": "chip-ili9488", "id": "lcd", "top": -150, "left": 260, "attrs": {} },
-    { "type": "chip-sht4x", "id": "sht", "top": 170, "left": 260, "attrs": {} }
+    { "type": "chip-sht4x", "id": "sht", "top": 170, "left": 260, "attrs": { "temperature": "25", "relativeHumidity": "50" } }
   ],
   "connections": [
     [ "esp:TX", "$serialMonitor:RX", "", [] ],
