@@ -112,3 +112,35 @@ Consulta la documentazione completa in `docs/` per dettagli.
 ---
 
 **Made with ❤️ for perfect fermentation** 🍞
+
+## Simulazione Wokwi (display 3.5")
+
+Prerequisiti:
+- PlatformIO Core in WSL (`pipx install platformio`)
+- `wokwi-cli` (testato v0.28.1) con `WOKWI_CLI_TOKEN` presente nell'ambiente
+- Per la sync della web UI: estensione "Wokwi for VS Code" in Remote-WSL con **Private IoT Gateway** abilitato (F1 → "Wokwi: Enable Private IoT Gateway")
+
+Build e avvio (da `firmware/`):
+```bash
+pio run -e wokwi -t buildfs && pio run -e wokwi   # build firmware + littlefs + merge
+wokwi-cli . --timeout 0                            # headless (CLI); oppure F1 → "Wokwi: Start Simulator"
+```
+
+Il simulatore carica `.pio/build/wokwi/firmware.merged.bin` (prodotta da `merge_firmware.py`). La cartella `.pio/` non è versionata: al primo avvio la build è obbligatoria.
+
+Web UI sincronizzata col TFT (richiede il gateway VS Code attivo):
+```bash
+cd webapp && npm ci && npm run dev:sim
+# apri http://localhost:3000
+```
+`dev:sim` imposta `VITE_API_TARGET=http://localhost:8180` (port-forward `[[net.forward]]` verso il web server nella sim, porta 80). Il flusso normale `npm run dev` resta puntato a `http://192.168.1.18`.
+
+Custom chip:
+- `firmware/chips/ili9488.chip.*` — display ILI9488 480x320
+- `firmware/chips/sht4x.chip.*` — sensore SHT4x (controlli temperature/umidità interattivi nel pannello Wokwi)
+- Ricompila dopo modifiche: `wokwi-cli chip compile chips/<nome>.chip.c -o chips/<nome>.chip.wasm` (il basename del `.wasm` deve combaciare col `.chip.json`; `wokwi-api.h` è auto-scaricato e gitignored).
+
+Note:
+- `wokwi-cli lint` segnala `[unsupported-part]` per `board-esp32-devkit-c-v4`: è un info noto, non un errore.
+- Lo screenshot del framebuffer dei custom chip non è disponibile via CLI (`--screenshot-part`); il display si vede nell'editor VS Code.
+- Su Linux eseguire `npm ci` in `webapp/` (i binari opzionali di Rollup dipendono dalla piattaforma).
