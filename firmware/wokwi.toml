@@ -6,3 +6,7 @@ elf = '.pio/build/wokwi/firmware.elf'
 [[chip]]
 name = 'ili9488'
 binary = 'chips/ili9488.chip.wasm'
+
+[[chip]]
+name = 'sht4x'
+binary = 'chips/sht4x.chip.wasm'

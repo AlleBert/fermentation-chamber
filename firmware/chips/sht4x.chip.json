@@ -1,0 +1,9 @@
+{
+  "name": "SHT40 (SHT4x)",
+  "author": "fermentation-chamber",
+  "pins": ["VCC", "GND", "SDA", "SCL"],
+  "controls": [
+    { "id": "temperature", "label": "Temperature (C)", "type": "range", "min": -40, "max": 125, "step": 0.1 },
+    { "id": "relativeHumidity", "label": "Relative Humidity (%)", "type": "range", "min": 0, "max": 100, "step": 1 }
+  ]
+}
