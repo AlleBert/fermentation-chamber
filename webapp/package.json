@@ -8,7 +8,8 @@
         "build": "tsc && vite build",
         "preview": "vite preview",
         "deploy": "npm run build && node ../tools/build-and-deploy.js",
-        "ili9488": "vite ../tools/ui-prototype"
+        "ili9488": "vite ../tools/ui-prototype",
+        "dev:sim": "VITE_API_TARGET=http://localhost:8180 vite"
     },
     "dependencies": {
         "axios": "^1.13.2",

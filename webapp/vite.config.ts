@@ -40,11 +40,11 @@ export default defineConfig({
         port: 3000,
         proxy: {
             '/api': {
-                target: 'http://192.168.1.18',
+                target: process.env.VITE_API_TARGET || 'http://192.168.1.18',
                 changeOrigin: true,
             },
             '/ws': {
-                target: 'http://192.168.1.18',
+                target: process.env.VITE_API_TARGET || 'http://192.168.1.18',
                 ws: true,
             },
         },

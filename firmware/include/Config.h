@@ -9,10 +9,18 @@
 // ============================================
 // WiFi Configuration
 // ============================================
-#define WIFI_SSID "DOMOTICA"      // Change this
+#ifndef WIFI_SSID
+#define WIFI_SSID "DOMOTICA" // Change this
+#endif
+#ifndef WIFI_PASSWORD
 #define WIFI_PASSWORD "123456789" // Change this
+#endif
+#ifndef WIFI_HOSTNAME
 #define WIFI_HOSTNAME "fermentation-chamber"
+#endif
+#ifndef WIFI_TIMEOUT_MS
 #define WIFI_TIMEOUT_MS 15000
+#endif
 
 // ============================================
 // Time/NTP Configuration
@@ -25,10 +33,18 @@
 // ============================================
 // MQTT Configuration (HiveMQ Cloud)
 // ============================================
+#ifndef MQTT_BROKER_URL
 #define MQTT_BROKER_URL "1ff99c1e2dad44d6b696efa58e7cec5f.s1.eu.hivemq.cloud"
+#endif
+#ifndef MQTT_BROKER_PORT
 #define MQTT_BROKER_PORT 8883
+#endif
+#ifndef MQTT_USERNAME
 #define MQTT_USERNAME "Elena"
+#endif
+#ifndef MQTT_PASSWORD
 #define MQTT_PASSWORD "Elena290703"
+#endif
 #define DEVICE_ID "chamber-001"
 #define MQTT_STATUS_INTERVAL 5000 // ms - Synced with SENSOR_READ_INTERVAL
 

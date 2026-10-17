@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "author": "fermentation-chamber",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "chip-ili9488", "id": "lcd", "top": -150, "left": 260, "attrs": {} },
+    { "type": "chip-sht4x", "id": "sht", "top": 170, "left": 260, "attrs": {} }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "lcd:VCC", "esp:3V3", "red", [ "v0" ] ],
+    [ "lcd:GND", "esp:GND.1", "black", [ "v0" ] ],
+    [ "lcd:SDI", "esp:23", "green", [ "v0" ] ],
+    [ "lcd:SCK", "esp:18", "green", [ "v0" ] ],
+    [ "lcd:CS", "esp:5", "green", [ "v0" ] ],
+    [ "lcd:DC", "esp:16", "green", [ "v0" ] ],
+    [ "lcd:RST", "esp:4", "green", [ "v0" ] ],
+    [ "sht:VCC", "esp:3V3", "red", [ "v0" ] ],
+    [ "sht:GND", "esp:GND.2", "black", [ "v0" ] ],
+    [ "sht:SDA", "esp:21", "#8f4814", [ "v0" ] ],
+    [ "sht:SCL", "esp:22", "red", [ "v0" ] ]
+  ],
+  "dependencies": {}
+}
