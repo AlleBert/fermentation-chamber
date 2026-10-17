@@ -15,16 +15,24 @@ def merge_firmware(source, target, env):
     esptool = join(
         env.PioPlatform().get_package_dir("tool-esptoolpy"), "esptool.py"
     )
+    app_image = env.subst("$BUILD_DIR/${PROGNAME}.bin")
     images = [
         (offset, env.subst(path)) for offset, path in env.get("FLASH_EXTRA_IMAGES", [])
     ]
-    images.append((env.subst("$ESP32_APP_OFFSET"), str(target[0])))
+    images.append((env.subst("$ESP32_APP_OFFSET"), app_image))
 
     fs_image = join(build_dir, env.subst("$ESP32_FS_IMAGE_NAME") + ".bin")
     if isfile(fs_image):
         images.append((FS_OFFSET, fs_image))
     else:
-        print("merge_firmware: WARNING: FS image %s missing; merged image will have no littlefs (run 'pio run -t buildfs')" % fs_image)
+        print("merge_firmware: WARNING: FS image %s missing; merged image will have no "
+              "littlefs (run 'pio run -t buildfs')" % fs_image)
+
+    missing = [path for _, path in images if not isfile(path)]
+    if missing:
+        print("merge_firmware: WARNING: skipping merge, missing images: %s (build them first)"
+              % ", ".join(missing))
+        return
 
     cmd = [
         '"$PYTHONEXE"',
