@@ -52,14 +52,20 @@ static void begin_command(chip_state_t *chip, uint8_t cmd) {
 static void handle_data(chip_state_t *chip, uint8_t b) {
   switch (chip->cmd) {
   case 0x2A: // column address set: XS[15:8] XS[7:0] XE[15:8] XE[7:0]
-    chip->addr_buf[chip->param_index++] = b;
+    if (chip->param_index < 4) {
+      chip->addr_buf[chip->param_index] = b;
+    }
+    chip->param_index++;
     if (chip->param_index == 4) {
       chip->cas_x0 = ((uint16_t)chip->addr_buf[0] << 8) | chip->addr_buf[1];
       chip->cas_x1 = ((uint16_t)chip->addr_buf[2] << 8) | chip->addr_buf[3];
     }
     break;
   case 0x2B: // row address set: YS[15:8] YS[7:0] YE[15:8] YE[7:0]
-    chip->addr_buf[chip->param_index++] = b;
+    if (chip->param_index < 4) {
+      chip->addr_buf[chip->param_index] = b;
+    }
+    chip->param_index++;
     if (chip->param_index == 4) {
       chip->ras_y0 = ((uint16_t)chip->addr_buf[0] << 8) | chip->addr_buf[1];
       chip->ras_y1 = ((uint16_t)chip->addr_buf[2] << 8) | chip->addr_buf[3];
