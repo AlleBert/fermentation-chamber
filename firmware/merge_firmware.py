@@ -3,7 +3,8 @@
 Import("env")
 from os.path import join, isfile
 
-# Offset of the spiffs/littlefs partition (firmware/partitions_ota.csv -> 0x310000)
+# Auto-computed start of the spiffs partition in firmware/partitions_ota.csv:
+# nvs 0x9000 + 0x4000 + otadata 0x2000 + phy 0x1000 + 2 x app 0x180000 = 0x310000
 FS_OFFSET = "0x310000"
 
 
@@ -20,8 +21,10 @@ def merge_firmware(source, target, env):
     images.append((env.subst("$ESP32_APP_OFFSET"), str(target[0])))
 
     fs_image = join(build_dir, env.subst("$ESP32_FS_IMAGE_NAME") + ".bin")
-    if FS_OFFSET and isfile(fs_image):
+    if isfile(fs_image):
         images.append((FS_OFFSET, fs_image))
+    else:
+        print("merge_firmware: WARNING: FS image %s missing; merged image will have no littlefs (run 'pio run -t buildfs')" % fs_image)
 
     cmd = [
         '"$PYTHONEXE"',
@@ -38,3 +41,4 @@ def merge_firmware(source, target, env):
 
 
 env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", merge_firmware)
+env.AddPostAction("$BUILD_DIR/${ESP32_FS_IMAGE_NAME}.bin", merge_firmware)
