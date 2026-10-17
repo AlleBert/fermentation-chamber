@@ -10,3 +10,7 @@ binary = 'chips/ili9488.chip.wasm'
 [[chip]]
 name = 'sht4x'
 binary = 'chips/sht4x.chip.wasm'
+
+[[net.forward]]
+from = "localhost:8180"
+to = "target:80"
