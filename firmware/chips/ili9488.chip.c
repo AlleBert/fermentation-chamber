@@ -3,7 +3,6 @@
 #include "wokwi-api.h"
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 
 #define WIDTH 480
@@ -140,7 +139,6 @@ void chip_init(void) {
 
   uint32_t w = WIDTH, h = HEIGHT;
   chip->fb = framebuffer_init(&w, &h);
-  printf("[ILI9488] chip_init fb=%u w=%u h=%u\n", chip->fb, w, h);
 
   chip->cs = pin_init("CS", INPUT);
   chip->dc = pin_init("DC", INPUT);
