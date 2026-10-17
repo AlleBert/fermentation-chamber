@@ -1,0 +1,6 @@
+{
+  "name": "ILI9488 480x320",
+  "author": "fermentation-chamber",
+  "pins": ["VCC", "GND", "SDI", "SCK", "CS", "DC", "RST"],
+  "display": { "width": 480, "height": 320 }
+}

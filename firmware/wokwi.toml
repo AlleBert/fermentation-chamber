@@ -2,3 +2,7 @@
 version = 1
 firmware = '.pio/build/wokwi/firmware.merged.bin'
 elf = '.pio/build/wokwi/firmware.elf'
+
+[[chip]]
+name = 'ili9488'
+binary = 'chips/ili9488.chip.wasm'
