@@ -216,6 +216,15 @@ bool APIHandler::handleSetPID(uint8_t *data, size_t len, String &responseMsg) {
     return false;
   }
 
+  // Same "reset" action the MQTT path supports, so the device-served UI has
+  // one code path to restore the compile-time defaults.
+  if (doc.containsKey("reset") && doc["reset"] == true) {
+    control->setPIDParameters(PID_KP, PID_KI, PID_KD);
+    responseMsg = "Parametri PID ripristinati ai valori di default";
+    triggerSync();
+    return true;
+  }
+
   if (!doc.containsKey("kp") || !doc.containsKey("ki") ||
       !doc.containsKey("kd")) {
     responseMsg = "Missing PID parameters";
@@ -240,6 +249,13 @@ bool APIHandler::handleSetHumidityPID(uint8_t *data, size_t len,
   if (error) {
     responseMsg = "Invalid JSON";
     return false;
+  }
+
+  if (doc.containsKey("reset") && doc["reset"] == true) {
+    control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI);
+    responseMsg = "Parametri PI umidità ripristinati";
+    triggerSync();
+    return true;
   }
 
   if (!doc.containsKey("kp") || !doc.containsKey("ki")) {
@@ -633,6 +649,17 @@ bool APIHandler::handleStopProgram(String &responseMsg) {
   String name = control->getProgramName();
   control->stopProgram();
   responseMsg = "Program '" + name + "' stopped";
+  triggerSync();
+  return true;
+}
+
+bool APIHandler::handleResetSafety(String &responseMsg) {
+  if (!safety->isEmergencyShutdown()) {
+    responseMsg = "Nessuna emergenza attiva";
+    return true;
+  }
+  safety->resetEmergency();
+  responseMsg = "Emergenza azzerata";
   triggerSync();
   return true;
 }

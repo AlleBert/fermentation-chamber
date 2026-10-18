@@ -50,6 +50,9 @@ public:
   bool handleStartProgram(uint8_t *data, size_t len, String &responseMsg);
   bool handleStopProgram(String &responseMsg);
 
+  // Safety
+  bool handleResetSafety(String &responseMsg);
+
   typedef std::function<void()> SyncCallback;
   void onSyncRequired(SyncCallback cb) { syncCb = cb; }
 

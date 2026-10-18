@@ -7,13 +7,25 @@
 #include <Arduino.h>
 
 // ============================================
+// Secrets (git-ignored)
+// ============================================
+// Real WiFi/MQTT credentials and the API token live in include/secrets.h.
+// Copy secrets.h.example to secrets.h to provide them; the placeholders below
+// only keep the build working when secrets.h is missing.
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#warning "firmware/include/secrets.h not found - using placeholder credentials"
+#endif
+
+// ============================================
 // WiFi Configuration
 // ============================================
 #ifndef WIFI_SSID
-#define WIFI_SSID "DOMOTICA" // Change this
+#define WIFI_SSID "REPLACE_ME"
 #endif
 #ifndef WIFI_PASSWORD
-#define WIFI_PASSWORD "123456789" // Change this
+#define WIFI_PASSWORD "REPLACE_ME"
 #endif
 #ifndef WIFI_HOSTNAME
 #define WIFI_HOSTNAME "fermentation-chamber"
@@ -34,16 +46,16 @@
 // MQTT Configuration (HiveMQ Cloud)
 // ============================================
 #ifndef MQTT_BROKER_URL
-#define MQTT_BROKER_URL "1ff99c1e2dad44d6b696efa58e7cec5f.s1.eu.hivemq.cloud"
+#define MQTT_BROKER_URL "REPLACE_ME.s1.eu.hivemq.cloud"
 #endif
 #ifndef MQTT_BROKER_PORT
 #define MQTT_BROKER_PORT 8883
 #endif
 #ifndef MQTT_USERNAME
-#define MQTT_USERNAME "Elena"
+#define MQTT_USERNAME "REPLACE_ME"
 #endif
 #ifndef MQTT_PASSWORD
-#define MQTT_PASSWORD "Elena290703"
+#define MQTT_PASSWORD "REPLACE_ME"
 #endif
 #define DEVICE_ID "chamber-001"
 #define MQTT_STATUS_INTERVAL 5000 // ms - Synced with SENSOR_READ_INTERVAL
@@ -118,8 +130,18 @@
 #define TEMP_SAFETY_MIN 10.0f       // Emergency shutdown minimum
 #define SENSOR_ERROR_THRESHOLD 5    // Number of consecutive errors before alarm
 #define SENSOR_HEALTH_TIMEOUT 10000 // ms - wait 10s before health alarm
-#define WATCHDOG_TIMEOUT_MS 30000   // Watchdog timer timeout
+#define WATCHDOG_TIMEOUT_MS 30000   // Software watchdog timeout (legacy)
+#define WATCHDOG_TIMEOUT_S 30        // Hardware task watchdog timeout (seconds)
 #define MAX_HEATER_ON_TIME 3600000  // Max continuous heater time (1 hour)
+
+// ============================================
+// API authentication
+// ============================================
+// Shared secret required by every write endpoint (X-Api-Token header) and by
+// OTA. Empty string disables the check (development/simulation only).
+#ifndef API_TOKEN
+#define API_TOKEN ""
+#endif
 
 // ============================================
 // Timing Parameters

@@ -38,9 +38,8 @@ public:
     humidifierStartTime = millis();
   }
 
-  // Watchdog
-  void feedWatchdog();
-  bool isWatchdogExpired();
+  // Watchdog is handled by the ESP32 task watchdog in main.cpp. The previous
+  // software watchdog was fed unconditionally every loop and could never fire.
 
   // Error reporting
   String getLastError();
@@ -61,9 +60,6 @@ private:
   unsigned long humidifierOnTime;
   unsigned long humidifierStartTime;
   bool lastHumidifierState;
-
-  // Watchdog
-  unsigned long lastWatchdogFeed;
 
   // Helper methods
   bool checkTemperatureSafety(float temp);

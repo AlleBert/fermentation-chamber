@@ -6,11 +6,10 @@
 SafetyManager::SafetyManager()
     : emergencyState(false), lastError(""), errorCount(0), heaterOnTime(0),
       heaterStartTime(0), lastHeaterState(false), humidifierOnTime(0),
-      humidifierStartTime(0), lastHumidifierState(false), lastWatchdogFeed(0) {}
+      humidifierStartTime(0), lastHumidifierState(false) {}
 
 void SafetyManager::begin() {
   DEBUG_PRINTLN("Initializing Safety Manager...");
-  lastWatchdogFeed = millis();
   emergencyState = false;
   errorCount = 0;
 }
@@ -24,14 +23,6 @@ bool SafetyManager::checkSafety(float temperature, float humidity,
 
   // Check sensor health
   if (!checkSensorHealth(sensorHealthy)) {
-    return false;
-  }
-
-  // Check watchdog
-  if (isWatchdogExpired()) {
-    lastError = "Watchdog timeout - system not responding";
-    errorCount++;
-    emergencyShutdown();
     return false;
   }
 
@@ -64,12 +55,17 @@ bool SafetyManager::checkTemperatureSafety(float temp) {
     return false;
   }
 
-  // Check for freezing (too cold - sensor might be broken)
+  // Below the floor is a warning, not a blocking condition: a cold chamber must
+  // still be able to heat up. Implausible values are rejected earlier by
+  // HardwareManager::validateReading(), and a dead sensor by isSensorHealthy().
   if (temp < TEMP_SAFETY_MIN) {
     lastError = "WARNING: Temperature too low (" + String(temp, 1) + "°C)";
-    errorCount++;
-    DEBUG_PRINTLN(lastError);
-    return false;
+    static unsigned long lastLowTempLog = 0;
+    if (millis() - lastLowTempLog > 60000) {
+      DEBUG_PRINTLN(lastError);
+      lastLowTempLog = millis();
+    }
+    return true;
   }
 
   return true;
@@ -144,8 +140,6 @@ bool SafetyManager::isHeaterRuntimeExceeded() {
   return false;
 }
 
-void SafetyManager::feedWatchdog() { lastWatchdogFeed = millis(); }
-
 void SafetyManager::updateHumidifierRuntime(bool state) {
   if (state && !lastHumidifierState) {
     humidifierStartTime = millis();
@@ -168,10 +162,6 @@ bool SafetyManager::isHumidifierRuntimeExceeded() {
 #endif
 
   return (millis() - humidifierStartTime) > MAX_HUMIDIFIER_ON_TIME;
-}
-
-bool SafetyManager::isWatchdogExpired() {
-  return (millis() - lastWatchdogFeed > WATCHDOG_TIMEOUT_MS);
 }
 
 String SafetyManager::getLastError() { return lastError; }

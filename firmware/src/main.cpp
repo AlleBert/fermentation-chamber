@@ -14,6 +14,7 @@
 #include "WebSrv.h"
 #include <Arduino.h>
 #include <LittleFS.h>
+#include <esp_task_wdt.h>
 
 
 // Global component instances
@@ -112,12 +113,30 @@ void setup() {
   DEBUG_PRINTLN("  System Ready (Waiting for first sensor read)...");
   DEBUG_PRINTLN("========================================\n");
 
-  safety.feedWatchdog();
+  // Hardware task watchdog: the only watchdog that can recover a hung loop.
+  // The previous software watchdog was fed unconditionally and never expired.
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  esp_task_wdt_config_t twdtConfig = {};
+  twdtConfig.timeout_ms = WATCHDOG_TIMEOUT_S * 1000;
+  twdtConfig.idle_core_mask = 0;
+  twdtConfig.trigger_panic = true;
+  esp_err_t wdtResult = esp_task_wdt_reconfigure(&twdtConfig);
+#else
+  esp_err_t wdtResult = esp_task_wdt_init(WATCHDOG_TIMEOUT_S, true);
+#endif
+  if (wdtResult != ESP_OK) {
+    DEBUG_PRINTF("WARNING: task watchdog init returned %d\n", (int)wdtResult);
+  }
+  esp_err_t wdtAdd = esp_task_wdt_add(NULL);
+  if (wdtAdd != ESP_OK && wdtAdd != ESP_ERR_INVALID_ARG) {
+    DEBUG_PRINTF("WARNING: task watchdog add returned %d\n", (int)wdtAdd);
+  }
+  DEBUG_PRINTF("Task watchdog armed: %d s\n", WATCHDOG_TIMEOUT_S);
 }
 
 void loop() {
-  // Feed watchdog
-  safety.feedWatchdog();
+  // Feed the hardware task watchdog
+  esp_task_wdt_reset();
 
   // Handle OTA updates
   network.handleOTA();

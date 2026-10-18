@@ -21,6 +21,13 @@ bool WebServerManager::begin() {
   setupRoutes();
   server.begin();
 
+  if (strlen(API_TOKEN) == 0) {
+    DEBUG_PRINTLN("WARNING: API_TOKEN is empty - write API and OTA are "
+                  "UNPROTECTED (development/simulation only)");
+  } else {
+    DEBUG_PRINTLN("API token protection enabled (write API + OTA)");
+  }
+
   DEBUG_PRINTLN("Web server started successfully");
   DEBUG_PRINTLN("Access at: http://" + network->getIPAddress());
 
@@ -186,6 +193,9 @@ void WebServerManager::setupAPIEndpoints() {
         endpoint.path, HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
         [this, endpoint](AsyncWebServerRequest *request, uint8_t *data,
                          size_t len, size_t index, size_t total) {
+          if (!requireWriteAuth(request)) {
+            return;
+          }
           String msg;
           bool success = (api->*(endpoint.handler))(data, len, msg);
           sendJsonResponse(request, success ? 200 : 400, success, msg);
@@ -204,11 +214,15 @@ void WebServerManager::setupAPIEndpoints() {
        &APIHandler::handleHumidityAutotuneStart},
       {"/api/autotune/humidity/abort",
        &APIHandler::handleHumidityAutotuneAbort},
-      {"/api/program/stop", &APIHandler::handleStopProgram}};
+      {"/api/program/stop", &APIHandler::handleStopProgram},
+      {"/api/safety/reset", &APIHandler::handleResetSafety}};
 
   for (const auto &endpoint : actionEndpoints) {
     server.on(endpoint.path, HTTP_POST,
               [this, endpoint](AsyncWebServerRequest *request) {
+                if (!requireWriteAuth(request)) {
+                  return;
+                }
                 String msg;
                 bool success = (api->*(endpoint.handler))(msg);
                 sendJsonResponse(request, success ? 200 : 400, success, msg);
@@ -219,6 +233,9 @@ void WebServerManager::setupAPIEndpoints() {
       "/api/presets/*", HTTP_PUT, [](AsyncWebServerRequest *request) {}, NULL,
       [this](AsyncWebServerRequest *request, uint8_t *data, size_t len,
              size_t index, size_t total) {
+        if (!requireWriteAuth(request)) {
+          return;
+        }
         String url = request->url();
         String id = url.substring(url.lastIndexOf('/') + 1);
         String msg;
@@ -228,6 +245,9 @@ void WebServerManager::setupAPIEndpoints() {
 
   server.on("/api/presets/*", HTTP_DELETE,
             [this](AsyncWebServerRequest *request) {
+              if (!requireWriteAuth(request)) {
+                return;
+              }
               String url = request->url();
               String id = url.substring(url.lastIndexOf('/') + 1);
               String msg;
@@ -237,7 +257,10 @@ void WebServerManager::setupAPIEndpoints() {
 
   server.on(
       "/api/ota", HTTP_POST,
-      [](AsyncWebServerRequest *request) {
+      [this](AsyncWebServerRequest *request) {
+        if (!requireWriteAuth(request)) {
+          return;
+        }
         bool success = !Update.hasError();
         String json = success
                           ? "{\"success\":true,\"message\":\"Update "
@@ -257,6 +280,12 @@ void WebServerManager::setupAPIEndpoints() {
       [this](AsyncWebServerRequest *request, String filename, size_t index,
              uint8_t *data, size_t len, bool final) {
         if (index == 0) {
+          // Never touch flash for an unauthenticated upload; the 401 itself is
+          // sent by the completion handler.
+          if (!isAuthorized(request)) {
+            DEBUG_PRINTLN("[AUTH] rejected OTA upload");
+            return;
+          }
           if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
             Update.printError(Serial);
           }
@@ -276,6 +305,26 @@ void WebServerManager::sendJsonResponse(AsyncWebServerRequest *request,
   String json = "{\"success\":" + String(success ? "true" : "false") +
                 ",\"message\":\"" + message + "\"}";
   request->send(code, "application/json", json);
+}
+
+bool WebServerManager::isAuthorized(AsyncWebServerRequest *request) {
+  if (strlen(API_TOKEN) == 0) {
+    return true; // No token configured: development/simulation only.
+  }
+  return request->hasHeader("X-Api-Token") &&
+         request->header("X-Api-Token") == API_TOKEN;
+}
+
+bool WebServerManager::requireWriteAuth(AsyncWebServerRequest *request) {
+  if (isAuthorized(request)) {
+    return true;
+  }
+  DEBUG_PRINTF("[AUTH] rejected %s %s\n", request->methodToString(),
+               request->url().c_str());
+  request->send(401, "application/json",
+                "{\"success\":false,\"message\":\"Token API mancante o non "
+                "valido\"}");
+  return false;
 }
 
 void WebServerManager::setupWebSocket() {
@@ -305,5 +354,11 @@ void WebServerManager::onWebSocketEvent(AsyncWebSocket *server,
 }
 
 void WebServerManager::broadcastUpdate(float temp, float humidity) {
-  ws.textAll(api->getStatusJson(network));
+  // Frame shape is part of the published contract (shared/api-contract.json):
+  //   {"type":"update","data":<SystemStatus>}
+  // The webapp client ignores anything else.
+  String frame = "{\"type\":\"update\",\"data\":";
+  frame += api->getStatusJson(network);
+  frame += "}";
+  ws.textAll(frame);
 }

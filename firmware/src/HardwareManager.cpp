@@ -107,10 +107,13 @@ bool HardwareManager::readSensor(float &temperature, float &humidity) {
   }
   lastSensorRead = millis();
 
+  float newTemperature = 0.0f;
+  float newHumidity = 0.0f;
+
 #ifdef SIMULATOR_AVAILABLE
   // Use simulator if active
   if (usingSimulator) {
-    if (!simulator.readSensor(temperature, humidity)) {
+    if (!simulator.readSensor(newTemperature, newHumidity)) {
       return false;
     }
   } else {
@@ -119,25 +122,28 @@ bool HardwareManager::readSensor(float &temperature, float &humidity) {
     sensors_event_t humidityEvent, tempEvent;
     sht4.getEvent(&humidityEvent, &tempEvent);
 
-    temperature = tempEvent.temperature;
-    humidity = humidityEvent.relative_humidity;
+    newTemperature = tempEvent.temperature;
+    newHumidity = humidityEvent.relative_humidity;
 #ifdef SIMULATOR_AVAILABLE
   }
 #endif
 
-  // Validate reading
-  if (!validateReading(temperature, humidity)) {
+  // Validate before touching the cached values or the caller's variables: a
+  // failed read must never overwrite the last good measurement.
+  if (!validateReading(newTemperature, newHumidity)) {
     sensorErrorCount++;
     DEBUG_PRINTF("Invalid sensor reading: %.1f°C, %.1f%% (errors: %d)\n",
-                 temperature, humidity, sensorErrorCount);
+                 newTemperature, newHumidity, sensorErrorCount);
     return false;
   }
 
   // Successful read
   sensorErrorCount = 0;
   lastSuccessfulRead = millis();
-  lastTemperature = temperature;
-  lastHumidity = humidity;
+  lastTemperature = newTemperature;
+  lastHumidity = newHumidity;
+  temperature = newTemperature;
+  humidity = newHumidity;
 
   return true;
 }
@@ -162,14 +168,19 @@ bool HardwareManager::validateReading(float temp, float humidity) {
 }
 
 bool HardwareManager::isSensorHealthy() {
+  // No successful read yet: there is no measurement to act on. Without this the
+  // control loop reads the 0.0 °C placeholder and refuses to heat.
+  if (lastSuccessfulRead == 0) {
+    return false;
+  }
+
   // Check if we've had too many consecutive errors
   if (sensorErrorCount >= SENSOR_ERROR_THRESHOLD) {
     return false;
   }
 
   // Check if we've had a successful read recently
-  if (millis() - lastSuccessfulRead > SENSOR_HEALTH_TIMEOUT &&
-      lastSuccessfulRead > 0) {
+  if (millis() - lastSuccessfulRead > SENSOR_HEALTH_TIMEOUT) {
     return false;
   }
 
