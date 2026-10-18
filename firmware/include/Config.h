@@ -137,6 +137,10 @@
 #define SENSOR_HEALTH_TIMEOUT 10000 // ms - wait 10s before health alarm
 #define WATCHDOG_TIMEOUT_MS 30000   // Software watchdog timeout (legacy, unused)
 #define WATCHDOG_TIMEOUT_S 30        // Hardware task watchdog timeout (seconds)
+// Emergency escape hatch: set to 0 to skip arming the task watchdog entirely.
+// Use it if a blocking library ever trips the watchdog on real hardware; the
+// timeout is deliberately generous (30 s) so only a real hang should trip it.
+#define ENABLE_TASK_WATCHDOG 1
 #define MAX_HEATER_ON_TIME 3600000  // Max continuous heater time (1 hour)
 
 // ============================================

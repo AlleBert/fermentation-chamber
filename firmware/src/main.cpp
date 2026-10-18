@@ -115,6 +115,7 @@ void setup() {
 
   // Hardware task watchdog: the only watchdog that can recover a hung loop.
   // The previous software watchdog was fed unconditionally and never expired.
+#if ENABLE_TASK_WATCHDOG
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   esp_task_wdt_config_t twdtConfig = {};
   twdtConfig.timeout_ms = WATCHDOG_TIMEOUT_S * 1000;
@@ -132,11 +133,16 @@ void setup() {
     DEBUG_PRINTF("WARNING: task watchdog add returned %d\n", (int)wdtAdd);
   }
   DEBUG_PRINTF("Task watchdog armed: %d s\n", WATCHDOG_TIMEOUT_S);
+#else
+  DEBUG_PRINTLN("Task watchdog disabled (ENABLE_TASK_WATCHDOG 0)");
+#endif
 }
 
 void loop() {
   // Feed the hardware task watchdog
+#if ENABLE_TASK_WATCHDOG
   esp_task_wdt_reset();
+#endif
 
   // Handle OTA updates
   network.handleOTA();
