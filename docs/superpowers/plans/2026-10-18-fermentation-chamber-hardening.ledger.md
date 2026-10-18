@@ -12,6 +12,8 @@ Commits:
 | `a11d7e5` | `chore:` stop tracking `firmware/.pio/` and `firmware/data/` |
 | `848f2a7` | `feat(firmware):` token-protected writes/OTA, task watchdog, sensor-health fix, WS frame, safety reset |
 | `c91948e` | `feat(webapp):` transport by origin, commands over REST locally, contract + CI + docs |
+| `0e99616` | `docs:` test tiers, setpoint vs safety limits, this ledger |
+| `534df90` | `feat(firmware):` `ENABLE_TASK_WATCHDOG` escape hatch |
 
 ## Status per task
 
@@ -39,7 +41,7 @@ Commits:
 
 | ID | Status | Evidence / notes |
 |---|---|---|
-| F1 | **Done** | ESP32 task watchdog (`esp_task_wdt`, 30 s, panic) replaces the never-firing software watchdog; version-guarded for Arduino core 2.x/3.x. The dead software watchdog code was deleted. The "does a hung loop reset the board" test is Tier 3. |
+| F1 | **Done** | ESP32 task watchdog (`esp_task_wdt`, 30 s, panic) replaces the never-firing software watchdog; version-guarded for Arduino core 2.x/3.x, with `ENABLE_TASK_WATCHDOG 0` as a one-line escape hatch in case a blocking library trips it on the real board. The dead software watchdog code was deleted. The "does a hung loop reset the board" test is Tier 3. |
 | F2 | **Done (partially)** | Below `TEMP_SAFETY_MIN` is now a throttled warning and heating stays allowed; the shared `errorCount` is no longer incremented for it. Separate error counters per class were not introduced (still one counter for the remaining classes). |
 | F3 | **Done** | `isSensorHealthy()` returns false until the first successful read, and `readSensor()` no longer overwrites cached/caller values with an invalid reading. "Actuators OFF before `hardware.begin()`" was already satisfied by `initPins()` — verified, no change needed. |
 | F4 | **Done (API + web), not on the TFT** | `POST /api/safety/reset` + `handleResetSafety` + the "Reset emergenza" button in the dashboard warning banner. `DisplayManager` was not touched, so the TFT has no reset affordance yet. |
@@ -93,7 +95,9 @@ Commits:
    `HardwareManager.cpp`, `main.cpp` and `shared/` carry the safety-relevant
    changes.
 4. **Run Tier 2 and Tier 3** from `docs/TESTING.md` on the real board with the
-   actuators disconnected first.
+   actuators disconnected first. If the board reboot-loops after flashing, set
+   `ENABLE_TASK_WATCHDOG 0` in `Config.h` and reflash: nothing else in this
+   change can prevent the firmware from running.
 5. When the Wokwi quota resets: `bash tools/verify-wokwi.sh`.
 
 ## Deviations from the plan
