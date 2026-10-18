@@ -3,6 +3,33 @@ import type { SystemStatus, SetpointsRequest, ToggleRequest, ModeRequest, ApiRes
 
 const API_BASE = window.location.origin;
 
+// Shared secret for write endpoints and OTA (see firmware/include/secrets.h).
+// Kept in localStorage so a phone only has to enter it once per device.
+const TOKEN_STORAGE_KEY = 'api_token';
+
+export function getApiToken(): string {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) ?? '';
+}
+
+export function setApiToken(token: string): void {
+    if (token) {
+        localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+}
+
+type UnauthorizedListener = () => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+/** Notifies subscribers when the device rejects a request for a missing/bad token. */
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+    unauthorizedListeners.add(listener);
+    return () => {
+        unauthorizedListeners.delete(listener);
+    };
+}
+
 class ApiClient {
     public instance: AxiosInstance;
 
@@ -13,6 +40,24 @@ class ApiClient {
                 'Content-Type': 'application/json',
             },
         });
+
+        this.instance.interceptors.request.use((config) => {
+            const token = getApiToken();
+            if (token) {
+                config.headers.set('X-Api-Token', token);
+            }
+            return config;
+        });
+
+        this.instance.interceptors.response.use(
+            (response) => response,
+            (error) => {
+                if (error?.response?.status === 401) {
+                    unauthorizedListeners.forEach((listener) => listener());
+                }
+                return Promise.reject(error);
+            }
+        );
     }
 
     async getStatus(): Promise<SystemStatus> {
@@ -50,6 +95,32 @@ class ApiClient {
         return response.data;
     }
 
+    async setHumidityPID(kp: number, ki: number): Promise<ApiResponse> {
+        const body = { kp, ki };
+        const response = await this.instance.post<ApiResponse>('/api/pid/humidity', body);
+        return response.data;
+    }
+
+    /** Restores the firmware's compile-time PID defaults. */
+    async resetPID(type: 'thermal' | 'humidity' = 'thermal'): Promise<ApiResponse> {
+        const path = type === 'humidity' ? '/api/pid/humidity' : '/api/pid';
+        const response = await this.instance.post<ApiResponse>(path, { reset: true });
+        return response.data;
+    }
+
+    // Autotune
+    async startAutotune(type: 'thermal' | 'humidity' = 'thermal'): Promise<ApiResponse> {
+        const path = type === 'humidity' ? '/api/autotune/humidity/start' : '/api/autotune/start';
+        const response = await this.instance.post<ApiResponse>(path);
+        return response.data;
+    }
+
+    async abortAutotune(type: 'thermal' | 'humidity' = 'thermal'): Promise<ApiResponse> {
+        const path = type === 'humidity' ? '/api/autotune/humidity/abort' : '/api/autotune/abort';
+        const response = await this.instance.post<ApiResponse>(path);
+        return response.data;
+    }
+
     // Preset Management
     async getPresets(): Promise<any[]> {
         const response = await this.instance.get<any[]>('/api/presets');
@@ -79,6 +150,12 @@ class ApiClient {
 
     async stopProgram(): Promise<ApiResponse> {
         const response = await this.instance.post<ApiResponse>('/api/program/stop');
+        return response.data;
+    }
+
+    /** Clears a latched emergency shutdown without rebooting the device. */
+    async resetSafety(): Promise<ApiResponse> {
+        const response = await this.instance.post<ApiResponse>('/api/safety/reset');
         return response.data;
     }
 

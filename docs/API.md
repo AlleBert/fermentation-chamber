@@ -9,6 +9,23 @@ All API endpoints are relative to the ESP32's IP address:
 http://<ESP32_IP>/api/
 ```
 
+## Authentication
+
+Every write endpoint (`POST`, `PUT`, `DELETE`) and `POST /api/ota` require the
+shared token configured in `firmware/include/secrets.h` (`API_TOKEN`), sent as:
+
+```
+X-Api-Token: <API_TOKEN>
+```
+
+Requests without it are answered with `401` and
+`{"success":false,"message":"Token API mancante o non valido"}`. Read endpoints
+(`GET`) do not require a token. When `API_TOKEN` is empty the check is disabled
+(development/simulation only) and the firmware prints a warning at boot.
+
+No CORS headers are sent: the API is only usable from a page served by the
+device itself.
+
 ## REST API Endpoints
 
 ### GET /api/status
@@ -168,6 +185,28 @@ Update PID parameters (advanced).
 
 ---
 
+### POST /api/safety/reset
+
+Clears a latched emergency shutdown without rebooting the device.
+
+**Request**
+```json
+{}
+```
+
+**Response**
+```json
+{
+  "success": true,
+  "message": "Emergenza azzerata"
+}
+```
+
+Returns `success: true` with `"Nessuna emergenza attiva"` when no emergency is
+latched. Requires the `X-Api-Token` header.
+
+---
+
 ## WebSocket API
 
 ### Connection
@@ -179,7 +218,8 @@ ws://<ESP32_IP>/ws
 
 ### Server → Client Messages
 
-The server sends updates every 1 second:
+The server sends updates every 1 second. `data` is the **full status object**,
+identical to the body of `GET /api/status`:
 
 ```json
 {
@@ -187,13 +227,18 @@ The server sends updates every 1 second:
   "data": {
     "temperature": 25.5,
     "humidity": 65.0,
+    "setpoints": { "temperature": 28.0, "humidity": 70.0 },
     "heater": true,
     "humidifier": false,
-    "fan": true,
-    "timestamp": 1702394400
+    "mode": "auto",
+    "pid": { "kp": 2.0, "ki": 0.5, "kd": 1.0 },
+    "active_program": { "active": false, "name": "", "remaining": 0 }
   }
 }
 ```
+
+Clients written against an older subset (`temperature`, `humidity`, `heater`,
+`humidifier`, `fan`, `timestamp`) keep working; extra fields are additive.
 
 ### Client → Server Messages
 

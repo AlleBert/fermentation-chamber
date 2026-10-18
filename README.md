@@ -4,12 +4,12 @@ A complete full-stack ESP32-based fermentation chamber control system with real-
 
 ## 🌟 Features
 
-- **Real-time Monitoring**: WebSocket-based live updates (1 second interval)
+- **Real-time Monitoring**: live updates over the device WebSocket (UI served by the controller) or MQTT (cloud UI), 1 second interval
 - **Precise Control**: PID temperature control and ON/OFF humidity control
-- **Safety Features**: Thermal runaway protection, watchdog timer, sensor error detection
+- **Safety Features**: ESP32 task watchdog, thermal runaway protection, actuator runtime limits, sensor health detection, token-protected commands and OTA
 - **Modern Web UI**: Responsive React-based interface with live charts
 - **Auto/Manual Modes**: Automatic control or manual device operation
-- **Remote Access**: Control from any device on your network
+- **Remote Access**: open the device UI from any device on your network (REST + WebSocket), or from the cloud UI over MQTT; commands require the API token (LAN) or broker credentials (cloud)
 
 ## 🏗️ System Architecture
 
@@ -53,13 +53,23 @@ fermentation-chamber/
 cd fermentation-chamber
 ```
 
-### 2. Configure WiFi
+### 2. Configure credentials and secrets
 
-Edit `firmware/include/Config.h`:
+Credentials are no longer stored in git. Copy the example and fill it in:
+
+```bash
+cp firmware/include/secrets.h.example firmware/include/secrets.h
+```
+
 ```cpp
 #define WIFI_SSID "YourWiFiSSID"
 #define WIFI_PASSWORD "YourWiFiPassword"
+#define API_TOKEN "<openssl rand -hex 16>"   // protects command endpoints + OTA
 ```
+
+`secrets.h` is git-ignored; `Config.h` keeps placeholders so the build still
+works without it. Details and rotation steps:
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ### 3. Build and Deploy
 

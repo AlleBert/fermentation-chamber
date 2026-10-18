@@ -43,16 +43,23 @@ PlatformIO will automatically install firmware dependencies on first build.
 
 ---
 
-### 2. Configure WiFi
+### 2. Configure credentials and secrets
 
-Edit `firmware/include/Config.h`:
+Credentials are **not** stored in git. Copy the example file and fill it in:
+
+```bash
+cp firmware/include/secrets.h.example firmware/include/secrets.h
+```
 
 ```cpp
 #define WIFI_SSID "YourNetworkName"
 #define WIFI_PASSWORD "YourNetworkPassword"
+#define API_TOKEN "..."        // openssl rand -hex 16
 ```
 
 **Important**: Use 2.4GHz WiFi (ESP32 doesn't support 5GHz)
+
+See [Secrets, rotation and the API token](#secrets-rotation-and-the-api-token).
 
 ---
 
@@ -63,8 +70,8 @@ If your wiring differs, edit `firmware/include/Config.h`:
 ```cpp
 #define I2C_SDA 21          // Change if needed
 #define I2C_SCL 22
-#define PIN_SSR_HEATER 25
-#define PIN_MOSFET_HUMIDIFIER 26
+#define PIN_SSR_HEATER 26
+#define PIN_MOSFET_HUMIDIFIER 25
 #define PIN_FAN 27
 ```
 
@@ -495,3 +502,80 @@ If you encounter issues:
 ---
 
 **Deployment complete! Your fermentation chamber is ready to use! 🍞**
+
+---
+
+## Secrets, rotation and the API token
+
+### Where secrets live
+
+| Secret | File | Notes |
+|---|---|---|
+| WiFi SSID/password | `firmware/include/secrets.h` | git-ignored (see `secrets.h.example`) |
+| MQTT broker/user/password | `firmware/include/secrets.h` | git-ignored |
+| `API_TOKEN` | `firmware/include/secrets.h` | protects write endpoints + OTA |
+
+`firmware/include/Config.h` keeps `REPLACE_ME` placeholders so a build without
+`secrets.h` still compiles (the compiler emits a `#warning`). Values are
+`#ifndef`-guarded, so `-D` overrides win — that is how the `wokwi` environment
+injects dummy credentials.
+
+### Rotation
+
+The WiFi and MQTT credentials were committed to this repository (and its PRs),
+so they must be treated as **compromised** and rotated:
+
+1. **HiveMQ Cloud**: create a new credential (ideally one per client, see the
+   ACL note below), put it in `firmware/include/secrets.h`, reflash, verify the
+   device connects, then delete the old credential.
+2. **WiFi**: change the passphrase on the access point, update `secrets.h`,
+   reflash.
+3. Verify with `pio device monitor` that the device connects and that
+   `API token protection enabled` is printed at boot.
+4. Never paste the new values into an issue, a commit message, or a chat.
+
+### The API token
+
+`API_TOKEN` is required by every write endpoint (`POST`/`PUT`/`DELETE`, sent as
+the `X-Api-Token` header) and by `POST /api/ota`. Read endpoints
+(`GET /api/status`, presets, autotune status) stay open.
+
+- Generate one: `openssl rand -hex 16`
+- Opening the device UI (`http://<device-ip>/`) asks for the token the first
+  time a command is rejected with `401`; it is then kept in `localStorage`
+  under `api_token`.
+- The token is **not** needed on the cloud path: MQTT commands are
+  authenticated by the broker.
+- An empty `API_TOKEN` disables the check. That is only for local development
+  and simulation; the firmware logs a loud warning at boot when it is empty.
+
+### CORS is intentionally absent
+
+The controller sends **no** `Access-Control-Allow-Origin` header. A page served
+from another origin (for example the Vercel-hosted UI) therefore cannot read or
+write the device API from a browser. This is deliberate: a page on the public
+Internet must not be able to actuate the chamber through a browser that happens
+to be on the home network.
+
+### Which transport is used
+
+| UI served by | Transport | Requirement |
+|---|---|---|
+| the device itself (`http://<device-ip>/`) | REST + WebSocket, same origin | `API_TOKEN` for commands |
+| anywhere else (Vercel, HTTPS) | MQTT over WSS (`:8884/mqtt`) | broker credentials |
+
+The choice is made from the page origin, not from whether MQTT is configured,
+so the dashboard is never hidden behind a login when the UI is served locally.
+
+### Broker ACL for the browser credentials
+
+The browser credentials are visible to anyone who can load the page (they are
+entered in the UI and kept in `localStorage`). Create a dedicated HiveMQ
+credential whose permissions are limited to this device's topics:
+
+- publish: `chamber/chamber-001/set`, `chamber/chamber-001/preset/set`,
+  `chamber/chamber-001/pid/set`, `chamber/chamber-001/pid/humidity/set`,
+  `chamber/chamber-001/autotune/set`
+- subscribe: `chamber/chamber-001/#`
+
+That way a leaked browser credential cannot touch any other device or topic.

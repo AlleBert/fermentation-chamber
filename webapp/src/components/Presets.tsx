@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Plus, Edit2, Trash2, Play, Thermometer, Droplets, Clock, X } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { apiClient } from '../api/client';
+import { isDeviceHosted } from '../api/mode';
 import { useMqtt } from '../context/MqttContext';
 import { logger } from '../utils/logger';
 
@@ -239,7 +240,7 @@ function ConfirmDeleteModal({ isOpen, onClose, onConfirm, presetName }: { isOpen
 
 export function Presets({ status, onNavigate }: { status: any, onNavigate: () => void }) {
     const { showToast } = useToast();
-    const { publish, isConfigured, telemetry, presets } = useMqtt();
+    const { publish, telemetry, presets } = useMqtt();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isConfirmOpen, setIsConfirmOpen] = useState(false);
     const [presetToDelete, setPresetToDelete] = useState<FermentationPreset | null>(null);
@@ -266,7 +267,14 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
         setLoading(true);
         const deviceId = telemetry?.device_id || 'chamber-001';
         try {
-            if (editingPreset) {
+            if (isDeviceHosted) {
+                // Same-origin REST: the device owns the preset store.
+                if (editingPreset) {
+                    await apiClient.updatePreset(editingPreset.id, { ...newPreset });
+                } else {
+                    await apiClient.createPreset({ ...newPreset });
+                }
+            } else if (editingPreset) {
                 const payload = {
                     action: 'update_preset',
                     id: editingPreset.id,
@@ -305,10 +313,14 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
         if (!presetToDelete) return;
         const deviceId = telemetry?.device_id || 'chamber-001';
         try {
-            publish(`chamber/${deviceId}/preset/set`, JSON.stringify({
-                action: 'delete_preset',
-                id: presetToDelete.id
-            }));
+            if (isDeviceHosted) {
+                await apiClient.deletePreset(presetToDelete.id);
+            } else {
+                publish(`chamber/${deviceId}/preset/set`, JSON.stringify({
+                    action: 'delete_preset',
+                    id: presetToDelete.id
+                }));
+            }
             showToast('Richiesta eliminazione inviata', 'success');
         } catch (e) {
             console.error('Failed to delete preset:', e);
@@ -323,7 +335,7 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
         setLoading(true);
         const deviceId = telemetry?.device_id || 'chamber-001';
         try {
-            if (isConfigured) {
+            if (!isDeviceHosted) {
                 publish(`chamber/${deviceId}/set`, JSON.stringify({
                     action: 'start_program', name: preset.name,
                     temperature: preset.temperature ?? 0, humidity: preset.humidity ?? 0,
@@ -349,7 +361,7 @@ export function Presets({ status, onNavigate }: { status: any, onNavigate: () =>
         setLoading(true);
         const deviceId = telemetry?.device_id || 'chamber-001';
         try {
-            if (isConfigured) {
+            if (!isDeviceHosted) {
                 publish(`chamber/${deviceId}/set`, JSON.stringify({ action: 'stop_program' }));
             } else {
                 await apiClient.stopProgram();

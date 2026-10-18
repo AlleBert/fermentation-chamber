@@ -4,6 +4,8 @@ import { TriangleAlert, Zap, Flame, Droplets, RotateCcw } from 'lucide-react';
 import { useMqtt } from '../context/MqttContext';
 import { useToast } from '../context/ToastContext';
 import { logger } from '../utils/logger';
+import { apiClient } from '../api/client';
+import { isDeviceHosted } from '../api/mode';
 import { SystemStatus } from '../../../shared/types';
 
 interface PIDControlCardProps {
@@ -124,18 +126,28 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
         pendingVersion.current = version;
 
         try {
-            let topic, payload;
-            if (type === 'temp') {
-                topic = `chamber/${status?.device_id}/pid/set`;
-                payload = { ...localPid, ver: version };
-                logger.pid('UPDATING THERMAL PID', payload);
+            if (isDeviceHosted) {
+                if (type === 'temp') {
+                    logger.pid('UPDATING THERMAL PID', localPid);
+                    await apiClient.setPID(localPid.kp, localPid.ki, localPid.kd);
+                } else {
+                    logger.pid('UPDATING HUMIDITY PID', localHumPid);
+                    await apiClient.setHumidityPID(localHumPid.kp, localHumPid.ki);
+                }
             } else {
-                topic = `chamber/${status?.device_id}/pid/humidity/set`;
-                payload = { ...localHumPid, ver: version };
-                logger.pid('UPDATING HUMIDITY PID', payload);
-            }
+                let topic, payload;
+                if (type === 'temp') {
+                    topic = `chamber/${status?.device_id}/pid/set`;
+                    payload = { ...localPid, ver: version };
+                    logger.pid('UPDATING THERMAL PID', payload);
+                } else {
+                    topic = `chamber/${status?.device_id}/pid/humidity/set`;
+                    payload = { ...localHumPid, ver: version };
+                    logger.pid('UPDATING HUMIDITY PID', payload);
+                }
 
-            publish(topic, JSON.stringify(payload));
+                publish(topic, JSON.stringify(payload));
+            }
             showToast(`Richiesta aggiornamento ${type === 'temp' ? 'Temperatura' : 'Umidità'} inviata`, 'success');
         } catch (e) {
             showToast('Errore durante aggiornamento', 'error');
@@ -152,19 +164,21 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
 
         try {
             const version = Date.now();
-            let topic, payload;
 
             if (type === 'temp') {
                 setLocalPid({ kp: 2.0, ki: 0.5, kd: 1.0 });
-                topic = `chamber/${status?.device_id}/pid/set`;
-                payload = { reset: true, ver: version };
             } else {
                 setLocalHumPid({ kp: 5.0, ki: 0.1 });
-                topic = `chamber/${status?.device_id}/pid/humidity/set`;
-                payload = { reset: true, ver: version };
             }
 
-            publish(topic, JSON.stringify(payload));
+            if (isDeviceHosted) {
+                await apiClient.resetPID(type === 'temp' ? 'thermal' : 'humidity');
+            } else {
+                const topic = type === 'temp'
+                    ? `chamber/${status?.device_id}/pid/set`
+                    : `chamber/${status?.device_id}/pid/humidity/set`;
+                publish(topic, JSON.stringify({ reset: true, ver: version }));
+            }
             showToast('Richiesta ripristino inviata', 'success');
         } catch (e) {
             showToast('Errore ripristino', 'error');
@@ -175,12 +189,16 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
 
     const handleAutotuneStart = async (type: 'temp' | 'hum') => {
         try {
-            const topic = `chamber/${status?.device_id}/autotune/set`;
-            const payload = {
-                action: 'start',
-                type: type === 'temp' ? 'thermal' : 'humidity'
-            };
-            publish(topic, JSON.stringify(payload));
+            if (isDeviceHosted) {
+                await apiClient.startAutotune(type === 'temp' ? 'thermal' : 'humidity');
+            } else {
+                const topic = `chamber/${status?.device_id}/autotune/set`;
+                const payload = {
+                    action: 'start',
+                    type: type === 'temp' ? 'thermal' : 'humidity'
+                };
+                publish(topic, JSON.stringify(payload));
+            }
             showToast('Richiesta avvio calibrazione inviata', 'info');
 
             // Anticipiamo lo stato localmente per UI reattiva
@@ -194,12 +212,16 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
     const handleCancelAutotune = async (type: 'temp' | 'hum') => {
         setLoading(true);
         try {
-            const topic = `chamber/${status?.device_id}/autotune/set`;
-            const payload = {
-                action: 'abort',
-                type: type === 'temp' ? 'thermal' : 'humidity'
-            };
-            publish(topic, JSON.stringify(payload));
+            if (isDeviceHosted) {
+                await apiClient.abortAutotune(type === 'temp' ? 'thermal' : 'humidity');
+            } else {
+                const topic = `chamber/${status?.device_id}/autotune/set`;
+                const payload = {
+                    action: 'abort',
+                    type: type === 'temp' ? 'thermal' : 'humidity'
+                };
+                publish(topic, JSON.stringify(payload));
+            }
             showToast('Richiesta interruzione inviata', 'info');
 
             // Reset ottimistico immediato per UI fluida

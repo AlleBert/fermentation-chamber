@@ -7,6 +7,7 @@
         "dev": "vite",
         "build": "tsc && vite build",
         "preview": "vite preview",
+        "contract": "node ../tools/check-contract.js",
         "deploy": "npm run build && node ../tools/build-and-deploy.js",
         "ili9488": "vite ../tools/ui-prototype",
         "dev:sim": "VITE_API_TARGET=http://localhost:8180 vite"

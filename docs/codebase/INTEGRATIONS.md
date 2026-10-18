@@ -1,0 +1,73 @@
+# Integrations
+
+> Staging: destinazione finale `docs/codebase/INTEGRATIONS.md`.
+
+## Core Sections (Required)
+
+### 1) External Services
+
+| Service | Purpose | Auth | Evidence |
+|---|---|---|---|
+| HiveMQ Cloud | MQTT broker for remote telemetry + commands | username/password (TLS) | `firmware/include/Config.h:36-47`, `webapp/src/context/MqttContext.tsx:90-91` |
+| NTP (`pool.ntp.org`) | device clock | none | `firmware/include/Config.h:28-29` |
+| WiFi AP (`DOMOTICA`) | device network (LAN only) | WPA PSK | `firmware/include/Config.h:12-17` |
+| Vercel (user-provided) | hosts the webapp UI (HTTPS) | N/A | user statement; not in repo |
+
+### 2) Databases / Persistence
+
+| Store | Used for | Evidence |
+|---|---|---|
+| LittleFS (on-device flash) | UI assets, `autotune_log.csv`, saved presets | `firmware/src/main.cpp:43`, `Config.h:112` |
+| `localStorage` (browser) | `mqtt_config` (broker + credentials), `systemStatus`, `last_device_id`, `debug_enabled` | `webapp/src/context/MqttContext.tsx:43,100,194`, `webapp/src/App.tsx:29,121,147`, `webapp/src/utils/logger.ts:11` |
+| NVS | WiFi/other blob storage (implicit via Arduino core) | boot log `nvs_open failed: NOT_FOUND` |
+
+No relational/cloud database.
+
+### 3) Data Contracts (the three hand-synced copies)
+
+| Artifact | Consumer | Evidence |
+|---|---|---|
+| `shared/types.ts` | webapp | imported in `webapp/src/**` |
+| `shared/types.h` | firmware | included by `firmware/**` |
+| `shared/api-contract.json` | documentation / humans | `shared/api-contract.json:122-159` |
+| `webapp/src/api/client.ts` | 4th, implicit consumer of the same shape | `webapp/src/api/client.ts` |
+
+**There is no codegen and no drift test.** Editing one copy requires editing all.
+
+### 4) HTTP / WebSocket API Surface (device)
+
+- Read: `/api/status`, `/api/...` GET endpoints (see `docs/API.md`).
+- Write: setpoints, mode, presets (`PUT /api/presets/*`, `DELETE /api/presets/*`), actions (`POST /api/autotune/*`, `/api/program/stop`). Evidence: `firmware/src/WebSrv.cpp:200-236`.
+- Firmware update: `POST /api/ota` (multipart upload via `Update`). Evidence: `firmware/src/WebSrv.cpp:238-270`.
+- WebSocket: `/ws`, broadcast every 1 s. Evidence: `firmware/src/WebSrv.cpp:292-298`.
+- **Authentication: none.** No `authenticate`/`Authorization` anywhere in `firmware/src|include` (grep, 2026-10-18).
+
+### 5) MQTT Topics
+
+- Subscribed (commands): `firmware/src/MqttManager.cpp:145-155`.
+- Published (telemetry, logs, PID params, presets): `firmware/src/MqttManager.cpp:353-529`.
+- Device id: `chamber-001` (`Config.h:48`); topics namespaced under `fermentation/`.
+- Transport to device: TLS :8883. Browser: WSS :8884 `/mqtt` (forced). Evidence: `Config.h:40`, `MqttContext.tsx:90-91`.
+
+### 6) Auth / Security Posture (current)
+
+| Aspect | Current state | Evidence |
+|---|---|---|
+| Device HTTP API | unauthenticated | grep for auth → empty |
+| Device OTA | unauthenticated, no signature/version check | `WebSrv.cpp:238-270` |
+| Device secrets | committed in `Config.h` (WiFi + MQTT) | `Config.h:12-47` |
+| Browser broker credentials | typed by the user, stored in `localStorage` | `ConnectionSettings.tsx:7-19`, `MqttContext.tsx:100` |
+| Broker hostname | hardcoded in the UI | `ConnectionSettings.tsx:7` |
+| OTA (ArduinoOTA) | enabled, no password set | `NetworkManager.cpp:78-112` |
+
+### 7) Evidence
+
+- `firmware/include/Config.h`, `firmware/src/MqttManager.cpp`, `firmware/src/WebSrv.cpp`
+- `webapp/src/context/MqttContext.tsx`, `webapp/src/components/ConnectionSettings.tsx`
+- `shared/api-contract.json`
+- grep for auth (`firmware/src`, `firmware/include`) — no matches
+
+## Extended Sections (Optional)
+
+- **[ASK USER]** What is the HiveMQ ACL for the credentials used by the browser? Can they publish to the command topics?
+- **[TODO]** Whether the device's MQTT TLS client validates the broker certificate (`MqttManager.cpp`) — not yet verified.

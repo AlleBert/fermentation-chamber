@@ -86,14 +86,9 @@ export interface ApiResponse {
 
 export interface WebSocketUpdate {
     type: 'update';
-    data: {
-        temperature: number;
-        humidity: number;
-        heater: boolean;
-        humidifier: boolean;
-        fan: boolean;
-        timestamp: number;
-    };
+    // The device pushes its whole status object on /ws: the same payload as
+    // GET /api/status. Fields beyond the ones below are expected to appear.
+    data: SystemStatus;
 }
 
 export interface WebSocketPing {

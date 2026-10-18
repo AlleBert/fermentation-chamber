@@ -40,7 +40,10 @@ struct PIDParams {
   float kd;
 };
 
-// WebSocket update structure
+// WebSocket update structure.
+// NOTE: the device sends its whole status object as `data` (same shape as
+// GET /api/status). The fields below are the subset clients may rely on;
+// treat the rest as additive. See shared/api-contract.json (websocket).
 struct WSUpdate {
   float temperature;
   float humidity;
