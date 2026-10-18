@@ -126,11 +126,16 @@
 // ============================================
 // Safety Parameters
 // ============================================
+// These are *safety* bounds, not user setpoint bounds (those are TEMP_MIN/MAX
+// and HUMIDITY_MIN/MAX above). Exceeding TEMP_SAFETY_MAX latches an emergency
+// shutdown; going below TEMP_SAFETY_MIN only logs a warning, because a cold
+// chamber must still be able to heat up. Sensor faults are caught separately
+// by HardwareManager::isSensorHealthy().
 #define TEMP_SAFETY_MAX 45.0f       // Emergency shutdown temperature
-#define TEMP_SAFETY_MIN 10.0f       // Emergency shutdown minimum
+#define TEMP_SAFETY_MIN 10.0f       // Warning-only low-temperature threshold
 #define SENSOR_ERROR_THRESHOLD 5    // Number of consecutive errors before alarm
 #define SENSOR_HEALTH_TIMEOUT 10000 // ms - wait 10s before health alarm
-#define WATCHDOG_TIMEOUT_MS 30000   // Software watchdog timeout (legacy)
+#define WATCHDOG_TIMEOUT_MS 30000   // Software watchdog timeout (legacy, unused)
 #define WATCHDOG_TIMEOUT_S 30        // Hardware task watchdog timeout (seconds)
 #define MAX_HEATER_ON_TIME 3600000  // Max continuous heater time (1 hour)
 

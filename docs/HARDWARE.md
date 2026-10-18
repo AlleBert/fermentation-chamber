@@ -305,3 +305,32 @@ For hardware issues, consult:
 - Component datasheets
 - Electrical safety standards
 - Local electrical codes
+
+---
+
+## Setpoint limits vs safety limits
+
+Two different sets of numbers are involved, and they are easy to confuse:
+
+| Range | Constants | Meaning |
+|---|---|---|
+| **User setpoints** | `TEMP_MIN` 15 °C, `TEMP_MAX` 40 °C, `HUMIDITY_MIN` 40 %, `HUMIDITY_MAX` 90 % | What the UI and the API accept as a target |
+| **Safety bounds** | `TEMP_SAFETY_MAX` 45 °C, `TEMP_SAFETY_MIN` 10 °C | What the firmware reacts to on its own |
+
+Behaviour at the safety bounds (see `SafetyManager::checkTemperatureSafety`):
+
+- **Above `TEMP_SAFETY_MAX`**: emergency shutdown is latched. The heater and
+  humidifier are forced off and stay off until `POST /api/safety/reset` (or a
+  reboot).
+- **Below `TEMP_SAFETY_MIN`**: a **warning is logged** (throttled to once per
+  minute) and heating remains possible. A cold chamber must still be able to
+  heat up; refusing to heat below the floor would make the device unable to
+  recover from a cold start.
+- A **sensor fault** (I2C failure, implausible reading, or no successful read
+  yet) is handled separately by `HardwareManager::isSensorHealthy()`, which
+  blocks actuation entirely. A disconnected probe therefore never looks like a
+  cold chamber.
+
+`WATCHDOG_TIMEOUT_S` (30 s) drives the ESP32 task watchdog in `main.cpp`. If the
+main loop stops feeding it, the board panics and reboots. `WATCHDOG_TIMEOUT_MS`
+is a leftover from the previous software watchdog and is no longer used.
