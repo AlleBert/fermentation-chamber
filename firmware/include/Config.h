@@ -9,13 +9,14 @@
 // ============================================
 // Secrets (git-ignored)
 // ============================================
-// Real WiFi/MQTT credentials and the API token live in include/secrets.h.
-// Copy secrets.h.example to secrets.h to provide them; the placeholders below
-// only keep the build working when secrets.h is missing.
+// Real WiFi/MQTT credentials and the API token live in include/secrets.h,
+// which is git-ignored and generated from .env by tools/gen-secrets.js
+// (cp .env.example .env && npm run secrets). The placeholders below only keep
+// the build working when neither secrets.h nor .env exists.
 #if __has_include("secrets.h")
 #include "secrets.h"
 #else
-#warning "firmware/include/secrets.h not found - using placeholder credentials"
+#warning "firmware/include/secrets.h not found - using placeholder credentials (run: npm run secrets)"
 #endif
 
 // ============================================

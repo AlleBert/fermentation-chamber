@@ -21,7 +21,7 @@ Commits:
 
 | ID | Status | Evidence / notes |
 |---|---|---|
-| S1 | **Code done, rotation pending user** | Credentials moved to git-ignored `firmware/include/secrets.h`; `secrets.h.example` is the tracked template; `Config.h` includes it via `__has_include` and keeps `REPLACE_ME` placeholders. The actual WiFi + HiveMQ rotation needs the router and the HiveMQ console — steps in `docs/DEPLOYMENT.md`. |
+| S1 | **Code done, rotation pending user** | Credentials live in git-ignored `.env` (root); `tools/gen-secrets.js` (wired as `npm run secrets` and as step 1 of `npm run deploy`) generates the git-ignored `firmware/include/secrets.h`. `.env.example` is the tracked template; `Config.h` includes the header via `__has_include` and keeps `REPLACE_ME` placeholders for CI. `.env` holds the current (compromised) values so the build keeps working until rotation. The actual WiFi + HiveMQ rotation needs the router and the HiveMQ console — steps in `docs/DEPLOYMENT.md`. |
 | S2 | **Done** | `WebServerManager::requireWriteAuth` guards the data-endpoint table, the action-endpoint table, preset PUT/DELETE and `POST /api/ota`. Unauthenticated OTA uploads are refused before `Update.begin()`. Boot logs whether protection is on. Runtime 401 not yet exercised on hardware (Tier 2 checklist). |
 | S3 | **Done** | No CORS headers anywhere; documented in `docs/API.md`, `docs/DEPLOYMENT.md` and `shared/api-contract.json`. |
 | S4 | **Superseded — different design chosen** | No Vercel gateway. The user has 1–2 users and no always-on infrastructure, so a serverless gateway would add a moving part for little gain. Instead: the cloud UI authenticates to the broker directly and the blast radius is bounded by a **per-device broker ACL** (documented in `docs/DEPLOYMENT.md`). Trade-off: the browser still holds broker credentials; with an ACL scoped to `chamber/chamber-001/#` a leak cannot touch another device. |
@@ -86,11 +86,13 @@ Commits:
 
 ## Manual steps left for the operator
 
-1. **Rotate secrets** — new HiveMQ credential (ideally ACL-scoped) and a WiFi
-   passphrase change; update `firmware/include/secrets.h`; reflash. The values
-   currently in git history are compromised.
-2. **Read the API token** from `firmware/include/secrets.h` (macro `API_TOKEN`)
-   and enter it once in the device UI when it asks.
+1. **Rotate secrets** — in the HiveMQ console create a new credential (ideally
+   ACL-scoped), and change the WiFi passphrase on the router. Then update
+   `.env` at the repository root and run `cd webapp && npm run secrets`; that
+   regenerates `firmware/include/secrets.h`. The values currently in `.env` (and
+   in git history) are the compromised ones.
+2. **Read the API token** from `.env` (`grep '^API_TOKEN' .env`) and enter it
+   once in the device UI when it asks.
 3. **Review the diff before flashing**: `Config.h`, `SafetyManager.cpp`,
    `HardwareManager.cpp`, `main.cpp` and `shared/` carry the safety-relevant
    changes.
@@ -107,6 +109,8 @@ Commits:
 - **T5** implemented as a path-level drift test instead of codegen.
 - **F2** error counters were not split per class.
 - **F4** reset is exposed over the API and in the web UI, not on the TFT.
-- **S1** assets: a real `secrets.h` was generated locally from the previous
-  `Config.h` values so existing builds keep working; a random `API_TOKEN` was
-  generated into it. Neither value is printed in this repository.
+- **S1** assets: `.env` was seeded with the previous `Config.h` values so builds
+  keep working; `tools/gen-secrets.js` generated a random `API_TOKEN`. Neither
+  file is tracked and no value is printed in this repository.
+- **S1** (revised): the hand-written `secrets.h.example` template was dropped
+  once `.env` + generator became the single path — two templates would drift.

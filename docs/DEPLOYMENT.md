@@ -45,17 +45,17 @@ PlatformIO will automatically install firmware dependencies on first build.
 
 ### 2. Configure credentials and secrets
 
-Credentials are **not** stored in git. Copy the example file and fill it in:
+Credentials are **not** stored in git. They live in `.env` at the repository
+root (git-ignored) and a generator turns them into the firmware header:
 
 ```bash
-cp firmware/include/secrets.h.example firmware/include/secrets.h
+cp .env.example .env
+$EDITOR .env                # WiFi, broker, API token
+cd webapp && npm run secrets
 ```
 
-```cpp
-#define WIFI_SSID "YourNetworkName"
-#define WIFI_PASSWORD "YourNetworkPassword"
-#define API_TOKEN "..."        // openssl rand -hex 16
-```
+`npm run deploy` runs the generator automatically before building. Leaving
+`API_TOKEN` empty makes the generator create one and write it back into `.env`.
 
 **Important**: Use 2.4GHz WiFi (ESP32 doesn't support 5GHz)
 
@@ -509,16 +509,27 @@ If you encounter issues:
 
 ### Where secrets live
 
-| Secret | File | Notes |
-|---|---|---|
-| WiFi SSID/password | `firmware/include/secrets.h` | git-ignored (see `secrets.h.example`) |
-| MQTT broker/user/password | `firmware/include/secrets.h` | git-ignored |
-| `API_TOKEN` | `firmware/include/secrets.h` | protects write endpoints + OTA |
+`.env` (repository root, git-ignored) is the only place where values are typed:
 
-`firmware/include/Config.h` keeps `REPLACE_ME` placeholders so a build without
-`secrets.h` still compiles (the compiler emits a `#warning`). Values are
-`#ifndef`-guarded, so `-D` overrides win — that is how the `wokwi` environment
-injects dummy credentials.
+| Key | Used by | Notes |
+|---|---|---|
+| `WIFI_SSID`, `WIFI_PASSWORD` | firmware | 2.4 GHz only |
+| `MQTT_BROKER_URL`, `MQTT_BROKER_PORT` | firmware | bare hostname, no scheme |
+| `MQTT_USERNAME`, `MQTT_PASSWORD` | firmware | device credential |
+| `API_TOKEN` | firmware | protects write endpoints + OTA |
+
+`firmware/include/secrets.h` is **generated** from `.env`
+(`cd webapp && npm run secrets`, or automatically as the first step of
+`npm run deploy`). Do not edit it by hand: it is overwritten. It is git-ignored
+too, and every macro is `#ifndef`-guarded so `-D` overrides still win — that is
+how the `wokwi` environment injects dummy credentials.
+
+`firmware/include/Config.h` keeps `REPLACE_ME` placeholders so a checkout with
+neither `.env` nor `secrets.h` still compiles (it emits a `#warning`). CI relies
+on exactly that.
+
+The generator refuses to write anything unless every required key is present, and
+it rejects a broker URL that still contains a scheme, a port or a path.
 
 ### Rotation
 
@@ -526,13 +537,16 @@ The WiFi and MQTT credentials were committed to this repository (and its PRs),
 so they must be treated as **compromised** and rotated:
 
 1. **HiveMQ Cloud**: create a new credential (ideally one per client, see the
-   ACL note below), put it in `firmware/include/secrets.h`, reflash, verify the
-   device connects, then delete the old credential.
-2. **WiFi**: change the passphrase on the access point, update `secrets.h`,
-   reflash.
-3. Verify with `pio device monitor` that the device connects and that
-   `API token protection enabled` is printed at boot.
-4. Never paste the new values into an issue, a commit message, or a chat.
+   ACL note below) in the HiveMQ console. This is the step that actually
+   rotates the secret — it happens in the console, not in this repository.
+2. Put the new values in `.env` (keep the hostname unchanged unless the cluster
+   changed), then `cd webapp && npm run secrets`.
+3. **WiFi**: change the passphrase on the access point and update `.env`.
+4. Reflash (`pio run -e esp32dev -t upload`), then verify with
+   `pio device monitor` that the device connects and prints
+   `API token protection enabled`.
+5. Delete the old HiveMQ credential once the device is confirmed connected.
+6. Never paste the new values into an issue, a commit message, or a chat.
 
 ### The API token
 
@@ -540,7 +554,10 @@ so they must be treated as **compromised** and rotated:
 the `X-Api-Token` header) and by `POST /api/ota`. Read endpoints
 (`GET /api/status`, presets, autotune status) stay open.
 
-- Generate one: `openssl rand -hex 16`
+- Generate one: leave `API_TOKEN` empty in `.env` and run `npm run secrets`
+  (it uses `crypto.randomBytes(16)` and writes the value back into `.env`).
+  `openssl rand -hex 16` works too.
+- Read it back when needed: `grep '^API_TOKEN' .env`.
 - Opening the device UI (`http://<device-ip>/`) asks for the token the first
   time a command is rejected with `401`; it is then kept in `localStorage`
   under `api_token`.

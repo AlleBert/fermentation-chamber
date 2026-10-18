@@ -55,21 +55,18 @@ cd fermentation-chamber
 
 ### 2. Configure credentials and secrets
 
-Credentials are no longer stored in git. Copy the example and fill it in:
+Credentials are not stored in git. They live in `.env` (git-ignored) and are
+turned into the firmware header by a generator:
 
 ```bash
-cp firmware/include/secrets.h.example firmware/include/secrets.h
+cp .env.example .env        # then fill in WiFi, broker and API token
+cd webapp && npm run secrets
 ```
 
-```cpp
-#define WIFI_SSID "YourWiFiSSID"
-#define WIFI_PASSWORD "YourWiFiPassword"
-#define API_TOKEN "<openssl rand -hex 16>"   // protects command endpoints + OTA
-```
-
-`secrets.h` is git-ignored; `Config.h` keeps placeholders so the build still
-works without it. Details and rotation steps:
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+That writes `firmware/include/secrets.h`. `API_TOKEN` is generated for you when
+left empty; it protects the command endpoints and OTA uploads. `npm run deploy`
+runs the same step automatically. Details, rotation steps and the CORS/transport
+model: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ### 3. Build and Deploy
 
