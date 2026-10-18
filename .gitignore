@@ -1,3 +1,9 @@
 # Node / frontend
 webapp/node_modules/
 webapp/dist/
+
+# Local secrets - never commit
+firmware/include/secrets.h
+
+# superpowers scratch
+.superpowers/
