@@ -14,3 +14,4 @@ firmware/include/test_overrides.h
 
 # Wokwi suite artifacts (serial logs + CLI output per run)
 tests/wokwi/logs/
+tests/host/build/

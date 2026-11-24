@@ -1,0 +1,60 @@
+// Host stub of the ESP32 Preferences (NVS) library.
+//
+// The reason this exists is a limit of the Wokwi tier: simulated NVS does not
+// survive between runs, so "write -> reboot -> read back" cannot be tested
+// there at all. An in-memory namespace store that persists for the lifetime of
+// a test process makes it testable, including the failure modes:
+//   - begin(ns, /*readOnly=*/true) on a namespace that was never created MUST
+//     return false, exactly like the real library. That is what makes
+//     ControlLogic::loadPIDParametersFromFlash() silently skip its whole body
+//     on a fresh device (finding C3), and a test can now prove it.
+//   - values round-trip bit-exactly, so CRC32 validation is meaningful.
+#ifndef TEST_HOST_PREFERENCES_H
+#define TEST_HOST_PREFERENCES_H
+
+#include <cstdint>
+#include <map>
+#include <string>
+
+struct NvsStore {
+  std::map<std::string, std::string> kv; // "namespace|key" -> raw bytes
+  std::map<std::string, bool> created;   // namespace -> exists on "flash"
+
+  void reset() {
+    kv.clear();
+    created.clear();
+  }
+  bool has(const std::string &ns, const std::string &key) {
+    return kv.find(ns + "|" + key) != kv.end();
+  }
+};
+
+extern NvsStore g_nvs;
+
+class Preferences {
+public:
+  bool begin(const char *name, bool readOnly = false);
+  void end();
+
+  bool isKey(const char *key) { return open_ && g_nvs.has(ns_, key); }
+
+  uint8_t putFloat(const char *key, float v);
+  uint8_t putUInt(const char *key, uint32_t v);
+  uint8_t putULong(const char *key, unsigned long v);
+  uint8_t putULong64(const char *key, unsigned long long v);
+  uint8_t putBool(const char *key, bool v);
+  uint8_t putUChar(const char *key, uint8_t v);
+
+  float getFloat(const char *key, float def = 0.0f);
+  uint32_t getUInt(const char *key, uint32_t def = 0);
+  unsigned long getULong(const char *key, unsigned long def = 0);
+  unsigned long long getULong64(const char *key, unsigned long long def = 0);
+  bool getBool(const char *key, bool def = false);
+  uint8_t getUChar(const char *key, uint8_t def = 0);
+
+private:
+  std::string ns_;
+  bool open_ = false;
+};
+
+#endif // TEST_HOST_PREFERENCES_H
