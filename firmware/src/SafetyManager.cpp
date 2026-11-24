@@ -156,11 +156,8 @@ bool SafetyManager::isHumidifierRuntimeExceeded() {
   if (humidifierStartTime == 0)
     return false;
 
-// Define MAX_HUMIDIFIER_ON_TIME here if not in config
-#ifndef MAX_HUMIDIFIER_ON_TIME
-#define MAX_HUMIDIFIER_ON_TIME 1800000 // 30 minutes
-#endif
-
+  // MAX_HUMIDIFIER_ON_TIME comes from Config.h (was an inline #define here,
+  // which made it un-tunable and invisible next to MAX_HEATER_ON_TIME).
   return (millis() - humidifierStartTime) > MAX_HUMIDIFIER_ON_TIME;
 }
 

@@ -96,7 +96,7 @@ void HumidityControl::handleAutotune(float filteredRH) {
   switch (_atState) {
   case H_AT_BASELINE:
     _currentDutyCycle = 0.0f;
-    if (elapsed > 120000) { // 2 minutes baseline
+    if (elapsed > HUM_AT_BASELINE_MS) {
       _atState = H_AT_STEP_ON;
       _atStateStartTime = now;
       DEBUG_PRINTLN("[HUM-AT] Baseline OK, starting STEP_ON");
@@ -105,7 +105,7 @@ void HumidityControl::handleAutotune(float filteredRH) {
 
   case H_AT_STEP_ON:
     _currentDutyCycle = 100.0f;
-    if (elapsed > 30000) { // 30s pulse
+    if (elapsed > HUM_AT_STEP_ON_MS) {
       _atState = H_AT_OBSERVE;
       _atStateStartTime = now;
       _currentDutyCycle = 0.0f;
@@ -116,7 +116,7 @@ void HumidityControl::handleAutotune(float filteredRH) {
   case H_AT_OBSERVE:
     _currentDutyCycle = 0.0f;
     // Sampling for analysis would happen here
-    if (elapsed > 300000) { // 5 minutes observation
+    if (elapsed > HUM_AT_OBSERVE_MS) {
       _atState = H_AT_CALCULATE;
       _atStateStartTime = now;
     }

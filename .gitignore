@@ -4,9 +4,13 @@ webapp/dist/
 
 # Local secrets - never commit
 firmware/include/secrets.h
+firmware/include/test_overrides.h
 .env
 .env.*
 !.env.example
 
 # superpowers scratch
 .superpowers/
+
+# Wokwi suite artifacts (serial logs + CLI output per run)
+tests/wokwi/logs/

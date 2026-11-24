@@ -1,0 +1,46 @@
+# T01 - Bring-up e anti-goal locale.
+# Build: timings di produzione, nessun setpoint (nessun /active_program.json
+# nell'immagine LittleFS).
+# Domanda: il firmware si avvia pulito e tiene gli attuatori spenti finche' non
+# viene comandato, anche se la camera e' fredda e secca?
+#
+# Nota di struttura (evidenziata dalla suite, non testata qui): il passo
+# "NVS vuota => default" per il PID termico NON produce alcun log.
+# ControlLogic::loadPIDParametersFromFlash() apre "pid_params" in sola lettura e,
+# se il namespace non esiste, begin() fallisce e l'intero blocco viene saltato:
+# niente "Loaded from Flash" e niente "Flash corrupted or empty - using defaults".
+# HumidityControl::loadParams() invece lo logga ("[HUM] NVS Error ... Using
+# defaults"), e infatti qui sotto si puo' attendere.
+name: "T01 boot + no-actuator-without-command"
+version: 1
+author: "chamber-suite"
+steps:
+  # Ordine reale del boot (verificato sul serial log): LittleFS, hardware,
+  # control logic, rete, System Ready, watchdog.
+  - wait-serial: "LittleFS mounted successfully"
+  - wait-serial: "I2C device found at address 0x44"
+  - wait-serial: "SHT40 sensor initialized successfully"
+  - wait-serial: "Initializing Control Logic"
+  - wait-serial: "[HUM] NVS Error: Could not open preferences! Using defaults."
+  - wait-serial: "API token protection enabled"
+  - wait-serial: "System Ready"
+  - wait-serial: "Task watchdog armed"
+  - delay: 7000ms
+  # Lettura valida in condizione estrema: setpoint 0 => nessuna richiesta.
+  - set-control:
+      part-id: "sht"
+      control: "temperature"
+      value: 8
+  - set-control:
+      part-id: "sht"
+      control: "relativeHumidity"
+      value: 20
+  - delay: 8000ms
+  - expect-pin:
+      part-id: "esp"
+      pin: 26
+      value: 0
+  - expect-pin:
+      part-id: "esp"
+      pin: 25
+      value: 0

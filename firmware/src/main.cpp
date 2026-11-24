@@ -89,6 +89,18 @@ void setup() {
   // Initialize PID Autotune
   autotune.begin();
 
+#ifdef TEST_START_HUM_AUTOTUNE
+  // Test-only entry point. A headless Wokwi scenario cannot call the HTTP API,
+  // so the suite starts the autotune at boot. These macros are never defined in
+  // a production build (they come from firmware/include/test_overrides.h).
+  DEBUG_PRINTLN("[TEST] starting humidity autotune");
+  control.startHumidityAutotune();
+#endif
+#ifdef TEST_START_PID_AUTOTUNE
+  DEBUG_PRINTLN("[TEST] starting thermal autotune");
+  autotune.startAutotune();
+#endif
+
   BootView::setProgress(100, "Sistema Pronto!");
   delay(500); // Mostra il 100% per un istante
 

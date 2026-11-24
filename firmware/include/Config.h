@@ -19,6 +19,13 @@
 #warning "firmware/include/secrets.h not found - using placeholder credentials (run: npm run secrets)"
 #endif
 
+// Test overrides (git-ignored, written by tools/run-tests.sh). Included before
+// every tunable below so the simulation suite can compress timings without
+// changing production values. Absent in normal and CI builds.
+#if __has_include("test_overrides.h")
+#include "test_overrides.h"
+#endif
+
 // ============================================
 // WiFi Configuration
 // ============================================
@@ -84,10 +91,18 @@
 // Control Parameters
 // ============================================
 // Temperature control
+#ifndef TEMP_SETPOINT_DEFAULT
 #define TEMP_SETPOINT_DEFAULT 0.0f // °C
+#endif
+#ifndef TEMP_MIN
 #define TEMP_MIN 15.0f
+#endif
+#ifndef TEMP_MAX
 #define TEMP_MAX 40.0f
+#endif
+#ifndef TEMP_HYSTERESIS
 #define TEMP_HYSTERESIS 0.5f // °C for ON/OFF control
+#endif
 
 // Energy Calculation
 #define HEATER_METERS 8.0f       // Metri totali serpentina
@@ -96,17 +111,47 @@
 #define ENERGY_COST_KWH 0.25f // Costo medio Euro al kWh
 
 // Humidity control
+#ifndef HUMIDITY_SETPOINT_DEFAULT
 #define HUMIDITY_SETPOINT_DEFAULT 0.0f // %
+#endif
+#ifndef HUMIDITY_MIN
 #define HUMIDITY_MIN 40.0f
+#endif
+#ifndef HUMIDITY_MAX
 #define HUMIDITY_MAX 90.0f
+#endif
+#ifndef HUMIDITY_HYSTERESIS
 #define HUMIDITY_HYSTERESIS 3.0f // % for ON/OFF control
+#endif
+#ifndef HUM_PI_KP
 #define HUM_PI_KP 5.0f
+#endif
+#ifndef HUM_PI_KI
 #define HUM_PI_KI 0.1f
+#endif
+
+// Humidity autotune phase durations. These were literals inside
+// HumidityControl::handleAutotune(); named so the suite can compress them.
+#ifndef HUM_AT_BASELINE_MS
+#define HUM_AT_BASELINE_MS 120000 // 2 minutes baseline
+#endif
+#ifndef HUM_AT_STEP_ON_MS
+#define HUM_AT_STEP_ON_MS 30000 // 30 s piezo pulse
+#endif
+#ifndef HUM_AT_OBSERVE_MS
+#define HUM_AT_OBSERVE_MS 300000 // 5 minutes observation
+#endif
 
 // PID parameters (for temperature control)
+#ifndef PID_KP
 #define PID_KP 2.0f
+#endif
+#ifndef PID_KI
 #define PID_KI 0.5f
+#endif
+#ifndef PID_KD
 #define PID_KD 1.0f
+#endif
 #define PID_OUTPUT_MIN 0.0f
 #define PID_OUTPUT_MAX 100.0f
 #define PID_SAMPLE_TIME 1000 // ms
@@ -114,15 +159,33 @@
 // ============================================
 // PID Autotune Configuration
 // ============================================
+#ifndef AUTOTUNE_SAMPLE_INTERVAL
 #define AUTOTUNE_SAMPLE_INTERVAL 5000     // ms - sample every 5 seconds
+#endif
+#ifndef AUTOTUNE_STABILITY_TIME
 #define AUTOTUNE_STABILITY_TIME 120000    // ms - 2 minutes stability check
+#endif
+#ifndef AUTOTUNE_STABILITY_THRESHOLD
 #define AUTOTUNE_STABILITY_THRESHOLD 0.1f // °C - max variation for stability
+#endif
+#ifndef AUTOTUNE_STEP_DELTA
 #define AUTOTUNE_STEP_DELTA 10.0f         // °C - target temperature rise
+#endif
+#ifndef AUTOTUNE_VALIDATION_TIME
 #define AUTOTUNE_VALIDATION_TIME 900000   // ms - 15 minutes validation
+#endif
+#ifndef AUTOTUNE_MAX_OVERSHOOT
 #define AUTOTUNE_MAX_OVERSHOOT 0.5f       // °C - max acceptable overshoot
+#endif
+#ifndef AUTOTUNE_SAFETY_FACTOR
 #define AUTOTUNE_SAFETY_FACTOR 0.7f       // Safety factor for Kp calculation
+#endif
+#ifndef AUTOTUNE_MAX_DURATION
 #define AUTOTUNE_MAX_DURATION 2700000     // ms - 45 minutes max total time
+#endif
+#ifndef AUTOTUNE_LOG_FILE
 #define AUTOTUNE_LOG_FILE "/autotune_log.csv"
+#endif
 
 // ============================================
 // Safety Parameters
@@ -132,17 +195,36 @@
 // shutdown; going below TEMP_SAFETY_MIN only logs a warning, because a cold
 // chamber must still be able to heat up. Sensor faults are caught separately
 // by HardwareManager::isSensorHealthy().
+#ifndef TEMP_SAFETY_MAX
 #define TEMP_SAFETY_MAX 45.0f       // Emergency shutdown temperature
+#endif
+#ifndef TEMP_SAFETY_MIN
 #define TEMP_SAFETY_MIN 10.0f       // Warning-only low-temperature threshold
+#endif
+#ifndef SENSOR_ERROR_THRESHOLD
 #define SENSOR_ERROR_THRESHOLD 5    // Number of consecutive errors before alarm
+#endif
+#ifndef SENSOR_HEALTH_TIMEOUT
 #define SENSOR_HEALTH_TIMEOUT 10000 // ms - wait 10s before health alarm
+#endif
+#ifndef WATCHDOG_TIMEOUT_MS
 #define WATCHDOG_TIMEOUT_MS 30000   // Software watchdog timeout (legacy, unused)
-#define WATCHDOG_TIMEOUT_S 30        // Hardware task watchdog timeout (seconds)
+#endif
+#ifndef WATCHDOG_TIMEOUT_S
+#define WATCHDOG_TIMEOUT_S 30       // Hardware task watchdog timeout (seconds)
+#endif
 // Emergency escape hatch: set to 0 to skip arming the task watchdog entirely.
 // Use it if a blocking library ever trips the watchdog on real hardware; the
 // timeout is deliberately generous (30 s) so only a real hang should trip it.
+#ifndef ENABLE_TASK_WATCHDOG
 #define ENABLE_TASK_WATCHDOG 1
-#define MAX_HEATER_ON_TIME 3600000  // Max continuous heater time (1 hour)
+#endif
+#ifndef MAX_HEATER_ON_TIME
+#define MAX_HEATER_ON_TIME 3600000 // Max continuous heater time (1 hour)
+#endif
+#ifndef MAX_HUMIDIFIER_ON_TIME
+#define MAX_HUMIDIFIER_ON_TIME 1800000 // Max continuous humidifier time (30 min)
+#endif
 
 // ============================================
 // API authentication
@@ -156,10 +238,18 @@
 // ============================================
 // Timing Parameters
 // ============================================
-#define SENSOR_READ_INTERVAL 5000     // ms - how often to read sensor
-#define CONTROL_UPDATE_INTERVAL 1000  // ms - how often to update control
-#define WS_BROADCAST_INTERVAL 1000    // ms - WebSocket update frequency
+#ifndef SENSOR_READ_INTERVAL
+#define SENSOR_READ_INTERVAL 5000    // ms - how often to read sensor
+#endif
+#ifndef CONTROL_UPDATE_INTERVAL
+#define CONTROL_UPDATE_INTERVAL 1000 // ms - how often to update control
+#endif
+#ifndef WS_BROADCAST_INTERVAL
+#define WS_BROADCAST_INTERVAL 1000   // ms - WebSocket update frequency
+#endif
+#ifndef STATUS_LED_BLINK_INTERVAL
 #define STATUS_LED_BLINK_INTERVAL 500 // ms
+#endif
 
 // ============================================
 // Web Server Configuration

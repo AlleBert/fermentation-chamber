@@ -1,0 +1,29 @@
+# T03 - Persistenza: programma scaduto non deve essere ripristinato.
+# Build: timings di produzione + /active_program.json con remaining = 0.
+# loadProgramState() deve chiamare clearProgramState() e lasciare i setpoint a 0.
+# Il runner aggiunge anche --fail-text "Restored program" (qui non espresso).
+name: "T03 expired program is not restored"
+version: 1
+author: "chamber-suite"
+steps:
+  - wait-serial: "System Ready"
+  - delay: 6000ms
+  # Condizione estrema: se il setpoint residuasse dal file, il riscaldatore si
+  # accenderebbe. Con remaining = 0 deve restare spento.
+  - set-control:
+      part-id: "sht"
+      control: "temperature"
+      value: 8
+  - set-control:
+      part-id: "sht"
+      control: "relativeHumidity"
+      value: 20
+  - delay: 9000ms
+  - expect-pin:
+      part-id: "esp"
+      pin: 26
+      value: 0
+  - expect-pin:
+      part-id: "esp"
+      pin: 25
+      value: 0

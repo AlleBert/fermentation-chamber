@@ -9,18 +9,23 @@ another tier's claim — a green Wokwi run says nothing about the real SSR.
 Question: does the firmware boot, talk to the sensor/display/webapp, and sync
 state end to end?
 
-Simulator definition: `tools/wokwi/` (chips + scenario) and the `wokwi`
-PlatformIO environment.
+Simulator definition: `firmware/diagram.json` (scripted sensor) plus the
+`wokwi` PlatformIO environment. Custom chips live in `firmware/chips/`.
 
 ```bash
+# Control-loop / failsafe / persistence suite (local, token required)
+bash tools/run-tests.sh            # or: bash tools/run-tests.sh T01 T02
+bash tools/run-tests.sh --list
+
 # Boot + verify (builds first; use --no-build to reuse the last build)
 bash tools/verify-wokwi.sh
-
-# Manual run with serial log
-cd firmware && pio run -e wokwi -t build
-~/.local/bin/wokwi-cli --diagram tools/wokwi/diagram.json --timeout 300 \
-    .pio/build/wokwi/firmware.bin .pio/build/wokwi/firmware.elf
 ```
+
+`tools/run-tests.sh` and the scenarios are documented in
+[tests/wokwi/README.md](../tests/wokwi/README.md). Two limits shape that suite:
+headless `wokwi-cli` exposes no HTTP port (REST, WebSocket and token auth are
+therefore Tier 1 *live*, via the VS Code gateway on `:8180`), and simulated NVS
+does not survive between runs (a write → reboot → read round trip is Tier 2).
 
 Known limits:
 
