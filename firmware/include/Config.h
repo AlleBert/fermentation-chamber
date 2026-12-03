@@ -231,6 +231,12 @@
 #ifndef MAX_HUMIDIFIER_ON_TIME
 #define MAX_HUMIDIFIER_ON_TIME 1800000 // Max continuous humidifier time (30 min)
 #endif
+#ifndef SAFETY_INTERVAL_MS
+#define SAFETY_INTERVAL_MS 1000 // ms - safety supervisor evaluation cadence (1 Hz)
+#endif
+#ifndef SAFETY_LOG_INTERVAL_MS
+#define SAFETY_LOG_INTERVAL_MS 60000 // ms - per-class fault-log throttle (60 s)
+#endif
 
 // ============================================
 // API authentication

@@ -482,6 +482,23 @@ TEST(heater_runtime_guard_does_fire_because_there_is_no_pwm) {
           "effetto opposto sui due attuatori");
 }
 
+// Count '\n'-separated serial LINES that START with `prefix`. The class log
+// line and emergencyShutdown()'s "Reason:" re-print are distinct lines; this
+// counts only the per-class occurrences, which is what the throttle bounds.
+size_t serialLineCountPrefix(const std::string &prefix) {
+  size_t count = 0, pos = 0;
+  while (pos <= g_serial.size()) {
+    size_t eol = g_serial.find('\n', pos);
+    std::string line = g_serial.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
+    if (line.compare(0, prefix.size(), prefix) == 0)
+      ++count;
+    if (eol == std::string::npos)
+      break;
+    pos = eol + 1;
+  }
+  return count;
+}
+
 TEST(safety_error_counter_wraps_and_log_floods) {
   World w;
   w.reset();
@@ -489,27 +506,86 @@ TEST(safety_error_counter_wraps_and_log_floods) {
   w.safety.begin();
   w.control.setTemperatureSetpoint(30.0f);
 
-  // 100 checks inside 100 ms of uptime, as main.cpp does at ~100 Hz.
+  unsigned long now = 1000;
+
+  // ---- 1) 300 calls at the SAME `now`: one rising edge, one line, latched.
+  serialClear();
   for (int i = 0; i < 300; i++)
-    w.safety.checkSafety(46.0f, 60.0f, true);
+    w.safety.tick(46.0f, 60.0f, true, now);
+  OBSERVE("300 appelli stesso now => %zu riga, errorCount=%u, emerg=%d",
+          serialLineCountPrefix("CRITICAL: Temperature too high"), w.safety.getErrorCount(),
+          (int)w.safety.isEmergencyShutdown());
+  CHECK(serialLineCountPrefix("CRITICAL: Temperature too high") == 1);
+  CHECK(w.safety.getErrorCount() == 1); // edge-triggered event count, not samples
+  CHECK(w.safety.isEmergencyShutdown());
 
-  size_t lines = serialCount("CRITICAL: Temperature too high");
-  size_t reasonLines = serialCount("Reason: CRITICAL");
-  OBSERVE("%d chiamate => %zu righe (di cui %zu 'Reason:'), errorCount=%u", 300, lines,
-          reasonLines, w.safety.getErrorCount());
-  CHECK(lines >= 300);                        // one line per call, plus the latch line
-  CHECK(w.safety.getErrorCount() == 300 % 256); // uint8_t wrapped: 300 -> 44
+  // ---- 2) advance 1 s/call for 300 s at 46 C: bounded by the 60 s throttle.
+  serialClear();
+  for (int s = 1; s <= 300; s++) {
+    now += 1000;
+    w.safety.tick(46.0f, 60.0f, true, now);
+  }
+  size_t highLines = serialLineCountPrefix("CRITICAL: Temperature too high");
+  OBSERVE("300 s sovratemperatura => %zu righe totali, errorCount=%u", highLines,
+          w.safety.getErrorCount());
+  CHECK(highLines == 5); // t=+60,+120,+180,+240,+300 s; nothing on sustained samples
+  CHECK(w.safety.getErrorCount() == 1); // still one event; sustained fault does not recount
 
-  // And below TEMP_SAFETY_MIN the warning is swallowed for the first minute.
+  // ---- 3) clockSet(20000) + cold tick: low-temp warning on the FIRST call.
+  serialClear();
+  clockSet(20000);
+  w.safety.checkSafety(8.0f, 60.0f, true); // wrapper reads millis()==20000
+  CHECK(serialHas("Temperature too low")); // no first-minute swallow
+  CHECK(serialLineCountPrefix("WARNING: Temperature too low") == 1);
+
+  // ---- 4) sensorHealthy=false for 300 s: one line, one event, latched after 5.
   serialClear();
   w.safety.resetEmergency();
-  clockSet(20000);
-  for (int i = 0; i < 20; i++)
-    w.safety.checkSafety(8.0f, 60.0f, true);
-  CHECK(!serialHas("Temperature too low")); // static throttle counter starts at 0
-  clockSet(200000);
-  w.safety.checkSafety(8.0f, 60.0f, true);
-  CHECK(serialHas("Temperature too low"));
+  unsigned long snow = 20000;
+  for (int s = 1; s <= 300; s++) {
+    snow += 1000;
+    w.safety.tick(30.0f, 60.0f, false, snow);
+  }
+  size_t sensorLines = serialLineCountPrefix("Sensor malfunction detected");
+  OBSERVE("300 s sensore guasto => %zu riga, errorCount=%u, emerg=%d", sensorLines,
+          w.safety.getErrorCount(), (int)w.safety.isEmergencyShutdown());
+  CHECK(sensorLines == 1); // exactly one "Sensor malfunction detected"
+  CHECK(w.safety.getErrorCount() == 1); // rising edge counted once
+  CHECK(w.safety.isEmergencyShutdown()); // latched after SENSOR_ERROR_THRESHOLD (5) evaluations
+
+  // ---- 5) millis() rollover across 0xFFFFFFFF -> 0 --------------------
+  // (a) heater runtime measured continuously; the guard still fires.
+  World v;
+  v.reset();
+  v.safety.begin();
+  serialClear();
+  clockSet(0xFFFFFF00UL);
+  v.safety.updateHeaterRuntime(true); // heater cycle starts at 0xFFFFFF00
+  CHECK(!v.safety.isHeaterRuntimeExceeded());
+  unsigned long steps = MAX_HEATER_ON_TIME / 1000 + 2;
+  for (unsigned long s = 0; s < steps; s++) {
+    clockAdvance(1000); // advance through the 32-bit wrap
+    v.safety.updateHeaterRuntime(true);
+  }
+  CHECK(v.safety.isHeaterRuntimeExceeded()); // MAX_HEATER_ON_TIME elapsed across wrap
+  CHECK(!v.safety.tick(30.0f, 60.0f, true, millis())); // runtime fault -> not safe
+  CHECK(v.safety.isEmergencyShutdown());
+  CHECK(v.safety.getErrorCount() == 1);
+
+  // (b) low-temperature throttle survives the wrap.
+  World lt;
+  lt.reset();
+  lt.safety.begin();
+  serialClear();
+  clockSet(0xFFFFFF00UL);
+  lt.safety.tick(8.0f, 60.0f, true, millis()); // cold, first occurrence -> log
+  CHECK(serialLineCountPrefix("WARNING: Temperature too low") == 1);
+  clockAdvance(1000);
+  lt.safety.tick(8.0f, 60.0f, true, millis()); // +1 s across wrap -> still throttled
+  CHECK(serialLineCountPrefix("WARNING: Temperature too low") == 1);
+  clockAdvance(59000);
+  lt.safety.tick(8.0f, 60.0f, true, millis()); // +60 s total across wrap -> re-log
+  CHECK(serialLineCountPrefix("WARNING: Temperature too low") == 2);
 }
 
 // ------------------------------------------------- constant-time token compare

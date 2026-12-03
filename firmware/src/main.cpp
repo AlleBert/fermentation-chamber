@@ -35,6 +35,9 @@ float currentHumidity = 0.0f;
 bool heaterOutput = false;
 bool humidifierOutput = false;
 bool systemOperational = false;
+// Last safety verdict from safety.tick(); persists between loops (tick
+// self-throttles to 1 Hz and returns its last computed result when skipped).
+bool safetyOk = true;
 
 void setup() {
   // Initialize serial communication
@@ -183,36 +186,33 @@ void loop() {
   bool newReading = hardware.readSensor(currentTemperature, currentHumidity);
 
   // 3. Process safety and control logic
-  if (systemOperational && hardware.isSensorHealthy()) {
-    bool safetyOk =
-        safety.checkSafety(currentTemperature, currentHumidity, true);
+  // safety.tick() self-throttles to SAFETY_INTERVAL_MS and is called
+  // unconditionally every loop; it returns its last computed result when a
+  // call is skipped. The real sensor-health flag is passed so the sensor-fault
+  // branch is live. safetyOk persists between loops.
+  safetyOk = safety.tick(currentTemperature, currentHumidity,
+                         hardware.isSensorHealthy(), millis());
 
-    if (safetyOk && !safety.isEmergencyShutdown()) {
-      // Update autotune
-      autotune.update(currentTemperature);
+  if (systemOperational && safetyOk && !safety.isEmergencyShutdown()) {
+    // Update autotune
+    autotune.update(currentTemperature);
 
-      // Check for autotune override
-      bool overrideState;
-      if (autotune.getHeaterOverride(overrideState)) {
-        control.setAutotuneOverride(true, overrideState);
-      } else {
-        control.setAutotuneOverride(false);
-      }
-
-      control.update(currentTemperature, currentHumidity, heaterOutput,
-                     humidifierOutput);
-      hardware.setHeater(heaterOutput);
-      hardware.setHumidifier(humidifierOutput);
-      safety.updateHeaterRuntime(heaterOutput);
-      safety.updateHumidifierRuntime(humidifierOutput);
+    // Check for autotune override
+    bool overrideState;
+    if (autotune.getHeaterOverride(overrideState)) {
+      control.setAutotuneOverride(true, overrideState);
     } else {
-      hardware.setHeater(false);
-      hardware.setHumidifier(false);
-      safety.updateHeaterRuntime(false);
-      safety.updateHumidifierRuntime(false);
+      control.setAutotuneOverride(false);
     }
+
+    control.update(currentTemperature, currentHumidity, heaterOutput,
+                   humidifierOutput);
+    hardware.setHeater(heaterOutput);
+    hardware.setHumidifier(humidifierOutput);
+    safety.updateHeaterRuntime(heaterOutput);
+    safety.updateHumidifierRuntime(humidifierOutput);
   } else {
-    // SYSTEM OFF or SENSOR ERROR
+    // SYSTEM OFF, SENSOR ERROR, or safety not OK
     heaterOutput = false;
     humidifierOutput = false;
     hardware.setHeater(false);
