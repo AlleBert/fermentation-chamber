@@ -985,6 +985,84 @@ TEST(hum_autotune_results_are_zeroed_before_any_run) {
   CHECK(r.errorMessage[0] == '\0');
 }
 
+// ------------------------------------------- rejections are visible to callers
+// Every setter used to return void, so a rejected write answered HTTP 200 with
+// "PID parameters updated" while nothing had changed. The caller had no way to
+// learn the truth short of re-reading the status.
+TEST(rejected_pid_gains_report_failure) {
+  World w;
+  w.reset();
+  w.control.begin();
+
+  float kp, ki, kd;
+  w.control.getPIDParameters(kp, ki, kd);
+  const float beforeKp = kp, beforeKi = ki, beforeKd = kd;
+
+  // Out of the validated range: rejected, and nothing moves.
+  CHECK(!w.control.setPIDParameters(500.0f, 0.0f, 0.0f));
+  w.control.getPIDParameters(kp, ki, kd);
+  CHECK(kp == beforeKp && ki == beforeKi && kd == beforeKd);
+  CHECK(!w.control.setPIDParameters(NAN, 0.0f, 0.0f));
+
+  // A valid gain is accepted.
+  CHECK(w.control.setPIDParameters(12.0f, 0.5f, 0.1f));
+  w.control.getPIDParameters(kp, ki, kd);
+  CHECK(kp == 12.0f);
+
+  // Stale version: the last-write-wins rule is a rejection, not a silent drop.
+  CHECK(w.control.setPIDParameters(20.0f, 0.5f, 0.1f, 5000));
+  CHECK(!w.control.setPIDParameters(30.0f, 0.5f, 0.1f, 4000));
+  w.control.getPIDParameters(kp, ki, kd);
+  CHECK(kp == 20.0f);
+
+  // Humidity PI gains were never validated at all: -1 was accepted, and the
+  // sequence counter advanced even when the update was dropped as stale.
+  CHECK(!w.control.setHumidityPIParameters(-1.0f, 0.0f));
+  CHECK(!w.control.setHumidityPIParameters(NAN, 1.0f));
+  uint32_t seqBefore = 0;
+  CHECK(w.control.setHumidityPIParameters(2.0f, 0.1f, 9000));
+  CHECK(w.control.setHumidityPIParameters(3.0f, 0.2f, 8000) == false);
+  float hkp, hki;
+  uint64_t hver;
+  w.control.getHumidityPIParameters(hkp, hki, hver);
+  CHECK(hkp == 2.0f);
+  (void)seqBefore;
+}
+
+TEST(security_gate_rejection_is_reported) {
+  World w;
+  w.reset();
+  w.control.begin();
+
+  // Autotune holds the controller: every write must say so instead of silently
+  // doing nothing and reporting success.
+  w.control.setAutotuneOverride(true, false);
+  CHECK(!w.control.setTemperatureSetpoint(30.0f));
+  CHECK(!w.control.setHumiditySetpoint(70.0f));
+  CHECK(!w.control.setMode(MODE_MANUAL));
+  CHECK(!w.control.startProgram("Bloccato", 30.0f, 70.0f, 60));
+  w.control.setAutotuneOverride(false, false);
+  CHECK(w.control.setTemperatureSetpoint(30.0f));
+}
+
+// durationMinutes was multiplied by 60 in uint32 with no bound: 71 582 734
+// minutes wrapped to a program of a few seconds, and 0 started a program that
+// was already expired.
+TEST(start_program_duration_is_bounded) {
+  World w;
+  w.reset();
+  w.control.begin();
+
+  CHECK(!w.control.startProgram("Zero", 30.0f, 70.0f, 0));
+  CHECK(!w.control.isProgramActive());
+  CHECK(!w.control.startProgram("TooLong", 30.0f, 70.0f, 43201));
+  CHECK(!w.control.startProgram("Wraps", 30.0f, 70.0f, 71582734u));
+  CHECK(!w.control.isProgramActive());
+
+  CHECK(w.control.startProgram("Pane", 26.0f, 75.0f, 480));
+  CHECK(w.control.isProgramActive());
+}
+
 // -------------------------------------------------------------------- runner
 int main() {
   printf("\nControl-layer host tests\n");

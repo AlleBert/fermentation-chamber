@@ -22,17 +22,17 @@ public:
   void begin();
 
   // Setpoint management
-  void setTemperatureSetpoint(float temp);
-  void setHumiditySetpoint(float humidity);
+  bool setTemperatureSetpoint(float temp);
+  bool setHumiditySetpoint(float humidity);
   float getTemperatureSetpoint();
   float getHumiditySetpoint();
 
   // Mode management
-  void setMode(ControlMode mode);
+  bool setMode(ControlMode mode);
   ControlMode getMode();
 
   // Humidity PI tuning (Parity with Thermal PID)
-  void setHumidityPIParameters(float kp, float ki, uint64_t version = 0);
+  bool setHumidityPIParameters(float kp, float ki, uint64_t version = 0);
   void getHumidityPIParameters(float &kp, float &ki, uint64_t &version);
 
   // Humidity Autotune Access
@@ -47,7 +47,7 @@ public:
               bool &humidifierOutput);
 
   // PID tuning (with versioning support)
-  void setPIDParameters(float kp, float ki, float kd, uint64_t version = 0);
+  bool setPIDParameters(float kp, float ki, float kd, uint64_t version = 0);
   void getPIDParameters(float &kp, float &ki, float &kd);
   void getPIDParameters(float &kp, float &ki, float &kd, uint64_t &version);
   uint32_t getFwSeq() const { return currentFwSeq; }
@@ -67,7 +67,7 @@ public:
   bool setManualHumidifier(bool state);
 
   // Program Management
-  void startProgram(const String &name, float temp, float humidity,
+  bool startProgram(const String &name, float temp, float humidity,
                     uint32_t durationMinutes);
   void stopProgram();
   bool isProgramActive() const { return programActive; }

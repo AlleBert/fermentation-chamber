@@ -38,12 +38,12 @@ void ControlLogic::begin() {
   humidityControl->begin();
 }
 
-void ControlLogic::setTemperatureSetpoint(float temp) {
+bool ControlLogic::setTemperatureSetpoint(float temp) {
   // SECURITY GATE: Prevent changes during autotune
   if (autotuneOverride ||
       (humidityControl && humidityControl->isAutotuneRunning())) {
     DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
-    return;
+    return false;
   }
 
   // Allow 0.0 as a special "OFF" value, otherwise clamp to safety range
@@ -56,14 +56,15 @@ void ControlLogic::setTemperatureSetpoint(float temp) {
 
   // Reset PID integral when setpoint changes
   pidIntegral = 0.0f;
+  return true;
 }
 
-void ControlLogic::setHumiditySetpoint(float humidity) {
+bool ControlLogic::setHumiditySetpoint(float humidity) {
   // SECURITY GATE: Prevent changes during autotune
   if (autotuneOverride ||
       (humidityControl && humidityControl->isAutotuneRunning())) {
     DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
-    return;
+    return false;
   }
 
   // Allow 0.0 as a special "OFF" value, otherwise clamp to safety range
@@ -73,17 +74,18 @@ void ControlLogic::setHumiditySetpoint(float humidity) {
     humiditySetpoint = constrain(humidity, HUMIDITY_MIN, HUMIDITY_MAX);
   }
   DEBUG_PRINTF("Humidity setpoint: %.1f%%\n", humiditySetpoint);
+  return true;
 }
 
 float ControlLogic::getTemperatureSetpoint() { return tempSetpoint; }
 float ControlLogic::getHumiditySetpoint() { return humiditySetpoint; }
 
-void ControlLogic::setMode(ControlMode newMode) {
+bool ControlLogic::setMode(ControlMode newMode) {
   // SECURITY GATE: Prevent changes during autotune
   if (autotuneOverride ||
       (humidityControl && humidityControl->isAutotuneRunning())) {
     DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
-    return;
+    return false;
   }
 
   if (mode != newMode) {
@@ -96,6 +98,7 @@ void ControlLogic::setMode(ControlMode newMode) {
       pidLastError = 0.0f;
     }
   }
+  return true;
 }
 
 ControlMode ControlLogic::getMode() { return mode; }
@@ -329,12 +332,12 @@ void ControlLogic::loadPIDParametersFromFlash() {
 }
 
 // Set PID Parameters with versioning
-void ControlLogic::setPIDParameters(float kp, float ki, float kd,
+bool ControlLogic::setPIDParameters(float kp, float ki, float kd,
                                     uint64_t version) {
   // Validation
   if (!validatePID(kp, ki, kd)) {
     DEBUG_PRINTLN("[PID] setPIDParameters rejected: validation failed");
-    return;
+    return false;
   }
 
   // Version check: reject if older than last applied (unless version is 0 = no
@@ -342,7 +345,7 @@ void ControlLogic::setPIDParameters(float kp, float ki, float kd,
   if (version != 0 && version < lastAppliedVersion) {
     DEBUG_PRINTF("[PID] Rejected obsolete version: %llu < %llu\n", version,
                  lastAppliedVersion);
-    return;
+    return false;
   }
 
   // Apply to RAM immediately
@@ -362,6 +365,7 @@ void ControlLogic::setPIDParameters(float kp, float ki, float kd,
   DEBUG_PRINTF(
       "[PID] Updated (RAM): Kp=%.2f, Ki=%.2f, Kd=%.2f (ver=%llu, fw_seq=%u)\n",
       pidKp, pidKi, pidKd, version, currentFwSeq);
+  return true;
 }
 
 // Get PID Parameters (original signature)
@@ -372,10 +376,15 @@ void ControlLogic::getPIDParameters(float &kp, float &ki, float &kd) {
 }
 
 // Humidity PI Interface
-void ControlLogic::setHumidityPIParameters(float kp, float ki,
+bool ControlLogic::setHumidityPIParameters(float kp, float ki,
                                            uint64_t version) {
+  // The sequence used to advance before the update was even attempted, so a
+  // rejected write still moved a visible counter.
+  if (!humidityControl->setPIParameters(kp, ki, version)) {
+    return false;
+  }
   currentFwSeq++; // Increment global sequence for unified versioning
-  humidityControl->setPIParameters(kp, ki, version);
+  return true;
 }
 
 void ControlLogic::getHumidityDebug(float &dc, float &integral) {
@@ -464,18 +473,27 @@ void ControlLogic::setAutotuneOverride(bool enable, bool heaterState) {
   autotuneHeaterState = heaterState;
 }
 
-void ControlLogic::startProgram(const String &name, float temp, float humidity,
+bool ControlLogic::startProgram(const String &name, float temp, float humidity,
                                 uint32_t durationMinutes) {
   // SECURITY GATE
   if (autotuneOverride ||
       (humidityControl && humidityControl->isAutotuneRunning())) {
     DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
-    return;
+    return false;
+  }
+
+  // 0 is not a program, and 43200 minutes is 30 days. Without a bound the
+  // multiply below wrapped in uint32: 71582734 minutes became a program of a
+  // few seconds, which then "completed" on its own.
+  if (durationMinutes == 0 || durationMinutes > 43200) {
+    DEBUG_PRINTF("[PROG] rejected: duration %u min out of 1..43200\n",
+                 durationMinutes);
+    return false;
   }
 
   DEBUG_PRINTLN("--- DEBUG: startProgram called ---");
   programName = name;
-  programDurationSec = durationMinutes * 60;
+  programDurationSec = (uint32_t)((uint64_t)durationMinutes * 60u);
   programStartTime = millis();
   programActive = true;
 
@@ -488,6 +506,7 @@ void ControlLogic::startProgram(const String &name, float temp, float humidity,
   DEBUG_PRINTF("Program started: %s, %.1fC, %.1f%%, %um\n", name.c_str(), temp,
                humidity, durationMinutes);
   DEBUG_PRINTF("--- DEBUG: programActive is now: %d ---\n", programActive);
+  return true;
 }
 
 void ControlLogic::stopProgram() {

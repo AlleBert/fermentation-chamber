@@ -50,10 +50,29 @@ class ApiClient {
         });
 
         this.instance.interceptors.response.use(
-            (response) => response,
+            (response) => {
+                // A 200 whose body says success:false is still a rejection.
+                // Without this, a caller awaiting the request sees a resolved
+                // promise and shows a success toast for a write the device
+                // refused.
+                const body = response.data as Partial<ApiResponse> | undefined;
+                if (body && body.success === false) {
+                    return Promise.reject(
+                        new Error(body.message || 'Rifiutato dal dispositivo')
+                    );
+                }
+                return response;
+            },
             (error) => {
                 if (error?.response?.status === 401) {
                     unauthorizedListeners.forEach((listener) => listener());
+                }
+                // Replace "Request failed with status code 400" with what the
+                // controller actually said (e.g. "PID rifiutato: guadagno fuori
+                // range (0-100) o autotune attivo").
+                const message = error?.response?.data?.message;
+                if (typeof message === 'string' && message.length > 0) {
+                    error.message = message;
                 }
                 return Promise.reject(error);
             }
@@ -90,13 +109,15 @@ class ApiClient {
     }
 
     async setPID(kp: number, ki: number, kd: number): Promise<ApiResponse> {
-        const body = { kp, ki, kd };
+        // ver is the device's last-write-wins token; without it a REST write
+        // would always apply, even against a newer value set over MQTT.
+        const body = { kp, ki, kd, ver: Date.now() };
         const response = await this.instance.post<ApiResponse>('/api/pid', body);
         return response.data;
     }
 
     async setHumidityPID(kp: number, ki: number): Promise<ApiResponse> {
-        const body = { kp, ki };
+        const body = { kp, ki, ver: Date.now() };
         const response = await this.instance.post<ApiResponse>('/api/pid/humidity', body);
         return response.data;
     }

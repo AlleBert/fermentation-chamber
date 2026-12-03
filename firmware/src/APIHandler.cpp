@@ -1,5 +1,6 @@
 #include "APIHandler.h"
 #include "PIDAutotune.h"
+#include "MqttCommand.h" // readVersion: the REST path honours the same monotonic version as MQTT
 #include <LittleFS.h>
 
 extern PIDAutotune autotune;
@@ -127,9 +128,13 @@ bool APIHandler::handleSetSetpoints(uint8_t *data, size_t len,
     return false;
   }
 
-  // Update setpoints
-  control->setTemperatureSetpoint(temp);
-  control->setHumiditySetpoint(humidity);
+  // Update setpoints. Both can be refused by the autotune security gate; that
+  // used to answer 200 "Setpoints updated" while nothing had changed.
+  if (!control->setTemperatureSetpoint(temp) ||
+      !control->setHumiditySetpoint(humidity)) {
+    responseMsg = "Rifiutato: autotune in corso";
+    return false;
+  }
 
   responseMsg = "Setpoints updated";
   triggerSync();
@@ -191,14 +196,13 @@ bool APIHandler::handleSetMode(uint8_t *data, size_t len, String &responseMsg) {
 
   String modeStr = doc["mode"].as<String>();
 
-  if (modeStr == "auto") {
-    control->setMode(MODE_AUTO);
-    responseMsg = "Switched to AUTO mode";
-    triggerSync();
-    return true;
-  } else if (modeStr == "manual") {
-    control->setMode(MODE_MANUAL);
-    responseMsg = "Switched to MANUAL mode";
+  if (modeStr == "auto" || modeStr == "manual") {
+    if (!control->setMode(modeStr == "auto" ? MODE_AUTO : MODE_MANUAL)) {
+      responseMsg = "Rifiutato: autotune in corso";
+      return false;
+    }
+    responseMsg = modeStr == "auto" ? "Switched to AUTO mode"
+                                    : "Switched to MANUAL mode";
     triggerSync();
     return true;
   } else {
@@ -219,7 +223,10 @@ bool APIHandler::handleSetPID(uint8_t *data, size_t len, String &responseMsg) {
   // Same "reset" action the MQTT path supports, so the device-served UI has
   // one code path to restore the compile-time defaults.
   if (doc.containsKey("reset") && doc["reset"] == true) {
-    control->setPIDParameters(PID_KP, PID_KI, PID_KD);
+    if (!control->setPIDParameters(PID_KP, PID_KI, PID_KD)) {
+      responseMsg = "Rifiutato: autotune in corso o guadagno non valido";
+      return false;
+    }
     responseMsg = "Parametri PID ripristinati ai valori di default";
     triggerSync();
     return true;
@@ -231,11 +238,32 @@ bool APIHandler::handleSetPID(uint8_t *data, size_t len, String &responseMsg) {
     return false;
   }
 
+  for (const char *key : {"kp", "ki", "kd"}) {
+    if (!doc[key].is<float>() && !doc[key].is<int>()) {
+      responseMsg = String("PID parameter ") + key + " must be a number";
+      return false;
+    }
+  }
+  // Optional monotonic version, exactly like the MQTT path. Without it a REST
+  // write always landed with version 0 ("no versioning"), so it could clobber a
+  // newer gain that arrived over MQTT.
+  uint64_t version = 0;
+  if (doc.containsKey("ver") && !readVersion(doc["ver"], version)) {
+    responseMsg = "ver must be a non-negative integer";
+    return false;
+  }
+
   float kp = doc["kp"];
   float ki = doc["ki"];
   float kd = doc["kd"];
 
-  control->setPIDParameters(kp, ki, kd);
+  // A rejected gain or an obsolete version used to be answered with 200 and a
+  // success message; the caller only learned the truth by re-reading the status.
+  if (!control->setPIDParameters(kp, ki, kd, version)) {
+    responseMsg = "PID rifiutato: guadagno fuori range (0-100), versione "
+                  "obsoleta o autotune attivo";
+    return false;
+  }
   responseMsg = "PID parameters updated";
   triggerSync();
   return true;
@@ -252,7 +280,10 @@ bool APIHandler::handleSetHumidityPID(uint8_t *data, size_t len,
   }
 
   if (doc.containsKey("reset") && doc["reset"] == true) {
-    control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI);
+    if (!control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI)) {
+      responseMsg = "Rifiutato: guadagno PI non valido";
+      return false;
+    }
     responseMsg = "Parametri PI umidità ripristinati";
     triggerSync();
     return true;
@@ -263,10 +294,19 @@ bool APIHandler::handleSetHumidityPID(uint8_t *data, size_t len,
     return false;
   }
 
+  uint64_t version = 0;
+  if (doc.containsKey("ver") && !readVersion(doc["ver"], version)) {
+    responseMsg = "ver must be a non-negative integer";
+    return false;
+  }
+
   float kp = doc["kp"];
   float ki = doc["ki"];
 
-  control->setHumidityPIParameters(kp, ki);
+  if (!control->setHumidityPIParameters(kp, ki, version)) {
+    responseMsg = "PI umidità rifiutato: fuori range 0..1000";
+    return false;
+  }
   responseMsg = "Humidity PI parameters updated";
   triggerSync();
   return true;
@@ -632,9 +672,23 @@ bool APIHandler::handleStartProgram(uint8_t *data, size_t len,
   String name = doc["name"];
   float temp = doc["temperature"] | 0.0f;
   float hum = doc["humidity"] | 0.0f;
-  uint32_t duration = doc["durationMinutes"];
+  // A bool/JSON number coerces silently, so the shape is checked first, and
+  // the bound lives in ControlLogic (1..43200 minutes).
+  if (!doc["durationMinutes"].is<float>() && !doc["durationMinutes"].is<int>()) {
+    responseMsg = "durationMinutes must be a number";
+    return false;
+  }
+  float durationRaw = doc["durationMinutes"];
+  if (durationRaw < 1.0f || durationRaw > 43200.0f) {
+    responseMsg = "durationMinutes out of range (1..43200)";
+    return false;
+  }
+  uint32_t duration = (uint32_t)durationRaw;
 
-  control->startProgram(name, temp, hum, duration);
+  if (!control->startProgram(name, temp, hum, duration)) {
+    responseMsg = "Programma rifiutato: autotune attivo o durata non valida";
+    return false;
+  }
   responseMsg = "Program '" + name + "' started";
   triggerSync();
   return true;

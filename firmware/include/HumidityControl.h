@@ -19,7 +19,7 @@ public:
   bool update(float rawHumidity, float setpoint, bool &output);
 
   // Tuning Interface
-  void setPIParameters(float kp, float ki, uint64_t version = 0);
+  bool setPIParameters(float kp, float ki, uint64_t version = 0);
   void getPIParameters(float &kp, float &ki, uint64_t &version);
 
   // Autotune Control

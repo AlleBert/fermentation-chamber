@@ -268,27 +268,35 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     CommandKind kind = parseCommand(jsonBuffer, length, cmd);
 
     if (kind == CommandKind::START_PROGRAM) {
-      _control->startProgram(String(cmd.programName), cmd.temperature,
-                             cmd.humidity, cmd.durationMinutes);
+      if (!_control->startProgram(String(cmd.programName), cmd.temperature,
+                                  cmd.humidity, cmd.durationMinutes)) {
+        publishLog("warn", "Control",
+                   "Avvio programma rifiutato: autotune attivo o durata "
+                   "non valida");
+      }
       DEBUG_PRINTF("[MQTT] Start program '%s' temp=%.1f hum=%.1f dur=%lu min\n",
                    cmd.programName, cmd.temperature, cmd.humidity,
                    (unsigned long)cmd.durationMinutes);
     } else if (kind == CommandKind::STOP_PROGRAM) {
       _control->stopProgram();
     } else if (kind != CommandKind::NONE) {
-      // Manual setpoints (applied only when numeric; 0.0 counts).
-      if (cmd.hasTemperature) {
-        _control->setTemperatureSetpoint(cmd.temperature);
-        DEBUG_PRINTF("[MQTT] Setpoint Temp -> %.1f\n", cmd.temperature);
+      // Manual setpoints (applied only when numeric; 0.0 counts). A rejection
+      // is reported on /log: the dashboard has no return value to read.
+      if (cmd.hasTemperature &&
+          !_control->setTemperatureSetpoint(cmd.temperature)) {
+        publishLog("warn", "Control", "Setpoint temperatura rifiutato");
       }
-      if (cmd.hasHumidity) {
-        _control->setHumiditySetpoint(cmd.humidity);
-        DEBUG_PRINTF("[MQTT] Setpoint Hum -> %.1f\n", cmd.humidity);
+      DEBUG_PRINTF("[MQTT] Setpoint Temp -> %.1f\n", cmd.temperature);
+      if (cmd.hasHumidity && !_control->setHumiditySetpoint(cmd.humidity)) {
+        publishLog("warn", "Control", "Setpoint umidita' rifiutato");
       }
+      DEBUG_PRINTF("[MQTT] Setpoint Hum -> %.1f\n", cmd.humidity);
       // Mode
       if (kind == CommandKind::SET_MODE) {
-        _control->setMode(cmd.mode == CommandMode::MANUAL ? MODE_MANUAL
-                                                          : MODE_AUTO);
+        const bool toManual = cmd.mode == CommandMode::MANUAL;
+        if (!_control->setMode(toManual ? MODE_MANUAL : MODE_AUTO)) {
+          publishLog("warn", "Control", "Cambio modalita' rifiutato");
+        }
       }
     }
   }
@@ -333,17 +341,25 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     }
 
     if (doc.containsKey("reset") && doc["reset"] == true) {
-      _control->setPIDParameters(PID_KP, PID_KI, PID_KD, version);
-      publishLog("success", "Control",
-                 "Parametri PID ripristinati ai valori di default");
+      if (!_control->setPIDParameters(PID_KP, PID_KI, PID_KD, version)) {
+        publishLog("warn", "Control", "Reset PID rifiutato (versione obsoleta)");
+      } else {
+        publishLog("success", "Control",
+                   "Parametri PID ripristinati ai valori di default");
+      }
     } else if (doc.containsKey("kp") && doc.containsKey("ki") &&
                doc.containsKey("kd")) {
       // Shared numeric reader; a non-numeric kp/ki/kd skips the update.
       float kp = 0.0f, ki = 0.0f, kd = 0.0f;
       if (readNumber(doc["kp"], kp) && readNumber(doc["ki"], ki) &&
           readNumber(doc["kd"], kd)) {
-        _control->setPIDParameters(kp, ki, kd, version);
-        publishLog("success", "Control", "Parametri PID aggiornati via MQTT");
+        if (_control->setPIDParameters(kp, ki, kd, version)) {
+          publishLog("success", "Control", "Parametri PID aggiornati via MQTT");
+        } else {
+          publishLog("warn", "Control",
+                     "PID rifiutato: guadagno fuori range 0-100 o versione "
+                     "obsoleta");
+        }
       } else {
         DEBUG_PRINTLN("[MQTT] PID update skipped: kp/ki/kd not numeric");
       }
@@ -359,18 +375,26 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       return;
     }
     if (doc.containsKey("reset") && doc["reset"] == true) {
-      _control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI, version);
-      _lastHKp = HUM_PI_KP;
-      _lastHKi = HUM_PI_KI;
-      publishLog("success", "Control", "Parametri PI Umidità ripristinati");
+      if (_control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI, version)) {
+        _lastHKp = HUM_PI_KP;
+        _lastHKi = HUM_PI_KI;
+        publishLog("success", "Control", "Parametri PI Umidità ripristinati");
+      } else {
+        publishLog("warn", "Control",
+                   "Reset PI rifiutato (versione obsoleta)");
+      }
     } else if (doc.containsKey("kp") && doc.containsKey("ki")) {
       // Shared numeric reader; a non-numeric kp/ki skips the update.
       float kp = 0.0f, ki = 0.0f;
       if (readNumber(doc["kp"], kp) && readNumber(doc["ki"], ki)) {
-        _control->setHumidityPIParameters(kp, ki, version);
-        _lastHKp = kp;
-        _lastHKi = ki;
-        publishLog("success", "Control", "Parametri PI Umidità aggiornati");
+        if (_control->setHumidityPIParameters(kp, ki, version)) {
+          _lastHKp = kp;
+          _lastHKi = ki;
+          publishLog("success", "Control", "Parametri PI Umidità aggiornati");
+        } else {
+          publishLog("warn", "Control",
+                     "PI umidita' rifiutato: fuori range o versione obsoleta");
+        }
       } else {
         DEBUG_PRINTLN("[MQTT] Humidity PI update skipped: kp/ki not numeric");
       }

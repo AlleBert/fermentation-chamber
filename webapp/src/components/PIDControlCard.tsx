@@ -150,7 +150,9 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
             }
             showToast(`Richiesta aggiornamento ${type === 'temp' ? 'Temperatura' : 'Umidità'} inviata`, 'success');
         } catch (e) {
-            showToast('Errore durante aggiornamento', 'error');
+            // The device names the reason (out-of-range gain, stale version,
+            // autotune gate); showing a generic string hid it.
+            showToast(e instanceof Error ? e.message : 'Errore durante aggiornamento', 'error');
         } finally {
             setLoading(false);
         }
@@ -181,7 +183,7 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
             }
             showToast('Richiesta ripristino inviata', 'success');
         } catch (e) {
-            showToast('Errore ripristino', 'error');
+            showToast(e instanceof Error ? e.message : 'Errore ripristino', 'error');
         } finally {
             setLoading(false);
         }

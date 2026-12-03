@@ -157,14 +157,22 @@ bool HumidityControl::startAutotune() {
 
 void HumidityControl::abortAutotune() { _atState = H_AT_ABORT; }
 
-void HumidityControl::setPIParameters(float kp, float ki, uint64_t version) {
+bool HumidityControl::setPIParameters(float kp, float ki, uint64_t version) {
+  // These gains drive the piezo duty cycle and are persisted to NVS. Nothing
+  // checked them before: -1 and NaN were accepted and stored.
+  if (isnan(kp) || isnan(ki) || kp < 0.0f || ki < 0.0f || kp > 1000.0f ||
+      ki > 1000.0f) {
+    DEBUG_PRINTLN("[HUM] PI parameters rejected: out of range 0..1000");
+    return false;
+  }
   if (version != 0 && version < _currentVersion)
-    return;
+    return false;
   _kp = kp;
   _ki = ki;
   _currentVersion = version;
   _integral = 0.0f; // Reset integral to prevent windup on parameter change
   saveParams();
+  return true;
 }
 
 void HumidityControl::getPIParameters(float &kp, float &ki, uint64_t &version) {

@@ -1,326 +1,351 @@
 {
-    "info": {
-        "title": "Fermentation Chamber API",
-        "version": "1.0.0",
-        "description": "REST API and WebSocket contract for ESP32-based fermentation chamber control system"
+  "info": {
+    "title": "Fermentation Chamber API",
+    "version": "1.0.0",
+    "description": "REST API and WebSocket contract for ESP32-based fermentation chamber control system"
+  },
+  "authentication": {
+    "write_endpoints": "POST/PUT/DELETE require the X-Api-Token header",
+    "token_source": "firmware/include/secrets.h (API_TOKEN, git-ignored)",
+    "empty_token": "disables the check (development/simulation only)",
+    "cors": "no CORS headers are sent; the API is same-origin only"
+  },
+  "endpoints": {
+    "GET /api/status": {
+      "description": "Get current system status, readings, and setpoints",
+      "response": {
+        "temperature": "number (°C)",
+        "humidity": "number (%)",
+        "setpoints": {
+          "temperature": "number (°C)",
+          "humidity": "number (%)"
+        },
+        "heater": "boolean",
+        "humidifier": "boolean",
+        "fan": "boolean",
+        "mode": "string (auto|manual)",
+        "errors": "array of strings",
+        "uptime": "number (seconds)"
+      },
+      "example": {
+        "temperature": 25.5,
+        "humidity": 65.0,
+        "setpoints": {
+          "temperature": 26.0,
+          "humidity": 70.0
+        },
+        "heater": true,
+        "humidifier": false,
+        "fan": true,
+        "mode": "auto",
+        "errors": [],
+        "uptime": 3600
+      }
     },
-    "authentication": {
-        "write_endpoints": "POST/PUT/DELETE require the X-Api-Token header",
-        "token_source": "firmware/include/secrets.h (API_TOKEN, git-ignored)",
-        "empty_token": "disables the check (development/simulation only)",
-        "cors": "no CORS headers are sent; the API is same-origin only"
+    "POST /api/setpoints": {
+      "description": "Update temperature and humidity setpoints — un rifiuto risponde 400 con success:false e il motivo nel messaggio.",
+      "request": {
+        "temperature": "number (°C, 15-40)",
+        "humidity": "number (%, 40-90)"
+      },
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      },
+      "example_request": {
+        "temperature": 26.0,
+        "humidity": 70.0
+      },
+      "example_response": {
+        "success": true,
+        "message": "Setpoints updated"
+      },
+      "error_response": {
+        "http_status": 400,
+        "success": false,
+        "message": "Rifiutato: autotune in corso"
+      }
     },
-    "endpoints": {
-        "GET /api/status": {
-            "description": "Get current system status, readings, and setpoints",
-            "response": {
-                "temperature": "number (°C)",
-                "humidity": "number (%)",
-                "setpoints": {
-                    "temperature": "number (°C)",
-                    "humidity": "number (%)"
-                },
-                "heater": "boolean",
-                "humidifier": "boolean",
-                "fan": "boolean",
-                "mode": "string (auto|manual)",
-                "errors": "array of strings",
-                "uptime": "number (seconds)"
-            },
-            "example": {
-                "temperature": 25.5,
-                "humidity": 65.0,
-                "setpoints": {
-                    "temperature": 26.0,
-                    "humidity": 70.0
-                },
-                "heater": true,
-                "humidifier": false,
-                "fan": true,
-                "mode": "auto",
-                "errors": [],
-                "uptime": 3600
-            }
-        },
-        "POST /api/setpoints": {
-            "description": "Update temperature and humidity setpoints",
-            "request": {
-                "temperature": "number (°C, 15-40)",
-                "humidity": "number (%, 40-90)"
-            },
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            },
-            "example_request": {
-                "temperature": 26.0,
-                "humidity": 70.0
-            },
-            "example_response": {
-                "success": true,
-                "message": "Setpoints updated"
-            }
-        },
-        "POST /api/heater": {
-            "description": "Toggle heater on/off (manual mode only)",
-            "request": {
-                "state": "boolean"
-            },
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            },
-            "example_request": {
-                "state": true
-            },
-            "example_response": {
-                "success": true,
-                "message": "Heater turned on"
-            }
-        },
-        "POST /api/humidifier": {
-            "description": "Toggle humidifier on/off (manual mode only)",
-            "request": {
-                "state": "boolean"
-            },
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            },
-            "example_request": {
-                "state": false
-            },
-            "example_response": {
-                "success": true,
-                "message": "Humidifier turned off"
-            }
-        },
-        "POST /api/mode": {
-            "description": "Switch between auto and manual control mode",
-            "request": {
-                "mode": "string (auto|manual)"
-            },
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            },
-            "example_request": {
-                "mode": "auto"
-            },
-            "example_response": {
-                "success": true,
-                "message": "Switched to auto mode"
-            }
-        },
-        "POST /api/pid": {
-            "description": "Update PID parameters (advanced)",
-            "request": {
-                "kp": "number",
-                "ki": "number",
-                "kd": "number"
-            },
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "POST /api/safety/reset": {
-            "description": "Clear a latched emergency shutdown without rebooting the device",
-            "auth": "required (X-Api-Token)",
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "GET /api/presets": {
-            "description": "List the stored fermentation presets",
-            "response": {
-                "presets": "array of preset objects"
-            }
-        },
-        "POST /api/presets": {
-            "description": "Create a preset",
-            "auth": "required (X-Api-Token)",
-            "request": {
-                "name": "string",
-                "temperature": "number",
-                "humidity": "number",
-                "durationMinutes": "number"
-            },
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "PUT /api/presets/{id}": {
-            "description": "Update one preset",
-            "auth": "required (X-Api-Token)",
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "DELETE /api/presets/{id}": {
-            "description": "Delete one preset",
-            "auth": "required (X-Api-Token)",
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "POST /api/pid/humidity": {
-            "description": "Update the humidity PI parameters, or reset them with {\"reset\":true}",
-            "auth": "required (X-Api-Token)",
-            "request": {
-                "kp": "number",
-                "ki": "number",
-                "reset": "boolean (optional)"
-            },
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "POST /api/program/start": {
-            "description": "Start a named fermentation program",
-            "auth": "required (X-Api-Token)",
-            "request": {
-                "name": "string",
-                "temperature": "number",
-                "humidity": "number",
-                "durationMinutes": "number"
-            },
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "POST /api/program/stop": {
-            "description": "Stop the running fermentation program",
-            "auth": "required (X-Api-Token)",
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "POST /api/autotune/start": {
-            "description": "Start the thermal PID autotune",
-            "auth": "required (X-Api-Token)",
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "POST /api/autotune/abort": {
-            "description": "Abort the running thermal autotune",
-            "auth": "required (X-Api-Token)",
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "POST /api/autotune/humidity/start": {
-            "description": "Start the humidity PI autotune",
-            "auth": "required (X-Api-Token)",
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "POST /api/autotune/humidity/abort": {
-            "description": "Abort the humidity PI autotune",
-            "auth": "required (X-Api-Token)",
-            "response": {
-                "success": "boolean",
-                "message": "string"
-            }
-        },
-        "GET /api/autotune/status": {
-            "description": "Thermal autotune status",
-            "response": {
-                "running": "boolean",
-                "state": "number",
-                "progress": "number"
-            }
-        },
-        "GET /api/autotune/results": {
-            "description": "Thermal autotune results",
-            "response": {
-                "success": "boolean",
-                "kp": "number",
-                "ki": "number",
-                "kd": "number"
-            }
-        },
-        "GET /api/autotune/humidity/status": {
-            "description": "Humidity autotune status",
-            "response": {
-                "running": "boolean",
-                "state": "number",
-                "progress": "number"
-            }
-        },
-        "GET /api/autotune/humidity/results": {
-            "description": "Humidity autotune results",
-            "response": {
-                "success": "boolean",
-                "kp": "number",
-                "ki": "number"
-            }
-        },
-        "GET /api/autotune/log": {
-            "description": "Autotune log lines",
-            "response": {
-                "log": "array of strings"
-            }
-        }
+    "POST /api/heater": {
+      "description": "Toggle heater on/off (manual mode only)",
+      "request": {
+        "state": "boolean"
+      },
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      },
+      "example_request": {
+        "state": true
+      },
+      "example_response": {
+        "success": true,
+        "message": "Heater turned on"
+      }
     },
-    "websocket": {
-        "endpoint": "/ws",
-        "description": "WebSocket connection for real-time data streaming",
-        "server_to_client": {
-            "type": "update",
-            "frequency": "1 second",
-            "payload": {
-                "type": "string (update)",
-                "data": {
-                    "description": "full status object, same shape as GET /api/status; extra fields are additive",
-                    "guaranteed_fields": {
-                        "temperature": "number (°C)",
-                        "humidity": "number (%)",
-                        "heater": "boolean",
-                        "humidifier": "boolean",
-                        "fan": "boolean",
-                        "timestamp": "number (unix timestamp)"
-                    }
-                }
-            },
-            "example": {
-                "type": "update",
-                "data": {
-                    "temperature": 25.5,
-                    "humidity": 65.0,
-                    "heater": true,
-                    "humidifier": false,
-                    "fan": true,
-                    "timestamp": 1702394400
-                }
-            }
-        },
-        "client_to_server": {
-            "description": "Client can send ping messages to keep connection alive",
-            "payload": {
-                "type": "string (ping)"
-            },
-            "example": {
-                "type": "ping"
-            }
-        }
+    "POST /api/humidifier": {
+      "description": "Toggle humidifier on/off (manual mode only)",
+      "request": {
+        "state": "boolean"
+      },
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      },
+      "example_request": {
+        "state": false
+      },
+      "example_response": {
+        "success": true,
+        "message": "Humidifier turned off"
+      }
     },
-    "error_codes": {
-        "400": "Bad Request - Invalid parameters",
-        "403": "Forbidden - Action not allowed in current mode",
-        "500": "Internal Server Error - Hardware or system error",
-        "503": "Service Unavailable - Sensor error or system not ready"
+    "POST /api/mode": {
+      "description": "Switch between auto and manual control mode — un rifiuto risponde 400 con success:false e il motivo nel messaggio.",
+      "request": {
+        "mode": "string (auto|manual)"
+      },
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      },
+      "example_request": {
+        "mode": "auto"
+      },
+      "example_response": {
+        "success": true,
+        "message": "Switched to auto mode"
+      },
+      "error_response": {
+        "http_status": 400,
+        "success": false,
+        "message": "Rifiutato: autotune in corso"
+      }
+    },
+    "POST /api/pid": {
+      "description": "Update PID parameters (advanced) — un rifiuto risponde 400 con success:false e il motivo nel messaggio.",
+      "request": {
+        "kp": "number",
+        "ki": "number",
+        "kd": "number"
+      },
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      },
+      "error_response": {
+        "http_status": 400,
+        "success": false,
+        "message": "PID rifiutato: guadagno fuori range (0-100) o autotune attivo"
+      }
+    },
+    "POST /api/safety/reset": {
+      "description": "Clear a latched emergency shutdown without rebooting the device",
+      "auth": "required (X-Api-Token)",
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      }
+    },
+    "GET /api/presets": {
+      "description": "List the stored fermentation presets",
+      "response": {
+        "presets": "array of preset objects"
+      }
+    },
+    "POST /api/presets": {
+      "description": "Create a preset",
+      "auth": "required (X-Api-Token)",
+      "request": {
+        "name": "string",
+        "temperature": "number",
+        "humidity": "number",
+        "durationMinutes": "number"
+      },
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      }
+    },
+    "PUT /api/presets/{id}": {
+      "description": "Update one preset",
+      "auth": "required (X-Api-Token)",
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      }
+    },
+    "DELETE /api/presets/{id}": {
+      "description": "Delete one preset",
+      "auth": "required (X-Api-Token)",
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      }
+    },
+    "POST /api/pid/humidity": {
+      "description": "Update the humidity PI parameters, or reset them with {\"reset\":true} — un rifiuto risponde 400 con success:false e il motivo nel messaggio.",
+      "auth": "required (X-Api-Token)",
+      "request": {
+        "kp": "number",
+        "ki": "number",
+        "reset": "boolean (optional)"
+      },
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      },
+      "error_response": {
+        "http_status": 400,
+        "success": false,
+        "message": "PI umidità rifiutato: fuori range 0..1000"
+      }
+    },
+    "POST /api/program/start": {
+      "description": "Start a named fermentation program — un rifiuto risponde 400 con success:false e il motivo nel messaggio.",
+      "auth": "required (X-Api-Token)",
+      "request": {
+        "name": "string",
+        "temperature": "number",
+        "humidity": "number",
+        "durationMinutes": "number"
+      },
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      },
+      "error_response": {
+        "http_status": 400,
+        "success": false,
+        "message": "Programma rifiutato: autotune attivo o durata non valida"
+      }
+    },
+    "POST /api/program/stop": {
+      "description": "Stop the running fermentation program",
+      "auth": "required (X-Api-Token)",
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      }
+    },
+    "POST /api/autotune/start": {
+      "description": "Start the thermal PID autotune",
+      "auth": "required (X-Api-Token)",
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      }
+    },
+    "POST /api/autotune/abort": {
+      "description": "Abort the running thermal autotune",
+      "auth": "required (X-Api-Token)",
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      }
+    },
+    "POST /api/autotune/humidity/start": {
+      "description": "Start the humidity PI autotune",
+      "auth": "required (X-Api-Token)",
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      }
+    },
+    "POST /api/autotune/humidity/abort": {
+      "description": "Abort the humidity PI autotune",
+      "auth": "required (X-Api-Token)",
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      }
+    },
+    "GET /api/autotune/status": {
+      "description": "Thermal autotune status",
+      "response": {
+        "running": "boolean",
+        "state": "number",
+        "progress": "number"
+      }
+    },
+    "GET /api/autotune/results": {
+      "description": "Thermal autotune results",
+      "response": {
+        "success": "boolean",
+        "kp": "number",
+        "ki": "number",
+        "kd": "number"
+      }
+    },
+    "GET /api/autotune/humidity/status": {
+      "description": "Humidity autotune status",
+      "response": {
+        "running": "boolean",
+        "state": "number",
+        "progress": "number"
+      }
+    },
+    "GET /api/autotune/humidity/results": {
+      "description": "Humidity autotune results",
+      "response": {
+        "success": "boolean",
+        "kp": "number",
+        "ki": "number"
+      }
+    },
+    "GET /api/autotune/log": {
+      "description": "Autotune log lines",
+      "response": {
+        "log": "array of strings"
+      }
     }
+  },
+  "websocket": {
+    "endpoint": "/ws",
+    "description": "WebSocket connection for real-time data streaming",
+    "server_to_client": {
+      "type": "update",
+      "frequency": "1 second",
+      "payload": {
+        "type": "string (update)",
+        "data": {
+          "description": "full status object, same shape as GET /api/status; extra fields are additive",
+          "guaranteed_fields": {
+            "temperature": "number (°C)",
+            "humidity": "number (%)",
+            "heater": "boolean",
+            "humidifier": "boolean",
+            "fan": "boolean",
+            "timestamp": "number (unix timestamp)"
+          }
+        }
+      },
+      "example": {
+        "type": "update",
+        "data": {
+          "temperature": 25.5,
+          "humidity": 65.0,
+          "heater": true,
+          "humidifier": false,
+          "fan": true,
+          "timestamp": 1702394400
+        }
+      }
+    },
+    "client_to_server": {
+      "description": "Client can send ping messages to keep connection alive",
+      "payload": {
+        "type": "string (ping)"
+      },
+      "example": {
+        "type": "ping"
+      }
+    }
+  },
+  "error_codes": {
+    "400": "Bad Request - Invalid parameters",
+    "403": "Forbidden - Action not allowed in current mode",
+    "500": "Internal Server Error - Hardware or system error",
+    "503": "Service Unavailable - Sensor error or system not ready"
+  }
 }
