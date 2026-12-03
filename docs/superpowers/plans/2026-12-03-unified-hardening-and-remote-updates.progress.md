@@ -1,0 +1,44 @@
+# Todo — unified hardening & remote updates
+
+Piano: `2026-12-03-unified-hardening-and-remote-updates.md`
+Esecuzione: subagent-driven (implementer fresh per task + reviewer per task + review finale sul ramo).
+
+Ordinamento modificato dalle ruling del pre-flight: **13 prima di 11**, **25 prima di 23**.
+Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked`
+
+| # | Task | Milestone | Stato | Commit | Review |
+|---|---|---|---|---|---|
+| 1 | Eliminati i percorsi OTA non autenticati | M0 | todo | | |
+| 2 | Token mancante = build che fallisce | M0 | todo | | |
+| 3 | Payload MQTT malformati rifiutati | M0 | todo | | |
+| 4 | Mai pubblicare telemetria non inizializzata | M0 | todo | | |
+| 5 | Segreti fuori dal repo per sempre (gitleaks) | M0 | todo | | |
+| 6 | Supervisor a 1 Hz, log throttled, contatore 32 bit | M1 | todo | | |
+| 7 | Tutto ciò che esce sul filo è zero-inizializzato | M1 | todo | | |
+| 8 | Le rejectiones si vedono (setters → bool) | M1 | todo | | |
+| 9 | Il pannello mostra il latch e lo apre da TFT | M1 | todo | | |
+| 13 | Autotune umidità: dichiara "unsupported" | M2 | todo | | |
+| 10 | Stadio PWM temporale estratto | M2 | todo | | |
+| 11 | Un `LoopController`, due configurazioni | M2 | todo | | |
+| 11b | Chip plant a ciclo chiuso per Wokwi | M2 | todo | | |
+| 12 | Autotune termica che arriva a COMMIT + misura release | M2 | todo | | |
+| 14 | Gli handler non mutano dallo task async | M3 | todo | | |
+| 15 | Retry MQTT limitati, WS autenticata, cache header | M3 | todo | | |
+| 16 | Setpoint persistiti dietro riarmo esplicito | M4 | todo | | |
+| 17 | "0 = OFF" uguale su REST e MQTT | M4 | todo | | |
+| 18 | Preset/program/FS senza perdite silenziose | M4 | todo | | |
+| 19 | Release firmate da CI | M5 | todo | | |
+| 20 | Manifest firmato validato senza I/O | M5 | todo | | |
+| 21 | Journal degli tentativi con lease | M5 | todo | | |
+| 22 | Install e rollback sul device | M5 | todo | | |
+| 25 | Bugie silenziose della webapp fissate | M6 | todo | | |
+| 23 | Richiedere l'aggiornamento dalla dashboard | M6 | todo | | |
+| 24 | Deriva di campo catturata dal contract check | M6 | todo | | |
+| 26 | Docs e avanzi di codice veritieri | M6 | todo | | |
+| 27 | Bring-up hardware e atterraggio del ramo | M7 | blocked(hardware) | | |
+
+## Note di esecuzione
+
+- **Task 27 non è eseguibile da agenti**: richiede la scheda fisica, la console HiveMQ e il router. Viene consegnato come runbook con i campi risultato vuoti.
+- **Gate di sicurezza invariato**: Config.h, SafetyManager.cpp, ControlLogic.cpp, LoopController.cpp e `shared/*` non si uniscono senza lettura umana del diff.
+- Ogni task lascia la suite verde: `make -C tests/host run`, `bash tools/run-tests.sh`, `node tools/check-contract.js`, `pio run -e esp32dev`, `pio run -e wokwi`.
