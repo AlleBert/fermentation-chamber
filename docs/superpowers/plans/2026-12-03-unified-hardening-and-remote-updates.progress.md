@@ -15,9 +15,9 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 | 5 | Segreti fuori dal repo per sempre (gitleaks) | M0 | **done** | c3e5bf9, 9a42a2e | 2 important chiusi |
 | 6 | Supervisor a 1 Hz, log throttled, contatore 32 bit | M1 | **done** | 4acd313 | host 30/230; wokwi BLOCCATO quota |
 | 7 | Tutto ciò che esce sul filo è zero-inizializzato | M1 | **done** | 105052f | host 31/238; gate: ControlLogic, HumidityControl |
-| 8 | Le rejection si vedono (setters → bool) | M1 | **done** | (vedi git) | host 34/263, gate: ControlLogic+HumidityControl |
-| 9 | Il pannello mostra il latch e lo apre da TFT | M1 | **doing** | | |
-| 13 | Autotune umidità: dichiara "unsupported" | M2 | todo | | |
+| 8 | Le rejection si vedono (setters → bool) | M1 | **done** | a75715c | host 34/263, gate: ControlLogic+HumidityControl |
+| 9 | Il pannello mostra il latch e lo apre da TFT | M1 | **done** | (vedi git) | host 37/290; screenshot TFT rinviato a Tier 2 |
+| 13 | Autotune umidità: dichiara "unsupported" | M2 | **doing** | | |
 | 10 | Stadio PWM temporale estratto | M2 | todo | | |
 | 11 | Un `LoopController`, due configurazioni | M2 | todo | | |
 | 11b | Chip plant a ciclo chiuso per Wokwi | M2 | todo | | |
