@@ -76,7 +76,18 @@ public:
   bool startProgram(const String &name, float temp, float humidity,
                     uint32_t durationMinutes);
   void stopProgram();
-  bool isProgramActive() const { return programActive; }
+  // Time-aware: a program whose minutes have run out is not active, whether or
+  // not update() has noticed yet. The status payload used to report
+  // active:true with remaining:0 whenever the loop was not running (system off,
+  // sensor unhealthy, safety latched) - exactly when nobody is looking at the
+  // loop.
+  bool isProgramActive() const {
+    if (!programActive)
+      return false;
+    return (unsigned long)((uint32_t)millis() - (uint32_t)programStartTime) /
+             1000UL <
+           programDurationSec;
+  }
   String getProgramName() const { return programName; }
   uint32_t getProgramRemainingSeconds() const;
 

@@ -97,6 +97,17 @@ CommandKind parseCommand(const char *json, size_t len, Command &out) {
 
   Command tmp; // local; `out` is written only on success
 
+  // ---- msgId: optional correlation string -------------------------------
+  // Read before any early return so every accepted command can be acked.
+  // A non-string id is ignored rather than coerced: echoing 1728000000000 as a
+  // number would not match what the sender stored.
+  if (root.containsKey("msgId") || root.containsKey("id")) {
+    JsonVariantConst idVar =
+        root.containsKey("msgId") ? root["msgId"] : root["id"];
+    if (idVar.is<const char *>())
+      copyTruncated(tmp.msgId, sizeof(tmp.msgId), idVar.as<const char *>());
+  }
+
   // ---- action key: start_program / stop_program -------------------------
   if (root.containsKey("action")) {
     JsonVariantConst action = root["action"];

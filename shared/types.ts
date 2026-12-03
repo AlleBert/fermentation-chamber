@@ -84,6 +84,11 @@ export interface ApiResponse {
     message: string;
 }
 
+export interface WebSocketAuth {
+    type: 'auth';
+    ok: boolean;
+}
+
 export interface WebSocketUpdate {
     type: 'update';
     // The device pushes its whole status object on /ws: the same payload as
@@ -95,7 +100,7 @@ export interface WebSocketPing {
     type: 'ping';
 }
 
-export type WebSocketMessage = WebSocketUpdate | WebSocketPing;
+export type WebSocketMessage = WebSocketUpdate | WebSocketPing | WebSocketAuth;
 
 export interface LogMessage {
     id: string; // Unique ID (uuid or timestamp+random)

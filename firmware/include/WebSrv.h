@@ -36,6 +36,18 @@ private:
   AsyncWebServer server;
   AsyncWebSocket ws;
 
+  // A socket may open without proving the token (this build of
+  // ESPAsyncWebServer exposes no hook on the upgrade request), but it receives
+  // nothing until it does. Slots are capped, so an unauthenticated peer can at
+  // most occupy one of WS_MAX_CLIENTS.
+  static const unsigned char kAuthSlots = WS_MAX_CLIENTS;
+  bool isWsAuthenticated(uint32_t id) const;
+  void markWsAuthenticated(uint32_t id);
+  void forgetWsClient(uint32_t id);
+  void sendToAuthenticated(const String &frame);
+  uint32_t _wsIds[kAuthSlots] = {0};
+  bool _wsAuthed[kAuthSlots] = {false};
+
   // Chunk reassembly for the PUT /api/presets/{id} body (see RequestBody.h).
   RequestBody putBody;
   long putOwner = -1;

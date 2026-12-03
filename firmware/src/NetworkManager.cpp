@@ -41,24 +41,39 @@ bool NetworkManager::connect() {
   DEBUG_PRINT("IP Address: ");
   DEBUG_PRINTLN(WiFi.localIP());
 
-  // Initialize NTP
+  onConnected();
+  _wasConnected = true;
+  return true;
+}
+
+void NetworkManager::onConnected() {
+  // NTP and mDNS were started once, inside the initial connect. After the AP
+  // comes back up the interface has a new (or re-asserted) address and the
+  // responder is gone, so fermentation-chamber.local stops resolving and the
+  // clock falls back to 1970 - and the only way to get either back was a
+  // reboot.
   DEBUG_PRINTLN("Initializing NTP...");
   configTime(0, 0, NTP_SERVER);
   setenv("TZ", TZ_INFO, 1);
   tzset();
 
-  // Setup mDNS
+  MDNS.end();
   if (!MDNS.begin(WIFI_HOSTNAME)) {
     DEBUG_PRINTLN("Error setting up MDNS responder!");
   } else {
     DEBUG_PRINTLN("mDNS responder started: fermentation-chamber.local");
     MDNS.addService("http", "tcp", 80);
   }
-
-  return true;
 }
 
 void NetworkManager::update() {
+  const bool up = (WiFi.status() == WL_CONNECTED);
+
+  // Edge-triggered service (re)start.
+  if (up && !_wasConnected)
+    onConnected();
+  _wasConnected = up;
+
   // Simple reconnection logic if needed
   if (WIFI_SSID[0] != '\0' && WiFi.status() != WL_CONNECTED) {
     unsigned long now = millis();

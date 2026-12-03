@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { setApiToken } from '../api/client';
+import { wsClient } from '../api/websocket';
 
 interface TokenPromptProps {
     onDone: () => void;
@@ -39,6 +40,9 @@ export function TokenPrompt({ onDone, onDismiss }: TokenPromptProps) {
                     className="btn btn-sm btn-primary"
                     onClick={() => {
                         setApiToken(value.trim());
+                        // The open socket is still the unauthenticated one: it
+                        // gets no frames until it re-presents the new token.
+                        wsClient.reconnect();
                         onDone();
                     }}
                 >

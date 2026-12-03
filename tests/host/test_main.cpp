@@ -744,10 +744,44 @@ TEST(mqtt_command_is_trivially_copyable_and_fully_initialised) {
   CHECK(c.humidity == 0.0f);
   CHECK(c.durationMinutes == 0u);
   CHECK(c.programName[0] == '\0');
-  // No stray bytes anywhere in the object: a default-constructed Command is
-  // byte-identical to an empty-brace one, i.e. fully initialised.
+  CHECK(c.msgId[0] == '\0');
+  // Every member has a default initializer, so `Command c;` and `Command{}`
+  // agree field by field. The earlier byte-for-byte memcmp compared the
+  // structure's padding, which no constructor writes: with msgId added to the
+  // layout it started failing on uninitialised slack, not on a real defect.
   Command empty{};
-  CHECK(std::memcmp(&c, &empty, sizeof(Command)) == 0);
+  CHECK(c.mode == empty.mode && c.kind == empty.kind);
+  CHECK(c.temperature == empty.temperature && c.humidity == empty.humidity);
+  CHECK(c.hasTemperature == empty.hasTemperature && c.hasHumidity == empty.hasHumidity);
+  CHECK(c.durationMinutes == empty.durationMinutes);
+  CHECK(std::memcmp(c.programName, empty.programName, sizeof(c.programName)) == 0);
+  CHECK(std::memcmp(c.msgId, empty.msgId, sizeof(c.msgId)) == 0);
+}
+
+// The ack on chamber/<id>/set/ack carries whatever the command carried, so a
+// non-string id must not be coerced into one and a long id must not overflow the
+// buffer.
+TEST(mqtt_msg_id_is_optional_string_and_truncated) {
+  Command c;
+  const char *withId = "{\"mode\":\"auto\",\"msgId\":\"cmd-42\"}";
+  CHECK(parseCommand(withId, strlen(withId), c) == CommandKind::SET_MODE);
+  CHECK(std::string(c.msgId) == "cmd-42");
+
+  Command num;
+  const char *numeric = "{\"mode\":\"auto\",\"msgId\":42}";
+  CHECK(parseCommand(numeric, strlen(numeric), num) == CommandKind::SET_MODE);
+  CHECK(num.msgId[0] == '\0'); // not a string: ignored, never "42"
+
+  Command long_;
+  std::string big = std::string("{\"mode\":\"auto\",\"msgId\":\"") +
+                    std::string(200, 'x') + "\"}";
+  CHECK(parseCommand(big.c_str(), big.size(), long_) == CommandKind::SET_MODE);
+  CHECK(strlen(long_.msgId) == sizeof(long_.msgId) - 1);
+
+  Command legacy;
+  const char *idKey = "{\"mode\":\"manual\",\"id\":\"legacy\"}";
+  CHECK(parseCommand(idKey, strlen(idKey), legacy) == CommandKind::SET_MODE);
+  CHECK(std::string(legacy.msgId) == "legacy");
 }
 
 TEST(mqtt_mode_payload_of_wrong_type_is_ignored) {

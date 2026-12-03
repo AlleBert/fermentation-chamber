@@ -108,8 +108,17 @@ void WebServerManager::setupStaticFiles() {
     else if (path.endsWith(".svg"))
       contentType = "image/svg+xml";
 
+    // Only serve a gzip body to a client that said it can decode one. The
+    // device UI's own fetch, curl and any non-browser client used to receive
+    // binary with Content-Encoding: gzip regardless of what it asked for.
+    bool acceptsGzip = false;
+    if (request->hasHeader("Accept-Encoding")) {
+      String enc = request->header("Accept-Encoding");
+      acceptsGzip = enc.indexOf("gzip") >= 0;
+    }
+
     String gzPath = path + ".gz";
-    bool gzExists = LittleFS.exists(gzPath);
+    bool gzExists = acceptsGzip && LittleFS.exists(gzPath);
     bool fileExists = LittleFS.exists(path);
 
     if (gzExists || fileExists) {
@@ -127,7 +136,20 @@ void WebServerManager::setupStaticFiles() {
         response->addHeader("Content-Encoding", "gzip");
       }
 
-      response->addHeader("Cache-Control", "max-age=3600");
+      // max-age=3600 on index.html keeps a stale app shell in the browser for an
+      // hour after a flash. Only content-hashed assets (main-Dbh4xovi.js style)
+      // may be cached long; the entry points must not be.
+      bool contentHashed = false;
+      int slash = path.lastIndexOf('/');
+      String leaf = slash >= 0 ? path.substring(slash + 1) : path;
+      int dot = leaf.lastIndexOf('.');
+      String stem = dot > 0 ? leaf.substring(0, dot) : leaf;
+      if (dot > 0 && stem.length() > 9 && stem[stem.length() - 9] == '-')
+        contentHashed = true; // name-<hash>.ext
+
+      response->addHeader("Cache-Control",
+                          contentHashed ? "public, max-age=31536000, immutable"
+                                        : "no-cache");
       response->addHeader("Connection", "close");
 
       request->send(response);
@@ -390,16 +412,83 @@ bool WebServerManager::requireWriteAuth(AsyncWebServerRequest *request) {
 void WebServerManager::setupWebSocket() {
   ws.onEvent([this](AsyncWebSocket *server, AsyncWebSocketClient *client,
                     AwsEventType type, void *arg, uint8_t *data, size_t len) {
-    if (type == WS_EVT_CONNECT)
-      DEBUG_PRINTF("WS client #%u connected\n", client->id());
-    else if (type == WS_EVT_DISCONNECT)
+    if (type == WS_EVT_CONNECT) {
+      forgetWsClient(client->id());
+      DEBUG_PRINTF("WS client #%u connected (unauthenticated)\n", client->id());
+    } else if (type == WS_EVT_DISCONNECT) {
+      forgetWsClient(client->id());
       DEBUG_PRINTF("WS client #%u disconnected\n", client->id());
+    } else if (type == WS_EVT_DATA && data && len) {
+      AwsFrameInfo *info = (AwsFrameInfo *)arg;
+      if (!info->final || info->index != 0 || info->len != len ||
+          info->opcode != WS_TEXT)
+        return; // fragmented or binary: not an auth message
+      StaticJsonDocument<256> doc;
+      if (deserializeJson(doc, data, len) != DeserializationError::Ok)
+        return;
+      const char *kind = doc["type"] | "";
+      const char *token = doc["token"] | "";
+      if (strcmp(kind, "auth") != 0)
+        return;
+      if (tokenMatches(token)) {
+        markWsAuthenticated(client->id());
+        client->text("{\"type\":\"auth\",\"ok\":true}");
+        DEBUG_PRINTF("WS client #%u authenticated\n", client->id());
+      } else {
+        // Never say why: the socket stays open and silent.
+        client->text("{\"type\":\"auth\",\"ok\":false}");
+        DEBUG_PRINTF("WS client #%u auth rejected\n", client->id());
+      }
+    }
   });
   server.addHandler(&ws);
 }
 
+bool WebServerManager::isWsAuthenticated(uint32_t id) const {
+  for (unsigned char i = 0; i < kAuthSlots; i++)
+    if (_wsIds[i] == id && _wsAuthed[i])
+      return true;
+  return false;
+}
+
+void WebServerManager::markWsAuthenticated(uint32_t id) {
+  int freeSlot = -1;
+  for (unsigned char i = 0; i < kAuthSlots; i++) {
+    if (_wsIds[i] == id) {
+      _wsAuthed[i] = true;
+      return;
+    }
+    if (_wsIds[i] == 0 && freeSlot < 0)
+      freeSlot = (int)i;
+  }
+  if (freeSlot >= 0) {
+    _wsIds[freeSlot] = id;
+    _wsAuthed[freeSlot] = true;
+  }
+}
+
+void WebServerManager::forgetWsClient(uint32_t id) {
+  for (unsigned char i = 0; i < kAuthSlots; i++)
+    if (_wsIds[i] == id) {
+      _wsIds[i] = 0;
+      _wsAuthed[i] = false;
+    }
+}
+
+void WebServerManager::sendToAuthenticated(const String &frame) {
+  // ws.textAll() would stream live chamber telemetry to any host on the LAN that
+  // opened a socket.
+  for (unsigned char i = 0; i < kAuthSlots; i++) {
+    if (!_wsAuthed[i] || _wsIds[i] == 0)
+      continue;
+    AsyncWebSocketClient *c = ws.client(_wsIds[i]);
+    if (c && c->status() == WS_CONNECTED)
+      c->text(frame);
+  }
+}
+
 void WebServerManager::update(float temp, float humidity) {
-  ws.cleanupClients();
+  ws.cleanupClients(WS_MAX_CLIENTS);
   if (millis() - lastWSBroadcast >= WS_BROADCAST_INTERVAL) {
     broadcastUpdate(temp, humidity);
     lastWSBroadcast = millis();
@@ -420,5 +509,5 @@ void WebServerManager::broadcastUpdate(float temp, float humidity) {
   String frame = "{\"type\":\"update\",\"data\":";
   frame += api->getStatusJson(network);
   frame += "}";
-  ws.textAll(frame);
+  sendToAuthenticated(frame);
 }

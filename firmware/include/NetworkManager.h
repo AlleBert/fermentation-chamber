@@ -12,6 +12,12 @@ public:
   // Initialize WiFi connection
   bool begin();
 
+  // (Re)start the services that only exist once the radio is up: NTP
+  // and mDNS. Called on the disconnected -> connected edge.
+  void onConnected();
+
+  bool wasConnected() const { return _wasConnected; }
+
   // Check connection status and reconnect if needed
   void update();
 
@@ -21,6 +27,7 @@ public:
 
 private:
   unsigned long lastReconnectAttempt;
+  bool _wasConnected = false;
   bool connect();
 };
 

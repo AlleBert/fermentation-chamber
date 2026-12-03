@@ -113,3 +113,18 @@ cd webapp && npm run contract
 ```
 
 It is path-level only. Field-level drift (payload shape) is not checked yet.
+
+## Tier 2 — dopo il riavvio dell'access point
+
+Con il firmware corrente (Task 15) verificare sul banco:
+
+1. Spegnere l'AP, attendere 60 s, riaccenderlo.
+2. `ping fermentation-chamber.local` deve risolvere di nuovo (mDNS riparte
+   sull'edge disconnected→connected, `NetworkManager::onConnected`).
+3. `curl -s http://<ip>/api/status | jq .uptime` e poi, dal browser,
+   `getApiTime()` non deve dare 1970: l'NTP viene riavviato sullo stesso edge.
+4. Il MQTT deve riconnettersi con backoff 10→20→40…300 s (osservabile dal
+   `pio device monitor`): un broker spento per 10 minuti deve produrre ~15 tentativi,
+   non 60.
+5. `ws://<ip>/ws` aperto senza token non deve ricevere alcun frame `update`;
+   dopo `{"type":"auth","token":"..."}` i frame arrivano.

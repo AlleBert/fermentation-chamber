@@ -63,6 +63,10 @@ void MqttManager::begin() {
   _mqttClient.setBufferSize(
       2048); // Ensure buffer is large enough for status JSON
   _mqttClient.setServer(MQTT_BROKER_URL, MQTT_BROKER_PORT);
+  // Without a socket timeout a half-open TLS link (the ESP32's usual fate when
+  // an AP restarts) leaves PubSubClient blocking inside loop() until the task
+  // watchdog prints, because loop() is also where the control law runs.
+  _mqttClient.setSocketTimeout(2);
   _mqttClient.setCallback(
       [this](char *topic, byte *payload, unsigned int length) {
         this->callback(topic, payload, length);
@@ -94,11 +98,22 @@ void MqttManager::update() {
     long now = millis();
     // CRITICAL FIX: Only attempt MQTT reconnect if WiFi is actually connected
     if (WiFi.status() == WL_CONNECTED) {
-      if (now - _lastReconnectAttempt >
-          10000) { // Increased to 10s for stability
+      // Exponential backoff 10 -> 20 -> 40 ... 300 s with up to +/-20 % jitter.
+      // A fixed 10 s retry against a broker that is down for an hour is 360
+      // TLS handshakes per device: the jitter is what stops a fleet of them
+      // reconnecting in lockstep after a power cut.
+      if (now - _lastReconnectAttempt > (long)_reconnectBackoffMs) {
         _lastReconnectAttempt = now;
         if (reconnect()) {
-          _lastReconnectAttempt = 0;
+          _reconnectBackoffMs = MQTT_RECONNECT_BASE_MS;
+        } else {
+          unsigned long next = _reconnectBackoffMs * 2;
+          if (next > MQTT_RECONNECT_MAX_MS)
+            next = MQTT_RECONNECT_MAX_MS;
+          long jitter = (long)(next / 5) * (long)(random(-100, 100)) / 100;
+          _reconnectBackoffMs = (unsigned long)((long)next + jitter);
+          if (_reconnectBackoffMs < MQTT_RECONNECT_BASE_MS)
+            _reconnectBackoffMs = MQTT_RECONNECT_BASE_MS;
         }
       }
     } else {
@@ -158,8 +173,11 @@ boolean MqttManager::reconnect() {
   String availTopic = String("chamber/") + DEVICE_ID + "/availability";
   const char *willTopic = availTopic.c_str();
 
+  // cleanSession = false: a device that dropped while the broker held QoS 1
+  // commands should receive them on reconnect instead of losing them. The
+  // static client id is what makes the session addressable.
   if (_mqttClient.connect(clientId.c_str(), MQTT_USERNAME, MQTT_PASSWORD,
-                          willTopic, 1, true, "offline")) {
+                          willTopic, 1, true, "offline", false)) {
     DEBUG_PRINTLN("connected");
     String setTopic = String("chamber/") + DEVICE_ID + "/set";
     String presetSetTopic = String("chamber/") + DEVICE_ID + "/preset/set";
@@ -167,11 +185,11 @@ boolean MqttManager::reconnect() {
     String humPidSetTopic =
         String("chamber/") + DEVICE_ID + "/pid/humidity/set";
     String autotuneSetTopic = String("chamber/") + DEVICE_ID + "/autotune/set";
-    _mqttClient.subscribe(setTopic.c_str());
-    _mqttClient.subscribe(presetSetTopic.c_str());
-    _mqttClient.subscribe(pidSetTopic.c_str());
-    _mqttClient.subscribe(humPidSetTopic.c_str());
-    _mqttClient.subscribe(autotuneSetTopic.c_str());
+    _mqttClient.subscribe(setTopic.c_str(), 1);
+    _mqttClient.subscribe(presetSetTopic.c_str(), 1);
+    _mqttClient.subscribe(pidSetTopic.c_str(), 1);
+    _mqttClient.subscribe(humPidSetTopic.c_str(), 1);
+    _mqttClient.subscribe(autotuneSetTopic.c_str(), 1);
 
     publishLog("success", "MQTT", "Connesso al Broker");
     // Availability reflects the broker connection, not the sensor: the device
@@ -268,26 +286,37 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     CommandKind kind = parseCommand(jsonBuffer, length, cmd);
 
     if (kind == CommandKind::START_PROGRAM) {
-      if (!_control->startProgram(String(cmd.programName), cmd.temperature,
-                                  cmd.humidity, cmd.durationMinutes)) {
+      const bool started =
+          _control->startProgram(String(cmd.programName), cmd.temperature,
+                                 cmd.humidity, cmd.durationMinutes);
+      if (!started) {
         publishLog("warn", "Control",
                    "Avvio programma rifiutato: autotune attivo o durata "
                    "non valida");
       }
+      publishAck(cmd.msgId, "start_program", started,
+                 started ? "" : "autotune attivo o durata non valida");
       DEBUG_PRINTF("[MQTT] Start program '%s' temp=%.1f hum=%.1f dur=%lu min\n",
                    cmd.programName, cmd.temperature, cmd.humidity,
                    (unsigned long)cmd.durationMinutes);
     } else if (kind == CommandKind::STOP_PROGRAM) {
       _control->stopProgram();
+      publishAck(cmd.msgId, "stop_program", true, "");
     } else if (kind != CommandKind::NONE) {
       // Manual setpoints (applied only when numeric; 0.0 counts). A rejection
       // is reported on /log: the dashboard has no return value to read.
+      bool applied = true;
+      const char *reason = "";
       if (cmd.hasTemperature &&
           !_control->setTemperatureSetpoint(cmd.temperature)) {
+        applied = false;
+        reason = "autotune in corso";
         publishLog("warn", "Control", "Setpoint temperatura rifiutato");
       }
       DEBUG_PRINTF("[MQTT] Setpoint Temp -> %.1f\n", cmd.temperature);
       if (cmd.hasHumidity && !_control->setHumiditySetpoint(cmd.humidity)) {
+        applied = false;
+        reason = "autotune in corso";
         publishLog("warn", "Control", "Setpoint umidita' rifiutato");
       }
       DEBUG_PRINTF("[MQTT] Setpoint Hum -> %.1f\n", cmd.humidity);
@@ -295,9 +324,13 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       if (kind == CommandKind::SET_MODE) {
         const bool toManual = cmd.mode == CommandMode::MANUAL;
         if (!_control->setMode(toManual ? MODE_MANUAL : MODE_AUTO)) {
+          applied = false;
+          reason = "autotune in corso";
           publishLog("warn", "Control", "Cambio modalita' rifiutato");
         }
       }
+      publishAck(cmd.msgId, kind == CommandKind::SET_MODE ? "mode" : "setpoints",
+                 applied, reason);
     }
   }
 
@@ -498,6 +531,24 @@ void MqttManager::publishPIDStatus(uint64_t clientVer, const char *status) {
 
   DEBUG_PRINTF("[PID] Published status: ver=%llu, fw_seq=%u, status=%s\n",
                clientVer, _control->getFwSeq(), status);
+}
+
+void MqttManager::publishAck(const char *msgId, const char *kind, bool applied,
+                             const char *reason) {
+  if (!_mqttClient.connected())
+    return;
+  StaticJsonDocument<256> doc;
+  doc["msgId"] = msgId ? msgId : "";
+  doc["kind"] = kind ? kind : "unknown";
+  doc["applied"] = applied;
+  if (reason && reason[0])
+    doc["reason"] = reason;
+  doc["device_id"] = DEVICE_ID;
+  String buffer;
+  serializeJson(doc, buffer);
+  String topic = String("chamber/") + DEVICE_ID + "/set/ack";
+  // Not retained: an ack is about one command, not the current world state.
+  _mqttClient.publish(topic.c_str(), buffer.c_str(), false);
 }
 
 void MqttManager::publishStatus(float temp, float hum, bool heater,

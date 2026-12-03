@@ -35,6 +35,10 @@ struct Command {
   bool hasHumidity = false;             // 0 C is a legitimate setpoint
   char programName[48] = {0};           // NUL-terminated, truncated
   uint32_t durationMinutes = 0;         // START_PROGRAM, always > 0
+  // Correlation id echoed on chamber/<id>/set/ack. A command with no id still
+  // gets an ack with msgId "" - the dashboard's optimistic UI needs to know the
+  // command was refused, not only when it can match one.
+  char msgId[24] = {0};
 };
 
 static_assert(std::is_trivially_copyable<Command>::value,
@@ -42,6 +46,7 @@ static_assert(std::is_trivially_copyable<Command>::value,
 
 // Capacity of Command::programName.
 static constexpr size_t COMMAND_PROGRAM_NAME_CAPACITY = sizeof(Command::programName);
+static constexpr size_t COMMAND_MSG_ID_CAPACITY = sizeof(Command::msgId);
 
 // Parse one `chamber/<id>/set` payload.
 //

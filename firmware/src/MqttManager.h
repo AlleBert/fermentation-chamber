@@ -20,6 +20,8 @@ public:
   void loop();
 
   bool isConnected();
+  void publishAck(const char *msgId, const char *kind, bool applied,
+                  const char *reason);
   void publishStatus(float temp, float hum, bool heater, bool humidifier,
                      const char *mode);
   void publishLog(const char *level, const char *component,
@@ -40,6 +42,7 @@ private:
 
   // Connection timing
   unsigned long _lastReconnectAttempt;
+  unsigned long _reconnectBackoffMs = MQTT_RECONNECT_BASE_MS;
   unsigned long _lastStatusPublish;
 
   // internal methods

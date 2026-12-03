@@ -239,6 +239,15 @@
 #ifndef MAX_HUMIDIFIER_ON_TIME
 #define MAX_HUMIDIFIER_ON_TIME 1800000 // Max continuous humidifier time (30 min)
 #endif
+#ifndef MQTT_RECONNECT_BASE_MS
+#define MQTT_RECONNECT_BASE_MS 10000 // first retry after a failure
+#endif
+#ifndef MQTT_RECONNECT_MAX_MS
+#define MQTT_RECONNECT_MAX_MS 300000 // backoff ceiling (5 min)
+#endif
+#ifndef WS_MAX_CLIENTS
+#define WS_MAX_CLIENTS 4 // concurrent socket slots
+#endif
 #ifndef SAFETY_INTERVAL_MS
 #define SAFETY_INTERVAL_MS 1000 // ms - safety supervisor evaluation cadence (1 Hz)
 #endif
