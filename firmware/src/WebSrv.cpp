@@ -22,8 +22,9 @@ bool WebServerManager::begin() {
   server.begin();
 
   if (strlen(API_TOKEN) == 0) {
-    DEBUG_PRINTLN("WARNING: API_TOKEN is empty - write API is "
-                  "UNPROTECTED (development/simulation only)");
+    DEBUG_PRINTLN("WARNING: API_TOKEN is empty - every write will be "
+                  "rejected (unauthorized). Only a WOKWI_SIM build can reach "
+                  "this state.");
   } else {
     DEBUG_PRINTLN("API token protection enabled (write API)");
   }

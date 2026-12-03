@@ -54,7 +54,8 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      # No secrets.h in CI on purpose: Config.h keeps placeholders so a clean
-      # checkout still compiles (it emits a #warning).
+      # No secrets.h in CI on purpose. The wokwi env injects a fixed simulator
+      # token, so a clean checkout compiles; an esp32dev build would instead
+      # #error (no API_TOKEN) and must run tools/gen-secrets.js --ephemeral first.
       - name: Build (wokwi env)
         run: pio run -e wokwi

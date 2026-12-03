@@ -8,8 +8,7 @@
 
 | Severity | Concern | Evidence | Impact | Suggested action |
 |----------|---------|----------|--------|------------------|
-| ~~high~~ resolved | ~~Device HTTP API + `/api/ota` completely unauthenticated~~ — writes go through `X-Api-Token` when one is configured (an empty token still lets them
- through until Task 2); the `/api/ota` route and `ArduinoOTA` are deleted (USB-only until the signed updater lands) | `firmware/src/WebSrv.cpp`, `docs/DEPLOYMENT.md` | — | — |
+| ~~high~~ resolved | ~~Device HTTP API + `/api/ota` completely unauthenticated~~ — writes require `X-Api-Token`, an empty token rejects every write, and a build without a token fails; the `/api/ota` route and `ArduinoOTA` are deleted (USB-only until the signed updater lands) | `firmware/src/WebSrv.cpp`, `docs/DEPLOYMENT.md` | — | — |
 | high | Real WiFi and MQTT credentials committed to git | `firmware/include/Config.h:12-47` | credentials already in history/PRs → must be treated as compromised | rotate + move to gitignored `secrets.h` (plan S1) |
 | high | Safety below `TEMP_SAFETY_MIN` (10 °C) blocks heating | `firmware/src/SafetyManager.cpp:68-73`, `Config.h:118` | a cold chamber can never heat up; core use case fails | warn instead of block; split error counters (plan F2) |
 | high | Watchdog cannot fire | `firmware/src/main.cpp:120` feeds it unconditionally; `SafetyManager.cpp:173-175` | no protection against a hung loop; false security claim in README | real `esp_task_wdt` (plan F1) |
@@ -36,7 +35,7 @@
 
 | Risk | OWASP category | Evidence | Current mitigation | Gap |
 |------|----------------|----------|--------------------|-----|
-| Unauthenticated control endpoints on a device driving mains | A01 Broken Access Control | `firmware/src/WebSrv.cpp:200-236` | `X-Api-Token` on writes, but an empty `API_TOKEN` still lets them through | build must fail without a token (plan Task 2) |
+| Unauthenticated control endpoints on a device driving mains | A01 Broken Access Control | `firmware/src/WebSrv.cpp:200-236` | `X-Api-Token` on writes, constant-time compare, per-IP 429 lockout; a missing token fails the build | none for the HTTP path |
 | Unauthenticated OTA firmware replacement | A08 Software/Data Integrity Failures | **resolved**: `ArduinoOTA` and `POST /api/ota` deleted | USB-only until the signed device-pull updater lands | signed manifest + A/B slots (plan M5) |
 | Secrets in version control | A02 Cryptographic Failures / A05 Misconfiguration | `firmware/include/Config.h:12-47` | none | rotate + externalize |
 | Broker credentials in the browser | A01/A07 | `ConnectionSettings.tsx:7-19`, `MqttContext.tsx:100` | TLS to broker | move to server-side gateway / ACL |

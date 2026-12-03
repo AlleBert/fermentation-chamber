@@ -31,7 +31,7 @@ enum class LockoutVerdict { ALLOW, LOCKED };
 class AuthLockout {
 public:
   static const uint8_t kSize = 4;
-  static const uint8_t kIpLen = 16; // dotted-quad IPv4 + NUL
+  static const uint8_t kIpLen = 40; // full IPv6 text + NUL (IPv4 is 15+NUL)
 
   AuthLockout(uint16_t maxFails, uint32_t lockoutMs)
       : maxFails_(maxFails), lockoutMs_(lockoutMs) {}
@@ -51,6 +51,10 @@ public:
 
   // Returns false when a new failure cannot be recorded without discarding a
   // live counter. The caller must then refuse the request.
+  //
+  // Precondition: check() must be called first for the same nowMs, as the
+  // request path does. recordFailure() alone does not age an existing entry
+  // out; it only ever reuses a slot it knows is expired.
   bool recordFailure(const char *ip, uint32_t nowMs) {
     if (ip == nullptr || ip[0] == '\0')
       return true; // unkeyable request: nothing to account, token still gates
@@ -103,10 +107,12 @@ private:
     uint16_t consecutiveFails = 0;
   };
 
-  // millis() wraps every ~49 days; compare signed deltas, never raw values.
+  // millis() wraps every ~49 days; the unsigned delta is the elapsed time
+  // modulo 2^32, which is exact for any gap below 49.7 days and cannot be
+  // inverted by a misconfigured AUTH_LOCKOUT_MS (a signed cast would need
+  // AUTH_LOCKOUT_MS < 2^31 to stay meaningful).
   bool expired(int slot, uint32_t nowMs) const {
-    return (int32_t)(nowMs - entries_[slot].lastFailureMs) >=
-           (int32_t)lockoutMs_;
+    return (uint32_t)(nowMs - entries_[slot].lastFailureMs) >= lockoutMs_;
   }
 
   int find(const char *ip) const {
