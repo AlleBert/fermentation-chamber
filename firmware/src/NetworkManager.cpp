@@ -10,6 +10,11 @@ bool NetworkManager::begin() {
 }
 
 bool NetworkManager::connect() {
+  if (WIFI_SSID[0] == '\0') {
+    DEBUG_PRINTLN("WiFi is not configured.");
+    return false;
+  }
+
   DEBUG_PRINTLN("Connecting to WiFi...");
   DEBUG_PRINT("SSID: ");
   DEBUG_PRINTLN(WIFI_SSID);
@@ -56,7 +61,7 @@ bool NetworkManager::connect() {
 
 void NetworkManager::update() {
   // Simple reconnection logic if needed
-  if (WiFi.status() != WL_CONNECTED) {
+  if (WIFI_SSID[0] != '\0' && WiFi.status() != WL_CONNECTED) {
     unsigned long now = millis();
     if (now - lastReconnectAttempt > 30000) { // Try to reconnect every 30s
       DEBUG_PRINTLN("WiFi lost! Attempting reconnection...");

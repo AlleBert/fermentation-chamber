@@ -55,11 +55,7 @@ cd fermentation-chamber
 
 ### 2. Configure WiFi
 
-Edit `firmware/include/Config.h`:
-```cpp
-#define WIFI_SSID "YourWiFiSSID"
-#define WIFI_PASSWORD "YourWiFiPassword"
-```
+Copy `firmware/include/LocalConfig.example.h` to `firmware/include/LocalConfig.h` and fill in the Wi-Fi and MQTT settings there. Keep this local file and any binaries built with it private.
 
 ### 3. Build and Deploy
 

@@ -45,12 +45,7 @@ PlatformIO will automatically install firmware dependencies on first build.
 
 ### 2. Configure WiFi
 
-Edit `firmware/include/Config.h`:
-
-```cpp
-#define WIFI_SSID "YourNetworkName"
-#define WIFI_PASSWORD "YourNetworkPassword"
-```
+Copy `firmware/include/LocalConfig.example.h` to `firmware/include/LocalConfig.h`. Set your Wi-Fi and, if used, MQTT values in the local copy. Git ignores `LocalConfig.h`. Keep builds made with this file private because the values are compiled into the binary.
 
 **Important**: Use 2.4GHz WiFi (ESP32 doesn't support 5GHz)
 
@@ -477,7 +472,8 @@ pio run --target upload
 ### Backup Configuration
 
 Save your customized files:
-- `firmware/include/Config.h`
+- `firmware/include/LocalConfig.h` (store in a secure location)
+- `firmware/include/Config.h` (hardware and control settings)
 - `webapp/vite.config.ts` (if modified)
 
 ---

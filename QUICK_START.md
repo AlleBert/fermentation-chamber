@@ -14,11 +14,7 @@ fermentation-chamber/
 ## 🚀 Quick Start
 
 ### 1. Configura WiFi
-```cpp
-// firmware/include/Config.h
-#define WIFI_SSID "TuoWiFi"
-#define WIFI_PASSWORD "TuaPassword"
-```
+Copia `firmware/include/LocalConfig.example.h` in `firmware/include/LocalConfig.h` e compila i campi Wi‑Fi e MQTT nella copia locale. Mantieni privati il file e i binari compilati con questi valori.
 
 ### 2. Build & Deploy
 ```bash
