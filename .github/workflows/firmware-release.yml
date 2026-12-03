@@ -1,0 +1,157 @@
+name: Firmware release
+
+# Publishes a signed firmware release the device can pull.
+#
+# The device verifies this signature before it writes anything to an app slot, so
+# this workflow is the trust root. Two things follow from that:
+#
+#   1. The signing key lives only in the `firmware-release` environment secret.
+#      Environments can require required reviewers, so publishing a release is a
+#      human action, not just a push. Configure it at
+#      Settings → Environments → firmware-release → Protection rules.
+#   2. Nothing here runs without an explicit dispatch. There is no push trigger:
+#      an automated path from "commit merged" to "installable firmware" is exactly
+#      what this file must not be.
+
+on:
+  workflow_dispatch:
+    inputs:
+      deviceId:
+        description: Target device id (must match the device's own id)
+        required: true
+        type: string
+      releaseId:
+        description: Release id, e.g. 1.1.0
+        required: true
+        type: string
+      version:
+        description: Firmware version, e.g. 1.1.0 (must be newer than installed)
+        required: true
+        type: string
+      minVersion:
+        description: Lowest installed version this release may replace
+        required: false
+        type: string
+        default: ''
+      tag:
+        description: Release tag, e.g. v1.1.0
+        required: true
+        type: string
+      ttlDays:
+        description: Days the manifest stays installable
+        required: false
+        type: string
+        default: '7'
+      dry_run:
+        description: Build, sign and validate the manifest without publishing
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firmware-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    environment: firmware-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-release-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      # A clean checkout has no secrets.h and an esp32dev build refuses to compile
+      # without API_TOKEN, so a throwaway one is generated. It is NOT a real
+      # credential: the image is published for signature testing, and flashing it
+      # to a live device would need the real provisioning step anyway.
+      - name: Generate ephemeral build secrets
+        run: node tools/gen-secrets.js --ephemeral
+
+      - name: Build release image
+        working-directory: firmware
+        run: pio run -e esp32dev
+
+      # Task 12 measured 1 223 893 bytes into a 1 572 864-byte slot. 1 400 000 is
+      # the number past which A/B headroom stops being safe; the same ceiling is
+      # what the device's downloader budget assumes.
+      - name: Size gate
+        run: |
+          size=$(stat -c %s firmware/.pio/build/esp32dev/firmware.bin)
+          echo "firmware.bin = $size bytes"
+          if [ "$size" -gt 1400000 ]; then
+            echo "::error::image is $size bytes, over the 1400000 budget"
+            exit 1
+          fi
+
+      - name: Manifest canonicalization self-test
+        run: node tools/sign-release.js --self-test
+
+      - name: Sign the manifest
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY_PEM }}
+        run: |
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "::error::RELEASE_SIGNING_KEY_PEM is not set in the firmware-release environment"
+            exit 1
+          fi
+          node tools/sign-release.js \
+            --bin firmware/.pio/build/esp32dev/firmware.bin \
+            --device-id "${{ inputs.deviceId }}" \
+            --release-id "${{ inputs.releaseId }}" \
+            --version "${{ inputs.version }}" \
+            --min-version "${{ inputs.minVersion }}" \
+            --chip esp32 \
+            --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ inputs.tag }}/firmware.bin" \
+            --key "$RELEASE_SIGNING_KEY" \
+            --ttl-days "${{ inputs.ttlDays }}" \
+            --out dist/manifest.json
+
+      - name: Verify what was produced
+        run: |
+          test -s dist/manifest.json
+          node tools/verify-manifest.js \
+            --manifest dist/manifest.json \
+            --bin firmware/.pio/build/esp32dev/firmware.bin \
+            --device-id "${{ inputs.deviceId }}"
+          # The public half must be committed for the device to verify anything.
+          test -s keys/release.pub.pem || echo "::warning::keys/release.pub.pem is missing; devices cannot verify this release"
+
+      - name: Upload artifacts (dry run stops here)
+        if: inputs.dry_run
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-dry-run
+          path: |
+            firmware/.pio/build/esp32dev/firmware.bin
+            dist/manifest.json
+
+      - name: Publish the release
+        if: ${{ !inputs.dry_run }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: |
+            firmware/.pio/build/esp32dev/firmware.bin
+            dist/manifest.json
+          body: |
+            Signed manifest for device `${{ inputs.deviceId }}`.
+            Version `${{ inputs.version }}`, minimum replaceable `${{ inputs.minVersion || 'n/a' }}`.
+            The device fetches the manifest, verifies the ECDSA-P256 signature,
+            checks size and SHA-256, then writes the inactive app slot.

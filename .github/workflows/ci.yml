@@ -76,8 +76,25 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      # No secrets.h in CI on purpose. The wokwi env injects a fixed simulator
-      # token, so a clean checkout compiles; an esp32dev build would instead
-      # #error (no API_TOKEN) and must run tools/gen-secrets.js --ephemeral first.
+      # The wokwi env injects a fixed simulator token, so it compiles from a
+      # clean checkout. esp32dev does not: Config.h #errors without a >=32-char
+      # API_TOKEN, which is the point of Task 2. A throwaway header is generated
+      # for it here so the release path stays compile-checked; the real build is
+      # still only ever produced by the release workflow.
       - name: Build (wokwi env)
         run: pio run -e wokwi
+
+      - name: Manifest canonicalization self-test
+        run: node tools/sign-release.js --self-test
+
+      - name: Build (esp32dev, ephemeral secrets)
+        run: |
+          node tools/gen-secrets.js --ephemeral
+          pio run -e esp32dev
+          size=$(stat -c %s firmware/.pio/build/esp32dev/firmware.bin)
+          echo "firmware.bin = $size bytes"
+          if [ "$size" -gt 1400000 ]; then
+            echo "::error::image is $size bytes, over the 1400000 OTA budget"
+            exit 1
+          fi
+          rm -f firmware/include/secrets.h

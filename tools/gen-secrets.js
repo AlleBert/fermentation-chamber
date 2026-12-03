@@ -29,14 +29,15 @@ const REQUIRED = [
 ];
 
 function parseArgs(argv) {
-    const args = { env: path.join(ROOT, '.env'), out: path.join(ROOT, 'firmware', 'include', 'secrets.h'), check: false };
+    const args = { env: path.join(ROOT, '.env'), out: path.join(ROOT, 'firmware', 'include', 'secrets.h'), check: false, ephemeral: false };
     for (let i = 2; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--check') args.check = true;
+        else if (a === '--ephemeral') args.ephemeral = true;
         else if (a === '--env') args.env = path.resolve(argv[++i]);
         else if (a === '--out') args.out = path.resolve(argv[++i]);
         else if (a === '--help' || a === '-h') {
-            console.log('usage: node tools/gen-secrets.js [--check] [--env <file>] [--out <file>]');
+            console.log('usage: node tools/gen-secrets.js [--check] [--ephemeral] [--env <file>] [--out <file>]');
             process.exit(0);
         } else {
             console.error(`gen-secrets: unknown argument ${a}`);
@@ -95,7 +96,30 @@ if (!fs.existsSync(args.env)) {
     process.exit(1);
 }
 
-const env = parseEnv(fs.readFileSync(args.env, 'utf8'));
+let env;
+
+if (args.ephemeral) {
+    // CI and clean checkouts need a header that compiles without ever having
+    // seen a real credential. Values are random, an existing header is refused
+    // (it may be the device's real one), and nothing is written back to .env.
+    if (fs.existsSync(args.out)) {
+        console.error(`gen-secrets: refusing to overwrite ${path.relative(ROOT, args.out)} with throwaway values (it may be real)`);
+        process.exit(1);
+    }
+    const hex = (n) => crypto.randomBytes(n).toString('hex');
+    env = {
+        WIFI_SSID: 'ci-' + hex(4),
+        WIFI_PASSWORD: hex(16),
+        MQTT_BROKER_URL: hex(16) + '.s1.eu.hivemq.cloud',
+        MQTT_BROKER_PORT: '8883',
+        MQTT_USERNAME: 'ci-' + hex(4),
+        MQTT_PASSWORD: hex(16),
+        API_TOKEN: hex(16),
+    };
+    console.log('gen-secrets: EPHEMERAL values generated - not a provisioned device');
+} else {
+    env = parseEnv(fs.readFileSync(args.env, 'utf8'));
+}
 
 // --------------------------------------------------------------- validation
 const missing = REQUIRED.filter((key) => !env[key]);
@@ -127,7 +151,7 @@ if (!env.API_TOKEN) {
         process.exit(1);
     }
     env.API_TOKEN = crypto.randomBytes(16).toString('hex');
-    writeKeyBack(args.env, 'API_TOKEN', env.API_TOKEN);
+    if (!args.ephemeral) writeKeyBack(args.env, 'API_TOKEN', env.API_TOKEN);
     generatedToken = true;
 }
 
@@ -135,7 +159,9 @@ if (!env.API_TOKEN) {
 for (const key of [...REQUIRED, 'API_TOKEN']) {
     console.log(`  ${key.padEnd(18)} ${env[key] ? 'set' : 'missing'}`);
 }
-if (generatedToken) {
+if (generatedToken && args.ephemeral) {
+    console.log('  -> the token is throwaway: it exists so the build compiles');
+} else if (generatedToken) {
     console.log(`  -> a new API_TOKEN was generated and written back to ${path.relative(ROOT, args.env)}`);
     console.log('     (read it from that file when the device UI asks for it)');
 }

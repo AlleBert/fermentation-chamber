@@ -533,6 +533,34 @@ If you encounter issues:
 
 ---
 
+## Release signing key (one-time, human step)
+
+The device only installs firmware whose manifest it can verify, so the signing
+key is the trust root of the whole update path. It is **not** in this repository
+and no agent generated it: whoever owns the device creates it once.
+
+```bash
+# 1. create the pair, offline if you can
+openssl ecparam -name prime256v1 -genkey -noout -out release_signing.key
+
+# 2. the public half is committed - the firmware is built against it
+openssl ecparam -keyform PEM -pubin -in release_signing.key -pubout \
+  -out keys/release.pub.pem 2>/dev/null || \
+  openssl pkey -in release_signing.key -pubout -out keys/release.pub.pem
+```
+
+Wait: the public key must be embedded in the firmware (compiled in), not read at
+runtime - a key fetched from the network is exactly what an attacker would want.
+`firmware/include/ReleasePublicKey.h` holds the PEM; commit it.
+
+3. Store the private half as the `RELEASE_SIGNING_KEY_PEM` **environment
+   secret** of `firmware-release`, and add a required reviewer to that
+   environment. Publishing then needs a human twice: to run the workflow and to
+   approve the environment.
+4. If the private key is ever exposed, the recovery is a reflash by USB with a
+   new public key compiled in - there is no way to rotate a signing key over an
+   update path it already authorises. Budget for that.
+
 ## Secrets, rotation and the API token
 
 ### Where secrets live

@@ -31,6 +31,7 @@ SOURCES    := test_main.cpp stubs.cpp \
               $(FW)/src/LoopController.cpp \
               $(FW)/src/MqttCommand.cpp \
               $(FW)/src/PIDAutotune.cpp \
+              $(FW)/src/ReleaseManifest.cpp \
               $(FW)/src/SafetyManager.cpp \
               $(FW)/src/TemporalPwm.cpp
 

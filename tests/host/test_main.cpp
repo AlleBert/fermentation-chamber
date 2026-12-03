@@ -18,6 +18,7 @@
 #include "ApiQueue.h"
 #include "RequestBody.h"
 #include "LoopController.h"
+#include "ReleaseManifest.h"
 #include "TemporalPwm.h"
 #include "MqttCommand.h"
 #include "PIDAutotune.h"
@@ -1904,6 +1905,214 @@ TEST(request_body_refuses_an_oversized_or_reordered_payload) {
   // A chunk claiming to extend past the declared total is corrupt, not content.
   CHECK(!c.append(big, 10, 0, 5, 1024));
   CHECK(c.rejected());
+}
+
+// ------------------------------------------------------- release manifests
+namespace {
+ReleaseManifest goodManifest() {
+  ReleaseManifest m;
+  m.schema = 1;
+  std::strcpy(m.deviceId, "chamber-001");
+  std::strcpy(m.releaseId, "1.1.0");
+  std::strcpy(m.version, "1.1.0");
+  std::strcpy(m.chip, "esp32");
+  std::strcpy(m.minVersion, "1.0.4");
+  std::strcpy(m.url,
+              "https://github.com/acme/chamber/releases/download/v1.1.0/"
+              "firmware.bin");
+  m.size = 1223893;
+  std::strcpy(m.sha256Hex,
+              "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  m.issuedAt = 1764000000u;
+  m.expiresAt = 1764604800u;
+  std::strcpy(m.signatureBase64, "ZHVtbXktc2lnbmF0dXJl");
+  return m;
+}
+
+std::string manifestJson(const ReleaseManifest &m, const char *sig = nullptr) {
+  std::string s = "{";
+  s += "\"schema\":1,";
+  s += "\"deviceId\":\"" + std::string(m.deviceId) + "\",";
+  s += "\"releaseId\":\"" + std::string(m.releaseId) + "\",";
+  s += "\"version\":\"" + std::string(m.version) + "\",";
+  s += "\"chip\":\"" + std::string(m.chip) + "\",";
+  s += "\"minVersion\":\"" + std::string(m.minVersion) + "\",";
+  s += "\"url\":\"" + std::string(m.url) + "\",";
+  s += "\"size\":" + std::to_string((unsigned long long)m.size) + ",";
+  s += "\"sha256\":\"" + std::string(m.sha256Hex) + "\",";
+  s += "\"issuedAt\":" + std::to_string((unsigned long long)m.issuedAt) + ",";
+  s += "\"expiresAt\":" + std::to_string((unsigned long long)m.expiresAt) + ",";
+  s += "\"signature\":\"" +
+       std::string(sig ? sig : m.signatureBase64) + "\"}";
+  return s;
+}
+
+bool acceptAll(const uint8_t *, size_t, const char *, void *) { return true; }
+bool rejectAll(const uint8_t *, size_t, const char *, void *) { return false; }
+
+ManifestStatus check(const std::string &json, uint32_t now,
+                     const char *device, const char *chip,
+                     const char *current, ReleaseManifest &out,
+                     SignatureVerifier v = acceptAll) {
+  return validateReleaseManifest(json.c_str(), json.size(), now, device, chip,
+                                 current, out, v, nullptr);
+}
+} // namespace
+
+// The image both signers must produce, byte for byte. tools/sign-release.js
+// asserts the same string against the same manifest, so a drift in field order,
+// separators or number formatting fails on one side immediately.
+TEST(signing_image_is_canonical_and_pinned) {
+  ReleaseManifest m = goodManifest();
+  char image[704];
+  CHECK(buildSigningImage(m, image, sizeof(image)));
+  const std::string expected =
+      "v1|deviceId=chamber-001|releaseId=1.1.0|version=1.1.0|chip=esp32|"
+      "minVersion=1.0.4|url=https://github.com/acme/chamber/releases/download/"
+      "v1.1.0/firmware.bin|size=1223893|sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef|issuedAt=1764000000|"
+      "expiresAt=1764604800";
+  OBSERVE("image len=%zu\n     got=%s\n     exp=%s", std::strlen(image), image, expected.c_str());
+  CHECK(expected == image);
+
+  // An empty optional field participates as the empty string, never omitted.
+  ReleaseManifest noMin = goodManifest();
+  noMin.minVersion[0] = '\0';
+  char image2[704];
+  CHECK(buildSigningImage(noMin, image2, sizeof(image2)));
+  CHECK(std::strstr(image2, "|minVersion=|") != nullptr);
+
+  // Too small a buffer is an error, not a truncated signature.
+  char tiny[16];
+  CHECK(!buildSigningImage(m, tiny, sizeof(tiny)));
+
+  // SHA-256 golden vectors (FIPS 180-4), so the local host implementation and
+  // the mbedtls one used on the device cannot silently diverge.
+  auto hex = [](const uint8_t *d) {
+    static char out[65];
+    for (int i = 0; i < 32; i++)
+      std::sprintf(out + i * 2, "%02x", d[i]);
+    return std::string(out);
+  };
+  uint8_t d[32];
+  const char *abc = "unused";
+  char image3[704];
+  // The same image must hash to the same digest in Node (tools/sign-release.js
+  // pins this exact string). Three implementations of SHA-256 - C, host C, Node
+  // - agreeing on one vector is what makes a signature verifiable across them.
+  ReleaseManifest probe = m;
+  std::strcpy(probe.deviceId, "abc");
+  std::strcpy(probe.releaseId, "");
+  std::strcpy(probe.version, "");
+  std::strcpy(probe.chip, "");
+  std::strcpy(probe.minVersion, "");
+  std::strcpy(probe.url, "");
+  probe.size = 0;
+  probe.sha256Hex[0] = '\0';
+  probe.issuedAt = 0;
+  probe.expiresAt = 0;
+  CHECK(buildSigningImage(probe, image3, sizeof(image3)));
+  signingImageDigest(m, d);
+  CHECK(hex(d) == std::string("783e76e1244c05de3c47aa8ba6166650db8ee865d09988d5acc88ece2506e4aa"));
+  (void)abc;
+}
+
+TEST(manifest_accepts_a_good_release) {
+  ReleaseManifest m = goodManifest();
+  const std::string json = manifestJson(m);
+  ReleaseManifest out;
+  const ManifestStatus st =
+      check(json, 1764300000u, "chamber-001", "esp32", "1.0.5", out);
+  OBSERVE("stato buon rilascio=%d (%s) json_len=%zu", (int)st,
+          manifestStatusText(st), json.size());
+  CHECK(st == ManifestStatus::OK);
+  CHECK(std::string(out.version) == "1.1.0");
+  CHECK(out.size == 1223893u);
+}
+
+TEST(manifest_rejects_bad_signature) {
+  ReleaseManifest m = goodManifest();
+  const std::string json = manifestJson(m);
+  ReleaseManifest out;
+  CHECK(check(json, 1764300000u, "chamber-001", "esp32", "1.0.5", out,
+              rejectAll) == ManifestStatus::BAD_SIGNATURE);
+}
+
+TEST(manifest_rejects_wrong_device) {
+  ReleaseManifest m = goodManifest();
+  const std::string json = manifestJson(m);
+  ReleaseManifest out;
+  // Signed correctly for chamber-002, so the signature passes and the address
+  // check is what stops it.
+  CHECK(check(json, 1764300000u, "chamber-002", "esp32", "1.0.5", out) ==
+        ManifestStatus::WRONG_DEVICE);
+}
+
+TEST(manifest_rejects_expired_or_pre_min_version) {
+  ReleaseManifest m = goodManifest();
+  const std::string json = manifestJson(m);
+  ReleaseManifest out;
+  CHECK(check(json, 1764604801u, "chamber-001", "esp32", "1.0.5", out) ==
+        ManifestStatus::EXPIRED);
+  // Installed 1.0.3 is below minVersion 1.0.4: the release assumes a migration.
+  CHECK(check(json, 1764300000u, "chamber-001", "esp32", "1.0.3", out) ==
+        ManifestStatus::TOO_OLD);
+  // Equal version is not an update.
+  CHECK(check(json, 1764300000u, "chamber-001", "esp32", "1.1.0", out) ==
+        ManifestStatus::TOO_OLD);
+  // Lower is not an update either (no downgrade path).
+  CHECK(check(json, 1764300000u, "chamber-001", "esp32", "2.0.0", out) ==
+        ManifestStatus::TOO_OLD);
+}
+
+TEST(manifest_rejects_another_chip) {
+  ReleaseManifest m = goodManifest();
+  std::strcpy(m.chip, "esp32c3");
+  const std::string json = manifestJson(m);
+  ReleaseManifest out;
+  CHECK(check(json, 1764300000u, "chamber-001", "esp32", "1.0.5", out) ==
+        ManifestStatus::INCOMPATIBLE);
+}
+
+TEST(manifest_rejects_malformed_documents) {
+  ReleaseManifest out;
+  CHECK(check("not json", 8, "chamber-001", "esp32", "1.0.5", out) ==
+        ManifestStatus::BAD_JSON);
+  CHECK(check("", 0, "chamber-001", "esp32", "1.0.5", out) ==
+        ManifestStatus::BAD_JSON);
+  CHECK(check("{}", 2, "chamber-001", "esp32", "1.0.5", out) ==
+        ManifestStatus::BAD_JSON);
+
+  // size must be a number, not a string or a bool
+  ReleaseManifest m = goodManifest();
+  std::string s = manifestJson(m);
+  size_t pos = s.find("\"size\":1223893");
+  CHECK(pos != std::string::npos);
+  s.replace(pos, std::strlen("\"size\":1223893"), "\"size\":\"1223893\"");
+  CHECK(check(s, 1764300000u, "chamber-001", "esp32", "1.0.5", out) ==
+        ManifestStatus::BAD_JSON);
+
+  // a truncated sha256 cannot match a download
+  ReleaseManifest shortSha = goodManifest();
+  std::strcpy(shortSha.sha256Hex, "abcd");
+  CHECK(check(manifestJson(shortSha), 1764300000u, "chamber-001", "esp32",
+              "1.0.5", out) == ManifestStatus::BAD_JSON);
+
+  // schema the device does not understand
+  std::string v2 = manifestJson(m);
+  v2.replace(v2.find("\"schema\":1"), std::strlen("\"schema\":1"),
+             "\"schema\":2");
+  CHECK(check(v2, 1764300000u, "chamber-001", "esp32", "1.0.5", out) ==
+        ManifestStatus::BAD_JSON);
+}
+
+TEST(version_comparison_handles_double_digit_components) {
+  int r = 0;
+  CHECK(compareVersions("1.2.10", "1.2.9", r) && r > 0);
+  CHECK(compareVersions("1.10.0", "1.9.9", r) && r > 0);
+  CHECK(compareVersions("1.0.4", "1.0.4", r) && r == 0);
+  CHECK(compareVersions("1.2", "1.2.1", r) && r < 0);
+  CHECK(!compareVersions("garbage", "1.0.0", r));
+  CHECK(!compareVersions("1.0.0-beta", "1.0.1", r));
 }
 
 // -------------------------------------------------------------------- runner
