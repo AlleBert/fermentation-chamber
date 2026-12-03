@@ -160,6 +160,10 @@ boolean MqttManager::reconnect() {
     _mqttClient.subscribe(autotuneSetTopic.c_str());
 
     publishLog("success", "MQTT", "Connesso al Broker");
+    // Availability reflects the broker connection, not the sensor: the device
+    // is reachable before the first valid measurement, and waiting for one
+    // would leave the retained LWT "offline" in place while it is in fact up.
+    _mqttClient.publish(availTopic.c_str(), "online", true);
     publishPresets();
     publishPIDParameters();
     return true;
@@ -547,11 +551,6 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     serializeJson(doc, buffer);
     String topic = String("chamber/") + DEVICE_ID + "/status";
     _mqttClient.publish(topic.c_str(), buffer.c_str(), true);
-
-    // Heartbeat di disponibilità: inviamo online insieme ai dati per garantire
-    // sincronia
-    String availTopic = String("chamber/") + DEVICE_ID + "/availability";
-    _mqttClient.publish(availTopic.c_str(), "online", true);
   }
 }
 

@@ -60,6 +60,14 @@ void setup() {
         "WARNING: Hardware initialization failed! (Continuing anyway)");
   }
 
+  // Seed the loop's view from begin()'s test read. readSensor() bypasses its
+  // rate limiter only on the first call, and begin() already consumed it, so
+  // the first loop() iterations can be skipped while isSensorHealthy() is
+  // already true. Without this the control loop would act on the 0.0 C
+  // placeholder for up to SENSOR_READ_INTERVAL.
+  currentTemperature = hardware.getLastTemperature();
+  currentHumidity = hardware.getLastHumidity();
+
   // Initialize Display
   DEBUG_PRINTLN("Step 2/5: Initializing display...");
   display.begin();
@@ -124,6 +132,7 @@ void setup() {
       DEBUG_PRINTLN("[MAIN] Sync: no valid measurement yet, status not "
                     "published");
     }
+    // Arguments are ignored: the frame is built from api->getStatusJson().
     webServer.broadcastUpdate(t, h);
     DEBUG_PRINTLN("[MAIN] Real-time sync triggered by API change");
   });
@@ -232,12 +241,13 @@ void loop() {
   display.update();
 
   mqtt.update();
-  // Skip until there is a real measurement: the topic is retained, so a 0.0
-  // placeholder published once would be served to every new subscriber.
-  if (telemetryIsPublishable(hardware.isSensorHealthy(), currentTemperature,
-                             currentHumidity)) {
-    mqtt.publishStatus(currentTemperature, currentHumidity, heaterOutput,
-                       humidifierOutput,
+  // Publish the hardware cache, the same source isSensorHealthy() describes,
+  // and skip until a real measurement backs it: the topic is retained, so a
+  // 0.0 placeholder published once would be served to every new subscriber.
+  const float lastT = hardware.getLastTemperature();
+  const float lastH = hardware.getLastHumidity();
+  if (telemetryIsPublishable(hardware.isSensorHealthy(), lastT, lastH)) {
+    mqtt.publishStatus(lastT, lastH, heaterOutput, humidifierOutput,
                        control.getMode() == MODE_AUTO ? "auto" : "manual");
   }
 

@@ -188,11 +188,13 @@ bool HardwareManager::isSensorHealthy() {
 }
 
 void HardwareManager::refreshHealthCheck() {
-  // Update both timers after a long blocking operation (like WiFi connection)
-  // to prevent false "Sensor communication failed" error at start.
-  lastSuccessfulRead = millis();
-  lastSensorRead = millis();
-  DEBUG_PRINTLN("Sensor health timers refreshed");
+  // Called after a long blocking operation (such as the WiFi connection) so
+  // the next read is not refused by the rate limiter. It must NOT touch
+  // lastSuccessfulRead: that would report a healthy sensor with no measurement
+  // behind it, which is exactly what isSensorHealthy() exists to prevent. If
+  // the next read succeeds, health follows from the read itself.
+  lastSensorRead = 0;
+  DEBUG_PRINTLN("Sensor read timer refreshed; health still requires a read");
 }
 
 void HardwareManager::setHeater(bool state) {

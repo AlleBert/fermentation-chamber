@@ -883,6 +883,12 @@ TEST(telemetry_is_published_only_when_the_sensor_is_healthy) {
   CHECK(!telemetryIsPublishable(true, 25.0f, NAN));
   CHECK(!telemetryIsPublishable(true, INFINITY, 60.0f));
   CHECK(!telemetryIsPublishable(true, 25.0f, -INFINITY));
+
+  // -0.0 is a finite measurement and must not be mistaken for "missing".
+  CHECK(telemetryIsPublishable(true, -0.0f, 60.0f));
+  // The guard checks finiteness, not plausibility: range filtering belongs to
+  // HardwareManager::validateReading(), which runs before anything is cached.
+  CHECK(telemetryIsPublishable(true, 3.4e38f, 60.0f));
 }
 
 // -------------------------------------------------------------------- runner
