@@ -30,7 +30,8 @@ SOURCES    := test_main.cpp stubs.cpp \
               $(FW)/src/HumidityControl.cpp \
               $(FW)/src/MqttCommand.cpp \
               $(FW)/src/PIDAutotune.cpp \
-              $(FW)/src/SafetyManager.cpp
+              $(FW)/src/SafetyManager.cpp \
+              $(FW)/src/TemporalPwm.cpp
 
 BUILD      := build
 BIN        := $(BUILD)/run

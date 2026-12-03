@@ -15,6 +15,7 @@
 #include "ControlLogic.h"
 #include "HumidityControl.h"
 #include "LongPressReset.h"
+#include "TemporalPwm.h"
 #include "MqttCommand.h"
 #include "PIDAutotune.h"
 #include "SafetyManager.h"
@@ -1134,6 +1135,72 @@ TEST(humidity_autotune_reports_unsupported) {
   CHECK(!r.success);
   CHECK(std::string(r.errorMessage).find("unsupported") != std::string::npos);
   CHECK(r.Kp == 0.0f && r.Ki == 0.0f);
+}
+
+// ------------------------------------------------------- temporal PWM stage
+static bool runPwm(TemporalPwm &p, unsigned long from, unsigned long to,
+                   unsigned long step) {
+  bool last = false;
+  for (unsigned long t = from; t <= to; t += step)
+    last = p.update(t);
+  return last;
+}
+
+TEST(temporal_pwm_latches_duty_for_the_whole_window) {
+  TemporalPwm p;
+  p.begin(10000, 500, 500);
+  p.setDuty(50.0f);
+  p.update(0);
+  // Changed at the half-way mark: this window must still close at 50 %.
+  p.setDuty(90.0f);
+  runPwm(p, 1, 9999, 1);
+  CHECK(p.duty() == 50.0f);
+  p.update(10000);  // window edge
+  CHECK(p.duty() == 90.0f);
+}
+
+TEST(temporal_pwm_honours_min_on_and_off) {
+  TemporalPwm p;
+  p.begin(10000, 500, 500);
+  p.setDuty(1.0f);  // 100 ms would be invisible on this hardware
+  size_t onMs = 0, edges = 0;
+  bool prev = false;
+  for (unsigned long t = 0; t <= 20000; t++) {
+    bool now = p.update(t);
+    if (now)
+      onMs++;
+    if (now != prev)
+      edges++;
+    prev = now;
+  }
+  // One window delivers exactly the minimum pulse; the second repeats it.
+  CHECK(onMs == 1000);
+  CHECK(p.realizedDuty() == 5.0f);  // 500 ms of a 10000 ms window, reported
+  CHECK(edges >= 2);                 // it did turn on and off
+}
+
+TEST(temporal_pwm_zero_is_off_and_hundred_is_on) {
+  TemporalPwm zero;
+  zero.begin(10000, 500, 500);
+  zero.setDuty(0.0f);
+  size_t zeroOn = 0;
+  for (unsigned long t = 0; t <= 30000; t++)
+    if (zero.update(t))
+      zeroOn++;
+  CHECK(zeroOn == 0);
+  CHECK(zero.realizedDuty() == 0.0f);
+
+  TemporalPwm full;
+  full.begin(10000, 500, 500);
+  full.setDuty(100.0f);
+  size_t fullOn = 0;
+  for (unsigned long t = 0; t <= 30000; t++)
+    if (full.update(t))
+      fullOn++;
+  // 100 % must never open a gap: three windows minus the tick the OFF floor
+  // costs before the very first edge.
+  CHECK(fullOn >= 29998);
+  CHECK(full.realizedDuty() >= 99.0f);
 }
 
 // -------------------------------------------------------------------- runner

@@ -6,6 +6,7 @@
 
 #include "Config.h"
 #include "HumidityTypes.h"
+#include "TemporalPwm.h"
 #include <Arduino.h>
 
 class HumidityControl {
@@ -13,6 +14,8 @@ public:
   HumidityControl();
 
   void begin();
+
+  // Window geometry, exposed so tests and the next refactor can see it.
 
   // Control Interface
   bool update(float rawHumidity, float setpoint, bool &output);
@@ -34,6 +37,9 @@ public:
 
   // Telemetry
   float getDutyCycle() const { return _currentDutyCycle; }
+  // What the last completed window actually delivered. The PI loop needs this
+  // because a duty below the minimum pulse is delivered as one minimum pulse.
+  float getRealizedDuty() const { return _pwm.realizedDuty(); }
   float getIntegral() const { return _integral; }
 
 private:
@@ -50,15 +56,18 @@ private:
 
   // Temporal PWM (Tw=10s)
   float _currentDutyCycle;
-  unsigned long _windowStartTime;
-  static const unsigned long TW_DURATION = 10000; // 10s Window
+  TemporalPwm _pwm;
+  // The window-latched actuator stage. HumidityControl used to compute the
+  // pulse inline: the duty took effect mid-window, so the delivered fraction
+  // depended on WHEN the loop last wrote it, and there was no minimum OFF time
+  // at all (99 % duty meant a 100 ms interphase on a piezo).
 
   // The only autotune state is the refusal, written once in the constructor.
   HumAutotuneResults _results;
 
   // Internal methods
   float applyMedianFilter(float raw);
-  bool computeTemporalPWM(float dutyCycle);
+
 
   // Persistence
   void saveParams();

@@ -6,7 +6,7 @@
 HumidityControl::HumidityControl()
     : _kp(HUM_PI_KP), _ki(HUM_PI_KI), _integral(0.0f), _lastFilteredRH(0.0f),
       _lastUpdateTime(0), _currentVersion(0), _sampleIdx(0),
-      _currentDutyCycle(0.0f), _windowStartTime(0) {
+      _currentDutyCycle(0.0f) {
   for (int i = 0; i < 3; i++)
     _samples[i] = 0.0f;
   _results = HumAutotuneResults{};
@@ -18,6 +18,7 @@ HumidityControl::HumidityControl()
 
 void HumidityControl::begin() {
   DEBUG_PRINTLN("[HUM] Initializing Humidity Control...");
+  _pwm.begin(10000, 500, 500);
   loadParams();
   _lastUpdateTime = millis();
 }
@@ -33,6 +34,7 @@ bool HumidityControl::update(float rawHumidity, float setpoint, bool &output) {
     DEBUG_PRINTLN("[HUM] Error: Invalid sensor reading, forcing OFF safely.");
     _currentDutyCycle = 0.0f;
     _integral = 0.0f; // Reset integral to prevent windup during sensor outage
+    _pwm.setDuty(0.0f);
     output = false;   // Fail-safe state
     return false;
   }
@@ -43,6 +45,7 @@ bool HumidityControl::update(float rawHumidity, float setpoint, bool &output) {
     if (setpoint < 0.1f) {
       _currentDutyCycle = 0.0f;
       _integral = 0.0f;
+      _pwm.setDuty(0.0f);
     } else {
       float error = setpoint - filteredRH;
 
@@ -60,8 +63,10 @@ bool HumidityControl::update(float rawHumidity, float setpoint, bool &output) {
     }
   }
 
-  // Actuation via Temporal PWM
-  output = computeTemporalPWM(_currentDutyCycle);
+  // Actuation. setDuty() before update(): the stage latches the request at the
+  // window edge, so the order decides which window this value lands in.
+  _pwm.setDuty(_currentDutyCycle);
+  output = _pwm.update(millis());
   return output;
 }
 
@@ -74,27 +79,11 @@ float HumidityControl::applyMedianFilter(float raw) {
   return sorted[1];
 }
 
-bool HumidityControl::computeTemporalPWM(float dutyCycle) {
-  unsigned long now = millis();
-  if (now - _windowStartTime >= TW_DURATION) {
-    _windowStartTime = now;
-  }
-
-  unsigned long onTime = (dutyCycle / 100.0f) * TW_DURATION;
-
-  // Safety: Min 500ms pulse, but only if DC > 0
-  if (dutyCycle > 0.0f && onTime < 500)
-    onTime = 500;
-  // Safety: If DC is 100%, allow full window, but main update should handle max
-  // pulse logic elsewhere
-
-  return (now - _windowStartTime < onTime);
-}
-
 bool HumidityControl::startAutotune() {
   // There is no step-response sampling behind this call. The stub used to run
-  // the timings, set _results.success = true and persist the gains unchanged -
-  // it told the operator a tuning had happened when nothing was measured.
+  // the phase timings, set _results.success = true and persist the gains
+  // unchanged - it told the operator a tuning had happened when nothing was
+  // measured.
   DEBUG_PRINTLN("[HUM-AT] refused: no step-response sampling is implemented");
   return false;
 }
