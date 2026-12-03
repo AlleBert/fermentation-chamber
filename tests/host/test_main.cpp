@@ -832,6 +832,8 @@ TEST(mqtt_read_number_accepts_int_and_float_rejects_bool_string_null_array) {
 // current. readVersion() must keep the integer exact.
 TEST(mqtt_pid_version_stays_exact_through_parse) {
   // JsonVariantConst cannot be built from a scalar, so each case is a payload.
+  // The helper reads the key "v" on purpose: the webapp payload below uses
+  // "ver", and asking for "v" there must return false (absent key), not 0.
   auto readVersionFrom = [](const char *json, uint64_t &value) {
     DynamicJsonDocument doc(256);
     if (deserializeJson(doc, json) != DeserializationError::Ok)

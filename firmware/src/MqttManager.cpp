@@ -243,6 +243,9 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     // One hardened parser; no string read without a type check, no nullptr
     // strcmp, no bool/string-to-number coercion. Unknown keys are ignored;
     // malformed commands are dropped with kind == NONE.
+    // One kind per message: an `action` wins over `mode`/setpoints, and a
+    // payload carrying both is not a combined command. Anything the parser
+    // does not recognise leaves `cmd` untouched and yields NONE.
     Command cmd;
     CommandKind kind = parseCommand(jsonBuffer, length, cmd);
 
