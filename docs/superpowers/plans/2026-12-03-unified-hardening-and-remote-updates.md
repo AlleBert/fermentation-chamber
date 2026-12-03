@@ -164,23 +164,23 @@ Test files: `tests/host/test_main.cpp` grows a per-area split (`test_control.cpp
   computed result when a call is skipped, so `loop()` calls it unconditionally and no
   caller can run the supervisor at 100 Hz. `checkSafety()` stays as a wrapper.
 
-- [x] **Step 1: Write the failing tests** — 300 `tick(46, 60, true, now)` at the same `now`
+- [ ] **Step 1: Write the failing tests** — 300 `tick(46, 60, true, now)` at the same `now`
   → exactly one log line, `getErrorCount() == 1`, emergency latched. Advance 1 s per tick
   for 300 s → 5 lines (t = 0, 60, 120, 180, 240), count still 1. **Deviation:** the plan
   said the count "stops at 2"; edge-triggered counting makes it stay 1.
-- [x] **Step 2: `make -C tests/host run`** — RED: log count, `uint8_t` wrap, swallowed
+- [ ] **Step 2: `make -C tests/host run`** — RED: log count, `uint8_t` wrap, swallowed
   first cold warning.
-- [x] **Step 3: Implement** — `errorCount` becomes `uint32_t` and counts fault **events**
+- [ ] **Step 3: Implement** — `errorCount` becomes `uint32_t` and counts fault **events**
   (rising edge), not samples; each class logs through a per-class 60 s throttle with a
   first-occurrence flag; `main.cpp` passes the real `hardware.isSensorHealthy()` so the
   sensor branch is no longer dead.
-- [x] **Step 4: Fix the low-temperature suppression** — the warning logs on the first cold
+- [ ] **Step 4: Fix the low-temperature suppression** — the warning logs on the first cold
   evaluation, then every 60 s; `below TEMP_SAFETY_MIN` stays warning-only.
-- [x] **Step 5: Survive `millis()` rollover** — replace the `startTime > 0` / `== 0`
+- [ ] **Step 5: Survive `millis()` rollover** — replace the `startTime > 0` / `== 0`
   sentinels with explicit `bool` active flags and use unsigned deltas; jump
   `clockSet(0xFFFFFF00UL)` and confirm the throttle and runtime guard cross the wrap.
-- [x] **Step 6: `make -C tests/host run`** — PASS.
-- [x] **Step 7: Commit** — `fix(safety): supervisor ticks at 1Hz with per-class log throttle`
+- [ ] **Step 6: `make -C tests/host run`** — PASS.
+- [ ] **Step 7: Commit** — `fix(safety): supervisor ticks at 1Hz with per-class log throttle`
 
 ### Task 7: Zero-initialize everything that crosses the wire
 
