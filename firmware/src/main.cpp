@@ -156,9 +156,6 @@ void loop() {
   esp_task_wdt_reset();
 #endif
 
-  // Handle OTA updates
-  network.handleOTA();
-
   // 1. Update Hardware Manager
   hardware.update();
 

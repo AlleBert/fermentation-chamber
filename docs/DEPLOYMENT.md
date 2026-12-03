@@ -446,6 +446,26 @@ Edit `firmware/include/Config.h`:
 
 ## 🔄 Updating
 
+### Firmware updates: USB only
+
+There is **no over-the-network firmware update**. The controller runs no
+network flash listener and its web UI has no firmware upload: the listener that
+accepted a flash from anyone on the LAN (UDP port 8266) and the upload form
+that used to be on the settings page have both been removed. Neither path
+checked the image it wrote, on a device that switches a 230 V heater.
+
+Until a signed, device-initiated update mechanism exists, the **only** way to
+change the firmware is over USB:
+
+```bash
+cd firmware
+pio run -t upload
+```
+
+The settings page no longer uploads anything. A page that still shows a
+firmware upload form is an old copy of the web UI: rebuild it and reflash the
+filesystem (`pio run -t uploadfs`).
+
 ### Update Webapp Only
 
 ```bash
@@ -524,7 +544,7 @@ If you encounter issues:
 | `WIFI_SSID`, `WIFI_PASSWORD` | firmware | 2.4 GHz only |
 | `MQTT_BROKER_URL`, `MQTT_BROKER_PORT` | firmware | bare hostname, no scheme |
 | `MQTT_USERNAME`, `MQTT_PASSWORD` | firmware | device credential |
-| `API_TOKEN` | firmware | protects write endpoints + OTA |
+| `API_TOKEN` | firmware | protects write endpoints |
 
 `firmware/include/secrets.h` is **generated** from `.env`
 (`cd webapp && npm run secrets`, or automatically as the first step of
@@ -559,8 +579,8 @@ so they must be treated as **compromised** and rotated:
 ### The API token
 
 `API_TOKEN` is required by every write endpoint (`POST`/`PUT`/`DELETE`, sent as
-the `X-Api-Token` header) and by `POST /api/ota`. Read endpoints
-(`GET /api/status`, presets, autotune status) stay open.
+the `X-Api-Token` header). Read endpoints (`GET /api/status`, presets, autotune
+status) stay open.
 
 - Generate one: leave `API_TOKEN` empty in `.env` and run `npm run secrets`
   (it uses `crypto.randomBytes(16)` and writes the value back into `.env`).

@@ -5,7 +5,7 @@
         "description": "REST API and WebSocket contract for ESP32-based fermentation chamber control system"
     },
     "authentication": {
-        "write_endpoints": "POST/PUT/DELETE and /api/ota require the X-Api-Token header",
+        "write_endpoints": "POST/PUT/DELETE require the X-Api-Token header",
         "token_source": "firmware/include/secrets.h (API_TOKEN, git-ignored)",
         "empty_token": "disables the check (development/simulation only)",
         "cors": "no CORS headers are sent; the API is same-origin only"
@@ -272,14 +272,6 @@
             "description": "Autotune log lines",
             "response": {
                 "log": "array of strings"
-            }
-        },
-        "POST /api/ota": {
-            "description": "Upload a firmware image (multipart/form-data, field 'update')",
-            "auth": "required (X-Api-Token)",
-            "response": {
-                "success": "boolean",
-                "message": "string"
             }
         }
     },

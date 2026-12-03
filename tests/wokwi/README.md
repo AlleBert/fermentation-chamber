@@ -30,7 +30,7 @@ e lancia `wokwi-cli` headless. Log in `tests/wokwi/logs/` (git-ignored).
 
 | ID | Profilo | Programma | Verifica |
 |---|---|---|---|
-| T01 | plain | assente | boot completo, NVS vuota, `API token protection enabled`, watchdog armato, e **GPIO26/25 LOW con camera a 8 °C e 20 % RH**: nessun attuatore senza comando |
+| T01 | plain | assente | boot completo, NVS vuota, `API token protection enabled`, `Update path: usb-only (no LAN ota)` (e nessun token `ArduinoOTA` nel log), watchdog armato, e **GPIO26/25 LOW con camera a 8 °C e 20 % RH**: nessun attuatore senza comando |
 | T02 | plain | attivo | richiesta attiva sotto setpoint; **sotto `TEMP_SAFETY_MIN` si scalda ancora**; lettura implausibile (130 °C) → fail-safe entro `SENSOR_HEALTH_TIMEOUT` senza latch; 46 °C → latch di emergenza e attuatori spenti |
 | T03 | plain | scaduto | `remaining: 0` → nessun ripristino, attuatori spenti (asserito anche come `--fail-text` dal runner) |
 | T06 | fast | attivo | autotune umidita' arriva a COMMIT salvando **Kp=5.00 Ki=0.10**, cioe' i default di `Config.h` |

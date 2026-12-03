@@ -19,10 +19,6 @@ public:
   bool isConnected();
   String getIPAddress();
 
-  // OTA Updates
-  void setupOTA();
-  void handleOTA();
-
 private:
   unsigned long lastReconnectAttempt;
   bool connect();

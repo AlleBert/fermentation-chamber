@@ -235,8 +235,8 @@
 // ============================================
 // API authentication
 // ============================================
-// Shared secret required by every write endpoint (X-Api-Token header) and by
-// OTA. Empty string disables the check (development/simulation only).
+// Shared secret required by every write endpoint (X-Api-Token header). Empty
+// string disables the check (development/simulation only).
 #ifndef API_TOKEN
 #define API_TOKEN ""
 #endif

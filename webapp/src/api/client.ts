@@ -3,7 +3,7 @@ import type { SystemStatus, SetpointsRequest, ToggleRequest, ModeRequest, ApiRes
 
 const API_BASE = window.location.origin;
 
-// Shared secret for write endpoints and OTA (see firmware/include/secrets.h).
+// Shared secret for write endpoints (see firmware/include/secrets.h).
 // Kept in localStorage so a phone only has to enter it once per device.
 const TOKEN_STORAGE_KEY = 'api_token';
 

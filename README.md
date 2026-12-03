@@ -6,7 +6,7 @@ A complete full-stack ESP32-based fermentation chamber control system with real-
 
 - **Real-time Monitoring**: live updates over the device WebSocket (UI served by the controller) or MQTT (cloud UI), 1 second interval
 - **Precise Control**: PID temperature control and ON/OFF humidity control
-- **Safety Features**: ESP32 task watchdog, thermal runaway protection, actuator runtime limits, sensor health detection, token-protected commands and OTA
+- **Safety Features**: ESP32 task watchdog, thermal runaway protection, actuator runtime limits, sensor health detection, token-protected commands
 - **Modern Web UI**: Responsive React-based interface with live charts
 - **Auto/Manual Modes**: Automatic control or manual device operation
 - **Remote Access**: open the device UI from any device on your network (REST + WebSocket), or from the cloud UI over MQTT; commands require the API token (LAN) or broker credentials (cloud)
@@ -64,7 +64,7 @@ cd webapp && npm run secrets
 ```
 
 That writes `firmware/include/secrets.h`. `API_TOKEN` is generated for you when
-left empty; it protects the command endpoints and OTA uploads. `npm run deploy`
+left empty; it protects the command endpoints. `npm run deploy`
 runs the same step automatically. Details, rotation steps and the CORS/transport
 model: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 

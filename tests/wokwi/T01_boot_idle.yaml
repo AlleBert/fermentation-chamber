@@ -22,6 +22,14 @@ steps:
   - wait-serial: "SHT40 sensor initialized successfully"
   - wait-serial: "Initializing Control Logic"
   - wait-serial: "[HUM] NVS Error: Could not open preferences! Using defaults."
+  # Anti-goal: nessun aggiornamento firmware via LAN. NetworkManager::begin()
+  # stampa questa riga una sola volta, prima di connettersi al WiFi; il runner
+  # vieta inoltre il token "ArduinoOTA" nel log (5a colonna di CASES in
+  # tools/run-tests.sh). Il passo sta in ordine di seriale, non in coda:
+  # wait-serial e' un pause point del simulatore e vede solo l'output emesso
+  # dopo il passo precedente, quindi un passo in coda non potrebbe mai
+  # matchare una riga di boot.
+  - wait-serial: "Update path: usb-only (no LAN ota)"
   - wait-serial: "API token protection enabled"
   - wait-serial: "System Ready"
   - wait-serial: "Task watchdog armed"

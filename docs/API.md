@@ -11,8 +11,8 @@ http://<ESP32_IP>/api/
 
 ## Authentication
 
-Every write endpoint (`POST`, `PUT`, `DELETE`) and `POST /api/ota` require the
-shared token configured in `firmware/include/secrets.h` (`API_TOKEN`), sent as:
+Every write endpoint (`POST`, `PUT`, `DELETE`) requires the shared token
+configured in `firmware/include/secrets.h` (`API_TOKEN`), sent as:
 
 ```
 X-Api-Token: <API_TOKEN>

@@ -54,7 +54,7 @@ private:
   void sendJsonResponse(AsyncWebServerRequest *request, int code, bool success,
                         const String &message);
 
-  // Write protection: every write endpoint and OTA require the shared token
+  // Write protection: every write endpoint requires the shared token
   // (X-Api-Token header) when API_TOKEN is configured. See secrets.h.
   bool isAuthorized(AsyncWebServerRequest *request);
   bool requireWriteAuth(AsyncWebServerRequest *request);

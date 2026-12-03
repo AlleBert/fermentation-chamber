@@ -1,6 +1,5 @@
 #include "WebSrv.h"
 #include <LittleFS.h>
-#include <Update.h>
 
 WebServerManager::WebServerManager(NetworkManager *network, APIHandler *api)
     : network(network), api(api), server(WEB_SERVER_PORT), ws("/ws"),
@@ -22,10 +21,10 @@ bool WebServerManager::begin() {
   server.begin();
 
   if (strlen(API_TOKEN) == 0) {
-    DEBUG_PRINTLN("WARNING: API_TOKEN is empty - write API and OTA are "
+    DEBUG_PRINTLN("WARNING: API_TOKEN is empty - write API is "
                   "UNPROTECTED (development/simulation only)");
   } else {
-    DEBUG_PRINTLN("API token protection enabled (write API + OTA)");
+    DEBUG_PRINTLN("API token protection enabled (write API)");
   }
 
   DEBUG_PRINTLN("Web server started successfully");
@@ -254,49 +253,6 @@ void WebServerManager::setupAPIEndpoints() {
               bool success = api->handleDeletePreset(id, msg);
               sendJsonResponse(request, success ? 200 : 400, success, msg);
             });
-
-  server.on(
-      "/api/ota", HTTP_POST,
-      [this](AsyncWebServerRequest *request) {
-        if (!requireWriteAuth(request)) {
-          return;
-        }
-        bool success = !Update.hasError();
-        String json = success
-                          ? "{\"success\":true,\"message\":\"Update "
-                            "completato. Riavvio...\"}"
-                          : "{\"success\":false,\"message\":\"Errore OTA\"}";
-        AsyncWebServerResponse *response = request->beginResponse(
-            success ? 200 : 500, "application/json", json);
-        response->addHeader("Connection", "close");
-        if (success) {
-          request->onDisconnect([]() {
-            delay(100);
-            ESP.restart();
-          });
-        }
-        request->send(response);
-      },
-      [this](AsyncWebServerRequest *request, String filename, size_t index,
-             uint8_t *data, size_t len, bool final) {
-        if (index == 0) {
-          // Never touch flash for an unauthenticated upload; the 401 itself is
-          // sent by the completion handler.
-          if (!isAuthorized(request)) {
-            DEBUG_PRINTLN("[AUTH] rejected OTA upload");
-            return;
-          }
-          if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
-            Update.printError(Serial);
-          }
-        }
-        if (!Update.hasError()) {
-          Update.write(data, len);
-        }
-        if (final) {
-          Update.end(true);
-        }
-      });
 }
 
 void WebServerManager::sendJsonResponse(AsyncWebServerRequest *request,
