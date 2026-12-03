@@ -241,6 +241,7 @@ void loop() {
   // 10 s, so a held finger cannot re-arm repeatedly.
   if (display.consumeSafetyResetRequest()) {
     DEBUG_PRINTLN("[MAIN] Riarmo richiesto dal pannello");
+    control.resetControlState();
     safety.resetEmergency();
     mqtt.publishLog("warn", "Safety",
                     "Emergenza azzerata dal pannello");

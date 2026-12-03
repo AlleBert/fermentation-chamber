@@ -21,6 +21,9 @@ SafetyManager::SafetyManager()
 
 void SafetyManager::begin() {
   DEBUG_PRINTLN("Initializing Safety Manager...");
+  _heaterAccum.begin(MAX_HEATER_ON_TIME);
+  _humidifierAccum.begin(MAX_HUMIDIFIER_ON_TIME);
+  _runtimeTickStarted = false;
   emergencyState = false;
   errorCount = 0;
   hasEvaluated = false;
@@ -156,6 +159,11 @@ bool SafetyManager::isEmergencyShutdown() { return emergencyState; }
 
 void SafetyManager::resetEmergency() {
   emergencyState = false;
+  // A re-arm starts a fresh observation. Without this the window still holds
+  // the ON time that tripped the guard and the very next tick re-latches, which
+  // makes the panel's 3 s hold look broken.
+  _heaterAccum.begin(MAX_HEATER_ON_TIME);
+  _humidifierAccum.begin(MAX_HUMIDIFIER_ON_TIME);
   errorCount = 0;
   lastError = "";
   consecutiveSensorFaults = 0;
@@ -168,6 +176,19 @@ void SafetyManager::resetEmergency() {
 
 void SafetyManager::updateHeaterRuntime(bool heaterState) {
   unsigned long now = millis();
+  // Every call advances both windows and books the ON time since the last one,
+  // so the accumulators see the real duty regardless of who toggled the pin.
+  if (_runtimeTickStarted) {
+    unsigned long dt = (uint32_t)(now - _lastRuntimeTickMs);
+    _heaterAccum.advance(now);
+    _humidifierAccum.advance(now);
+    if (lastHeaterState)
+      _heaterAccum.addOn(dt);
+    if (lastHumidifierState)
+      _humidifierAccum.addOn(dt);
+  }
+  _runtimeTickStarted = true;
+  _lastRuntimeTickMs = now;
 
   // Detect heater state change
   if (heaterState && !lastHeaterState) {
@@ -196,10 +217,12 @@ bool SafetyManager::isHeaterRuntimeExceeded() {
 }
 
 bool SafetyManager::isHeaterRuntimeExceededAt(unsigned long nowMs) const {
-  if (!heaterActive)
-    return false;
-  unsigned long runtime = elapsedMs(nowMs, heaterStartTime);
-  return runtime > MAX_HEATER_ON_TIME;
+  (void)nowMs;
+  // Windowed, not "since the last rising edge": at a 90 % duty the heater used
+  // to clear its own guard on every falling edge.
+  unsigned long limit =
+      (unsigned long)((uint64_t)MAX_HEATER_ON_TIME * HEATER_ON_LIMIT_PCT / 100u);
+  return _heaterAccum.total() > limit;
 }
 
 void SafetyManager::updateHumidifierRuntime(bool state) {
@@ -221,12 +244,10 @@ bool SafetyManager::isHumidifierRuntimeExceeded() {
 }
 
 bool SafetyManager::isHumidifierRuntimeExceededAt(unsigned long nowMs) const {
-  if (!humidifierActive)
-    return false;
-
-  // MAX_HUMIDIFIER_ON_TIME comes from Config.h (was an inline #define here,
-  // which made it un-tunable and invisible next to MAX_HEATER_ON_TIME).
-  return elapsedMs(nowMs, humidifierStartTime) > MAX_HUMIDIFIER_ON_TIME;
+  (void)nowMs;
+  unsigned long limit = (unsigned long)((uint64_t)MAX_HUMIDIFIER_ON_TIME *
+                                        HUMIDIFIER_ON_LIMIT_PCT / 100u);
+  return _humidifierAccum.total() > limit;
 }
 
 String SafetyManager::getLastError() { return lastError; }

@@ -4,11 +4,7 @@
 #include <rom/crc.h>
 
 HumidityControl::HumidityControl()
-    : _kp(HUM_PI_KP), _ki(HUM_PI_KI), _integral(0.0f), _lastFilteredRH(0.0f),
-      _lastUpdateTime(0), _currentVersion(0), _sampleIdx(0),
-      _currentDutyCycle(0.0f) {
-  for (int i = 0; i < 3; i++)
-    _samples[i] = 0.0f;
+    : _kp(HUM_PI_KP), _ki(HUM_PI_KI), _currentVersion(0) {
   _results = HumAutotuneResults{};
   // The refusal has to be readable by whoever asks for the results, not only by
   // whoever tries to start it.
@@ -16,67 +12,53 @@ HumidityControl::HumidityControl()
           sizeof(_results.errorMessage) - 1);
 }
 
+LoopConfig HumidityControl::makeConfig(float kp, float ki) {
+  LoopConfig c;
+  c.kp = kp;
+  c.ki = ki;
+  c.kd = 0.0f; // no derivative: this plant is slow and the signal is noisy
+  c.deadband = HUM_DEADBAND_PCT;
+  c.outMin = 0.0f;
+  c.outMax = 100.0f;
+  c.windowMs = HUM_PWM_WINDOW_MS;
+  c.minOnMs = HUM_MIN_ON_MS;
+  c.minOffMs = HUM_MIN_OFF_MS;
+  c.medianTaps = 3;
+  c.inputMin = 0.0f;
+  c.inputMax = 100.0f;
+  c.gateIntegralAtSaturation = true;
+  c.useDerivative = false;
+  c.integralLimit = 25.0f;
+  return c;
+}
+
 void HumidityControl::begin() {
   DEBUG_PRINTLN("[HUM] Initializing Humidity Control...");
-  _pwm.begin(10000, 500, 500);
   loadParams();
-  _lastUpdateTime = millis();
+  _loop.begin(makeConfig(_kp, _ki));
 }
 
 bool HumidityControl::update(float rawHumidity, float setpoint, bool &output) {
-  float filteredRH = applyMedianFilter(rawHumidity);
   unsigned long now = millis();
-  float dt = (float)(now - _lastUpdateTime) / 1000.0f;
-  _lastUpdateTime = now;
 
-  // Input Sanitization / Firewall
-  if (isnan(rawHumidity) || rawHumidity < 0.0f || rawHumidity > 100.0f) {
-    DEBUG_PRINTLN("[HUM] Error: Invalid sensor reading, forcing OFF safely.");
-    _currentDutyCycle = 0.0f;
-    _integral = 0.0f; // Reset integral to prevent windup during sensor outage
-    _pwm.setDuty(0.0f);
-    output = false;   // Fail-safe state
-    return false;
+  // 0 means "off". Crossing that boundary restarts the loop instead of letting
+  // it integrate toward a setpoint nobody asked for.
+  if (setpoint < 0.1f) {
+    if (_loop.currentSetpoint() >= 0.1f)
+      _loop.setpoint(0.0f);
+    output = false;
+    return true;
   }
 
-  // No autotune branch: isAutotuneRunning() is constant false and the stub FSM
-  // that used to sit here is deleted.
-  {
-    if (setpoint < 0.1f) {
-      _currentDutyCycle = 0.0f;
-      _integral = 0.0f;
-      _pwm.setDuty(0.0f);
-    } else {
-      float error = setpoint - filteredRH;
+  if (std::fabs(setpoint - _loop.currentSetpoint()) > 0.001f)
+    _loop.setpoint(setpoint);
 
-      // 1% Deadband
-      if (abs(error) > 1.0f) {
-        // Integral with Anti-Windup (conditional integration)
-        if (_currentDutyCycle > 0.0f && _currentDutyCycle < 100.0f) {
-          _integral += error * dt;
-        }
-        _integral = constrain(_integral, -25.0f, 25.0f);
-
-        _currentDutyCycle = (_kp * error) + (_ki * _integral);
-        _currentDutyCycle = constrain(_currentDutyCycle, 0.0f, 100.0f);
-      }
-    }
-  }
-
-  // Actuation. setDuty() before update(): the stage latches the request at the
-  // window edge, so the order decides which window this value lands in.
-  _pwm.setDuty(_currentDutyCycle);
-  output = _pwm.update(millis());
-  return output;
-}
-
-float HumidityControl::applyMedianFilter(float raw) {
-  _samples[_sampleIdx] = raw;
-  _sampleIdx = (_sampleIdx + 1) % 3;
-
-  float sorted[3] = {_samples[0], _samples[1], _samples[2]};
-  std::sort(sorted, sorted + 3);
-  return sorted[1];
+  float duty = 0.0f;
+  // sample() runs the firewall before the median filter; a rejected reading
+  // leaves the ring and the integral alone and forces the output off this tick.
+  bool accepted = _loop.sample(rawHumidity, now, duty);
+  _loop.outputs(output, now);
+  return accepted;
 }
 
 bool HumidityControl::startAutotune() {
@@ -105,7 +87,7 @@ bool HumidityControl::setPIParameters(float kp, float ki, uint64_t version) {
   _kp = kp;
   _ki = ki;
   _currentVersion = version;
-  _integral = 0.0f; // Reset integral to prevent windup on parameter change
+  _loop.tune(kp, ki, 0.0f); // also zeroes the integral
   saveParams();
   return true;
 }

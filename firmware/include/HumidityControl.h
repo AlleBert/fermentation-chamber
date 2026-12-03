@@ -1,4 +1,4 @@
-// Humidity Control - Temporal PI and Autotune for humidity management
+// Humidity Control - PI control of the piezo atomizer
 // Optimized for piezo atomizers and SHT40 sensors
 
 #ifndef HUMIDITY_CONTROL_H
@@ -6,7 +6,7 @@
 
 #include "Config.h"
 #include "HumidityTypes.h"
-#include "TemporalPwm.h"
+#include "LoopController.h"
 #include <Arduino.h>
 
 class HumidityControl {
@@ -15,8 +15,6 @@ public:
 
   void begin();
 
-  // Window geometry, exposed so tests and the next refactor can see it.
-
   // Control Interface
   bool update(float rawHumidity, float setpoint, bool &output);
 
@@ -24,8 +22,8 @@ public:
   bool setPIParameters(float kp, float ki, uint64_t version = 0);
   void getPIParameters(float &kp, float &ki, uint64_t &version);
 
-  // Autotune: not implemented, and no longer pretending otherwise. Every
-  // entry point refuses with the same reason the API reports.
+  // Autotune: not implemented, and no longer pretending otherwise. Every entry
+  // point refuses with the same reason the API reports.
   bool startAutotune();
   void abortAutotune();
   static const char *autotuneReason() {
@@ -36,38 +34,34 @@ public:
   const HumAutotuneResults &getResults() const { return _results; }
 
   // Telemetry
-  float getDutyCycle() const { return _currentDutyCycle; }
-  // What the last completed window actually delivered. The PI loop needs this
+  float getDutyCycle() const { return _loop.duty(); }
+  // What the last completed window actually delivered. The loop needs this
   // because a duty below the minimum pulse is delivered as one minimum pulse.
-  float getRealizedDuty() const { return _pwm.realizedDuty(); }
-  float getIntegral() const { return _integral; }
+  float getRealizedDuty() const { return _loop.realizedDuty(); }
+  float getIntegral() const { return _loop.integral(); }
+
+  // Drops the integrator and the duty window. Called when control resumes after
+  // an emergency latch: wind-up collected while the actuator was forbidden must
+  // not be paid for once it is allowed again.
+  void resetControlState() { _loop.resetState(); }
 
 private:
-  // Control Parameters
+  // Kept for the NVS round-trip and for setPIParameters' version logic; the
+  // loop is the single consumer of the gains at run time.
   float _kp, _ki;
-  float _integral;
-  float _lastFilteredRH;
-  unsigned long _lastUpdateTime;
   uint64_t _currentVersion;
 
-  // Filtering (Median 3)
-  float _samples[3];
-  uint8_t _sampleIdx;
-
-  // Temporal PWM (Tw=10s)
-  float _currentDutyCycle;
-  TemporalPwm _pwm;
-  // The window-latched actuator stage. HumidityControl used to compute the
-  // pulse inline: the duty took effect mid-window, so the delivered fraction
-  // depended on WHEN the loop last wrote it, and there was no minimum OFF time
-  // at all (99 % duty meant a 100 ms interphase on a piezo).
+  // One control law, one actuator stage. The PI maths, the 3-tap median, the
+  // input firewall and the duty window all live in LoopController, configured
+  // with the humidity numbers. This class used to carry a second, divergent
+  // copy of the thermal loop's job: no deadband on one side, no anti-windup
+  // gate shared with the other, and a duty that took effect mid-window.
+  LoopController _loop;
 
   // The only autotune state is the refusal, written once in the constructor.
   HumAutotuneResults _results;
 
-  // Internal methods
-  float applyMedianFilter(float raw);
-
+  static LoopConfig makeConfig(float kp, float ki);
 
   // Persistence
   void saveParams();

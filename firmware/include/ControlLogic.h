@@ -6,6 +6,7 @@
 
 #include "Config.h"
 #include "HumidityTypes.h"
+#include "LoopController.h"
 #include <Arduino.h>
 
 enum ControlMode { MODE_AUTO, MODE_MANUAL };
@@ -38,6 +39,11 @@ public:
   // Humidity Autotune Access
   bool startHumidityAutotune();
   void abortHumidityAutotune();
+
+  // Drop integrators and duty windows. Called when control resumes after an
+  // emergency latch: wind-up collected while the actuators were forbidden must
+  // not be paid for once they are allowed again.
+  void resetControlState();
   bool isHumidityAutotuneRunning();
   HumAutotuneResults getHumidityAutotuneResults();
 
@@ -85,10 +91,10 @@ public:
 
   // PID Debugging
   void getPIDDebug(float &p, float &i, float &d, float &output) {
-    p = curP;
-    i = curI;
-    d = curD;
-    output = curOutput;
+    p = _thermal.pTerm();
+    i = _thermal.iTerm();
+    d = _thermal.dTerm();
+    output = _thermal.output();
   }
   void getHumidityDebug(float &dc, float &integral);
 
@@ -121,7 +127,7 @@ private:
   static const unsigned long PID_SAVE_DEBOUNCE_MS = 5000; // 5 seconds
 
   // PID state
-  float pidIntegral;
+  LoopController _thermal;
   float pidLastError;
   unsigned long pidLastTime;
 
@@ -134,10 +140,11 @@ private:
   bool autotuneHeaterState;
 
   // PID debug values
-  float curP, curI, curD, curOutput;
+
 
   // Control methods
   bool computeTemperatureControl(float current, float setpoint);
+  static LoopConfig makeThermalConfig(float kp, float ki, float kd);
   bool computeHumidityControl(float current, float setpoint);
   float computePID(float current, float setpoint);
 

@@ -232,6 +232,52 @@
 #endif
 
 // ============================================
+// Actuator stage (LoopController / TemporalPwm)
+// ============================================
+// One control law drives both loops; only the numbers differ. The thermal
+// window is slow (2 min) because the chamber's own time constant is minutes,
+// and the minimum pulse keeps the SSR from short-cycling. The humidity window
+// is the piezo's own 10 s, with the 500 ms minimum pulse the atomizer needs to
+// move water at all.
+#ifndef TEMP_PWM_WINDOW_MS
+#define TEMP_PWM_WINDOW_MS 60000 // ms - 1 min duty window (bounds overshoot)
+#endif
+#ifndef TEMP_MIN_ON_MS
+#define TEMP_MIN_ON_MS 5000 // ms - shortest heater pulse worth making
+#endif
+#ifndef TEMP_MIN_OFF_MS
+#define TEMP_MIN_OFF_MS 5000 // ms - shortest rest between heater pulses
+#endif
+#ifndef HUM_PWM_WINDOW_MS
+#define HUM_PWM_WINDOW_MS 10000 // ms - piezo duty window
+#endif
+#ifndef HUM_MIN_ON_MS
+#define HUM_MIN_ON_MS 500 // ms - below this the piezo atomizes nothing
+#endif
+#ifndef HUM_MIN_OFF_MS
+#define HUM_MIN_OFF_MS 500 // ms
+#endif
+#ifndef HUM_DEADBAND_PCT
+#define HUM_DEADBAND_PCT 1.0f // %RH inside which the loop coasts
+#endif
+
+// Sliding-window runtime guard. ON time is accumulated over this window rather
+// than measured as "since the last rising edge", so a duty-cycled actuator can
+// no longer reset its own watchdog by toggling.
+// The limit is a fraction of each actuator's own window, because duty cycling
+// means "ON time since the last rising edge" no longer measures anything: a
+// piezo at 90 % duty resets its own 30 minute watchdog every 10 s.
+#ifndef RUNTIME_GUARD_BUCKETS
+#define RUNTIME_GUARD_BUCKETS 8 // sliding-window resolution
+#endif
+#ifndef HEATER_ON_LIMIT_PCT
+#define HEATER_ON_LIMIT_PCT 90 // % of MAX_HEATER_ON_TIME that may be ON
+#endif
+#ifndef HUMIDIFIER_ON_LIMIT_PCT
+#define HUMIDIFIER_ON_LIMIT_PCT 50 // % of MAX_HUMIDIFIER_ON_TIME that may be ON
+#endif
+
+// ============================================
 // API authentication
 // ============================================
 // Shared secret required by EVERY write endpoint (X-Api-Token header). It

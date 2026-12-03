@@ -28,6 +28,7 @@ SOURCES    := test_main.cpp stubs.cpp \
               $(FW)/src/AuthToken.cpp \
               $(FW)/src/ControlLogic.cpp \
               $(FW)/src/HumidityControl.cpp \
+              $(FW)/src/LoopController.cpp \
               $(FW)/src/MqttCommand.cpp \
               $(FW)/src/PIDAutotune.cpp \
               $(FW)/src/SafetyManager.cpp \

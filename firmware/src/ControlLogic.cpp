@@ -8,8 +8,8 @@
 ControlLogic::ControlLogic()
     : tempSetpoint(TEMP_SETPOINT_DEFAULT),
       humiditySetpoint(HUMIDITY_SETPOINT_DEFAULT), mode(MODE_AUTO),
-      pidKp(PID_KP), pidKi(PID_KI), pidKd(PID_KD), pidIntegral(0.0f),
-      pidLastError(0.0f), pidLastTime(0), manualHeater(false),
+      pidKp(PID_KP), pidKi(PID_KI), pidKd(PID_KD), pidLastError(0.0f),
+      pidLastTime(0), manualHeater(false),
       manualHumidifier(false), autotuneOverride(false),
       autotuneHeaterState(false), lastControlUpdate(0), programActive(false),
       programName(""), programStartTime(0), programDurationSec(0),
@@ -24,6 +24,8 @@ void ControlLogic::begin() {
   // Load PID parameters with CRC32 validation
   loadPIDParametersFromFlash();
 
+  _thermal.begin(makeThermalConfig(pidKp, pidKi, pidKd));
+  _thermal.setpoint(tempSetpoint);
   pidLastTime = millis();
 
   // Load saved program if exists
@@ -54,8 +56,9 @@ bool ControlLogic::setTemperatureSetpoint(float temp) {
   }
   DEBUG_PRINTF("Temperature setpoint: %.1f°C\n", tempSetpoint);
 
-  // Reset PID integral when setpoint changes
-  pidIntegral = 0.0f;
+  // setpoint() zeroes the integral: a step of several degrees is a new goal,
+  // not an error to remember.
+  _thermal.setpoint(tempSetpoint);
   return true;
 }
 
@@ -93,10 +96,8 @@ bool ControlLogic::setMode(ControlMode newMode) {
     DEBUG_PRINTF("Control mode: %s\n", mode == MODE_AUTO ? "AUTO" : "MANUAL");
 
     // Reset PID when switching to auto
-    if (mode == MODE_AUTO) {
-      pidIntegral = 0.0f;
-      pidLastError = 0.0f;
-    }
+    if (mode == MODE_AUTO)
+      _thermal.setpoint(tempSetpoint);
   }
   return true;
 }
@@ -162,53 +163,56 @@ void ControlLogic::update(float currentTemp, float currentHumidity,
   }
 }
 
+LoopConfig ControlLogic::makeThermalConfig(float kp, float ki, float kd) {
+  LoopConfig c;
+  c.kp = kp;
+  c.ki = ki;
+  c.kd = kd;
+  // The band `output > 0` never had: inside it the demand is met, so the SSR
+  // rests instead of switching on float noise either side of the setpoint.
+  c.deadband = TEMP_HYSTERESIS;
+  c.outMin = PID_OUTPUT_MIN;
+  c.outMax = PID_OUTPUT_MAX;
+  // Slow window on purpose: the chamber's time constant is minutes, and a 2 min
+  // duty window with a 10 s minimum pulse keeps the SSR from short-cycling.
+  c.windowMs = TEMP_PWM_WINDOW_MS;
+  c.minOnMs = TEMP_MIN_ON_MS;
+  c.minOffMs = TEMP_MIN_OFF_MS;
+  c.medianTaps = 1;
+  c.inputMin = -40.0f;
+  c.inputMax = 125.0f;
+  c.gateIntegralAtSaturation = true;
+  c.useDerivative = true;
+  c.integralLimit = 50.0f;
+  return c;
+}
+
 bool ControlLogic::computeTemperatureControl(float current, float setpoint) {
   if (setpoint < 0.1f) {
+    if (_thermal.currentSetpoint() >= 0.1f)
+      _thermal.setpoint(0.0f);
     return false; // OFF
   }
 
-  // Calculate PID output
-  float output = computePID(current, setpoint);
+  if (fabsf(setpoint - _thermal.currentSetpoint()) > 0.001f)
+    _thermal.setpoint(setpoint);
 
-  // For simplicity with regular SSR, we treat PID output as a probability
-  // or simple threshold since we have a fast loop.
-  // Ideally this would be a slow PWM (e.g. 10s cycle).
-  return output > 0;
+  float duty = 0.0f;
+  _thermal.sample(current, millis(), duty);
+  bool on = false;
+  _thermal.outputs(on, millis());
+  return on;
 }
 
 float ControlLogic::computePID(float current, float setpoint) {
-  unsigned long now = millis();
-  float dt = (float)(now - pidLastTime) / 1000.0f; // dt in seconds
-
-  if (dt < 0.1f) {
-    return (pidKp * (setpoint - current)) +
-           (pidKi * pidIntegral); // Simplified if too fast
-  }
-
-  float error = setpoint - current;
-
-  // Proportional term
-  float P = pidKp * error;
-
-  // Integral term with anti-windup
-  pidIntegral += error * dt;
-  pidIntegral = constrain(pidIntegral, -50.0f, 50.0f);
-  float I = pidKi * pidIntegral;
-
-  // Derivative term
-  float derivative = (error - pidLastError) / dt;
-  float D = pidKd * derivative;
-
-  curP = P;
-  curI = I;
-  curD = D;
-  curOutput = curP + curI + curD;
-
-  // Update history
-  pidLastError = error;
-  pidLastTime = now;
-
-  return curOutput;
+  // Debug/autotune view of the demanded duty. It runs the same LoopController,
+  // so there is one law and one integral, not a second copy that can drift.
+  float duty = 0.0f;
+  if (setpoint >= 0.1f &&
+      fabsf(setpoint - _thermal.currentSetpoint()) > 0.001f)
+    _thermal.setpoint(setpoint);
+  _thermal.sample(current, millis(), duty);
+  return duty;
 }
 
 bool ControlLogic::computeHumidityControl(float current, float setpoint) {
@@ -359,8 +363,9 @@ bool ControlLogic::setPIDParameters(float kp, float ki, float kd,
   isPidDirty = true;
   lastPidUpdateMillis = millis();
 
-  // Reset integral when parameters change
-  pidIntegral = 0.0f;
+  // tune() drops the integral too: the accumulated error is no longer a
+  // meaningful contribution under different gains.
+  _thermal.tune(kp, ki, kd);
 
   DEBUG_PRINTF(
       "[PID] Updated (RAM): Kp=%.2f, Ki=%.2f, Kd=%.2f (ver=%llu, fw_seq=%u)\n",
@@ -409,6 +414,13 @@ bool ControlLogic::startHumidityAutotune() {  // always false, see below
 }
 
 void ControlLogic::abortHumidityAutotune() { humidityControl->abortAutotune(); }
+
+void ControlLogic::resetControlState() {
+  _thermal.resetState();
+  _thermal.setpoint(tempSetpoint);
+  if (humidityControl)
+    humidityControl->resetControlState();
+}
 
 bool ControlLogic::isHumidityAutotuneRunning() {
   return humidityControl->isAutotuneRunning();

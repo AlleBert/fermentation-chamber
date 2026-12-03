@@ -7,6 +7,66 @@
 #include "Config.h"
 #include <Arduino.h>
 
+// ON time accumulated over a sliding window, in a fixed number of buckets.
+//
+// "Time since the last rising edge" stopped being a meaningful guard the moment
+// the actuators became duty-cycled: a piezo that pulses every 10 s resets its own
+// 30 minute watchdog on every falling edge, so a stuck-at-90 % duty could run for
+// hours without latching. This measures the fraction of the window during which
+// the actuator was actually on.
+//
+// Bounded memory: RUNTIME_GUARD_BUCKETS unsigned longs per actuator.
+class RuntimeAccumulator {
+public:
+  static const unsigned char kBuckets = RUNTIME_GUARD_BUCKETS;
+
+  void begin(unsigned long windowMs) {
+    for (unsigned char i = 0; i < kBuckets; i++)
+      _bucket[i] = 0;
+    // kBuckets - 1, not kBuckets: the oldest bucket is zeroed at the boundary
+    // that ends its span, so with `windowMs / kBuckets` the measured window came
+    // out one bucket short (3150 s instead of 3600 s on the heater).
+    _bucketLenMs = windowMs / (kBuckets - 1);
+    if (_bucketLenMs == 0)
+      _bucketLenMs = 1;
+    _bucketStart = 0;
+    _started = false;
+  }
+
+  // Rolls the window forward. Call every tick with the current clock.
+  void advance(unsigned long nowMs) {
+    if (!_started) {
+      _started = true;
+      _bucketStart = nowMs;
+      return;
+    }
+    while ((uint32_t)(nowMs - _bucketStart) >= _bucketLenMs) {
+      // The head bucket covers [bucketStart, bucketStart+bucketLen); by the time
+      // it comes round again it is outside the window.
+      _head = (unsigned char)((_head + 1) % kBuckets);
+      _bucket[_head] = 0;
+      _bucketStart += _bucketLenMs;
+    }
+  }
+
+  void addOn(unsigned long ms) { _bucket[_head] += ms; }
+
+  // ON time inside the last `windowMs`.
+  unsigned long total() const {
+    unsigned long sum = 0;
+    for (unsigned char i = 0; i < kBuckets; i++)
+      sum += _bucket[i];
+    return sum;
+  }
+
+private:
+  unsigned long _bucket[kBuckets] = {0};
+  unsigned long _bucketLenMs = 1;
+  unsigned long _bucketStart = 0;
+  unsigned char _head = 0;
+  bool _started = false;
+};
+
 class SafetyManager {
 public:
   SafetyManager();
@@ -33,6 +93,9 @@ public:
   void updateHeaterRuntime(bool heaterState);
   bool isHeaterRuntimeExceeded();
   bool isHumidifierRuntimeExceeded();
+  // ON time actually accumulated inside each actuator's observation window.
+  unsigned long heaterWindowOnTime() const { return _heaterAccum.total(); }
+  unsigned long humidifierWindowOnTime() const { return _humidifierAccum.total(); }
   unsigned long getHeaterOnTime() { return heaterOnTime; }
   unsigned long getHumidifierOnTime() { return humidifierOnTime; }
   void resetHeaterRuntime() {
@@ -91,8 +154,13 @@ private:
   // latch emergency at SENSOR_ERROR_THRESHOLD.
   uint8_t consecutiveSensorFaults = 0;
 
-  // Heater runtime tracking. `heaterActive` replaces the old `startTime > 0`
-  // sentinel; `heaterStartTime` is valid iff heaterActive.
+  // Duty-cycle accounting over each actuator's own window, which is what the
+  // guard measures now: `heaterActive` replaces the old `startTime > 0`
+  // sentinel and `heaterStartTime` is the start of the current ON pulse.
+  RuntimeAccumulator _heaterAccum;
+  RuntimeAccumulator _humidifierAccum;
+  unsigned long _lastRuntimeTickMs = 0;
+  bool _runtimeTickStarted = false;
   unsigned long heaterOnTime;
   unsigned long heaterStartTime;
   bool heaterActive = false;

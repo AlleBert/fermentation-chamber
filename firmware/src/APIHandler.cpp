@@ -707,6 +707,9 @@ bool APIHandler::handleResetSafety(String &responseMsg) {
     responseMsg = "Nessuna emergenza attiva";
     return true;
   }
+  // Same rule as the panel gesture: drop the wound-up integrators before
+  // control resumes, and require the operator to re-issue the command.
+  control->resetControlState();
   safety->resetEmergency();
   responseMsg = "Emergenza azzerata";
   triggerSync();

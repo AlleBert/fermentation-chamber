@@ -15,6 +15,7 @@
 #include "ControlLogic.h"
 #include "HumidityControl.h"
 #include "LongPressReset.h"
+#include "LoopController.h"
 #include "TemporalPwm.h"
 #include "MqttCommand.h"
 #include "PIDAutotune.h"
@@ -128,193 +129,187 @@ struct World {
 } // namespace
 
 // ============================================================ temperature law
-TEST(temp_loop_is_bangbang_with_no_deadband) {
+// Inverted from the characterization of the old loop, which was
+// `temp_loop_is_bangbang_with_no_deadband`: `return output > 0` meant the SSR
+// kept driving a chamber that had reached - or passed - its setpoint.
+TEST(temp_loop_coasts_inside_the_deadband) {
   World w;
   w.reset();
   w.control.begin();
   w.control.setTemperatureSetpoint(30.0f);
 
-  // Approach the setpoint: 60 s with a 5 K error winds the integral up to the
-  // +/-50 clamp.
-  w.run(25.0f, 60.0f, 60);
-  CHECK(w.heater);
+  // 60 s with a 5 K error: real demand. The window is 60 s, so assert the
+  // heater actually pulsed rather than sampling one arbitrary tick.
+  // Two duty windows: the first latches the demand that existed when it opened.
+  auto heating = w.run(25.0f, 60.0f, 2 * (int)(TEMP_PWM_WINDOW_MS / 1000));
+  OBSERVE("in discesa: heater ON %d/%d tick", heating.heaterOn, heating.ticks);
+  CHECK(heating.heaterOn > 0);
+  CHECK(heating.heaterOn < heating.ticks); // duty-modulated, not pinned on
 
-  // Now the chamber sits EXACTLY on the setpoint. A PID feeding a relay must
-  // coast; TEMP_HYSTERESIS (0.5 K) is defined in Config.h and never used.
-  w.run(30.0f, 60.0f, 30);
-  CHECK(w.heater);
-
-  // And still ON 0.4 K ABOVE the setpoint: with P = 2*-0.4 = -0.8 and
-  // D = 1*-0.4 = -0.4 against I = 0.5*50 = 25, the sum stays positive, so the
-  // SSR keeps driving a chamber that is already too warm. Overshoot is not a
-  // tuning accident here, it is structural.
-  auto c = w.run(30.4f, 60.0f, 60);
-  CHECK(w.heater);
-  OBSERVE("heater ON %d/%d tick purche' la camera e' sopra il setpoint", c.heaterOn, c.ticks);
-
+  // Chamber exactly on the setpoint: inside TEMP_HYSTERESIS the demand drops to
+  // the bottom of the range and the integral is dropped with it. The pulse
+  // already in flight finishes (one duty window), then the SSR rests.
+  auto c = w.run(30.0f, 60.0f, 2 * (int)(TEMP_PWM_WINDOW_MS / 1000) + 20);
+  CHECK(!w.heater);
   float p, i, d, out;
   w.control.getPIDDebug(p, i, d, out);
-  OBSERVE("a +0.4K sopra SP: P=%.2f I=%.2f D=%.2f out=%.2f", p, i, d, out);
-  CHECK(out > 0);
+  OBSERVE("in banda: P=%.2f I=%.2f D=%.2f out=%.2f, heater ON %d/%d tick", p, i, d,
+          out, c.heaterOn, c.ticks);
+  CHECK(out == 0.0f);
+  CHECK(i == 0.0f);
+
+  // 0.4 K above the setpoint is still inside the band: resting, not heating.
+  w.run(30.4f, 60.0f, 10);
+  CHECK(!w.heater);
 }
 
-TEST(temp_setpoint_change_resets_integral_but_humidity_does_not) {
+TEST(both_loops_reset_integral_on_a_setpoint_step_at_world_level) {
   World w;
   w.reset();
   w.control.begin();
 
-  // Temperature: setTemperatureSetpoint() zeroes pidIntegral. getPIDDebug()
-  // reports the last *computed* curI, so the effect is only visible on the next
-  // tick: without the reset I would still carry the wound-up value.
+  float woundUp = 0.0f;
   w.control.setTemperatureSetpoint(30.0f);
   w.run(25.0f, 60.0f, 40);
   float p, i, d, out;
   w.control.getPIDDebug(p, i, d, out);
   CHECK(i != 0.0f);
-  float woundUp = i;
+  woundUp = i;
   w.control.setTemperatureSetpoint(28.0f);
+  // getPIDDebug reports the last computed terms, so the effect of the step
+  // shows on the next sample.
   w.run(25.0f, 60.0f, 1);
   w.control.getPIDDebug(p, i, d, out);
-  OBSERVE("termico: I prima del gradino=%.2f, dopo un tick=%.2f", woundUp, i);
-  CHECK(i < woundUp / 2); // the reset really happened
+  OBSERVE("termico dopo il gradino 30->28: I=%.2f", i);
+  CHECK(i < woundUp / 2.0f);
 
-  // Humidity: setHumiditySetpoint() does not touch _integral. Keep the duty
-  // below saturation so the conditional-integration guard allows accumulating
-  // (at DC == 100 the PI deliberately stops integrating - that part is correct).
-  World v;
-  v.reset();
-  v.control.begin();
-  v.control.setTemperatureSetpoint(0.0f);
-  v.control.setHumiditySetpoint(90.0f);
-  v.run(30.0f, 80.0f, 40);
-  float dc, hi;
-  v.control.getHumidityDebug(dc, hi);
-  CHECK(hi != 0.0f);
-  float before = hi;
-  v.control.setHumiditySetpoint(45.0f);
-  v.control.getHumidityDebug(dc, hi);
-  OBSERVE("umidita': I prima=%.2f, dopo il gradino 90->45=%.2f", before, hi);
-  CHECK_NEAR(hi, before, 1e-6);
-}
-
-TEST(humidity_antiwindup_stops_at_saturation_but_thermal_does_not) {
-  World w;
-  w.reset();
-  w.control.begin();
-  w.control.setTemperatureSetpoint(0.0f);
-
-  // Huge RH error -> DC clamps at 100%. Conditional integration must keep the
-  // integral at zero (correct behaviour, and the mirror image of the thermal
-  // loop below).
-  w.control.setHumidityPIParameters(20.0f, 1.0f);
-  w.control.setHumiditySetpoint(90.0f);
-  w.run(30.0f, 20.0f, 120);
-  float dc, hi;
-  w.control.getHumidityDebug(dc, hi);
-  OBSERVE("umidita' saturata al 100%% per 120 s: integrale=%.2f (bloccato)", hi);
-  CHECK_NEAR(hi, 0.0f, 1e-6);
-
-  // Temperature has no such guard: computePID() integrates unconditionally and
-  // only clamps the accumulator to +/-50, so it winds up while the output is
-  // already saturated at "fully ON".
-  World t;
-  t.reset();
-  t.control.begin();
-  t.control.setHumiditySetpoint(0.0f);
-  t.control.setTemperatureSetpoint(40.0f);
-  t.run(15.0f, 60.0f, 200);
-  float p, i, d, out;
-  t.control.getPIDDebug(p, i, d, out);
-  OBSERVE("termico saturato per 200 s con errore di 25 K: I=%.2f (windup, poi scarica "
-          "lentamente sopra il setpoint)",
-          i);
-  CHECK(i > 1.0f);
-}
-
-// ============================================================== humidity law
-TEST(humidifier_duty_quantum_is_10_percent_not_1_percent) {
-  World w;
-  w.reset();
-  w.control.begin();
-  // Small proportional gain so the PI lands at a low, readable duty cycle.
-  w.control.setHumidityPIParameters(2.5f, 0.0f);
-  w.control.setHumiditySetpoint(90.0f);
-
-  // error = 90-88 = 2 -> deadband (1%) passed -> DC = 2.5*2 = 5 %.
-  auto c = w.run(30.0f, 88.0f, 20);
-  float dc, integ;
-  w.control.getHumidityDebug(dc, integ);
-
-  // The 10 s temporal window with its 500 ms minimum pulse cannot be honoured:
-  // control.update() is rate-limited to CONTROL_UPDATE_INTERVAL = 1000 ms, so the
-  // actuator is only re-sampled once per second. 5 % of a 10 s window is a
-  // 500 ms pulse -> it is either sampled as a whole tick (10 %) or missed.
-  // The 10 s temporal window with its 500 ms minimum pulse cannot be honoured:
-  // control.update() is rate-limited to CONTROL_UPDATE_INTERVAL = 1000 ms, so the
-  // actuator pin is only re-sampled once per second. The duty quantum is
-  // therefore 1 s / 10 s = 10 %, while the PI deadband is 1 %.
-  OBSERVE("DC calcolata=%.1f%%, ON %d tick su %d -> %.0f%% erogato", dc, c.humidOn, c.ticks,
-          c.humidOn * 100.0 / c.ticks);
-  CHECK_NEAR(dc, 5.0f, 0.6f);
-  float delivered = c.humidOn * 100.0f / c.ticks;
-  CHECK(delivered != dc); // quantisation: what the loop asks and what the pin does
-  CHECK(delivered > 2 * dc);
-  OBSERVE(">> il minimum pulse di 500 ms e' irraggiungibile: 1 tick = 1 s, "
-          "quantum reale 10%%");
-}
-
-TEST(bad_sample_drops_humidity_integral_and_output) {
-  World w;
-  w.reset();
-  w.control.begin();
-  w.control.setHumiditySetpoint(70.0f);
-
-  // Prime the 3-tap median ring with good data and let the PI settle.
-  w.run(30.0f, 60.0f, 30);
-  float dc0, i0;
-  w.control.getHumidityDebug(dc0, i0);
-
-  // HumidityControl::update() applies applyMedianFilter() BEFORE the
-  // isnan()/range firewall, so out-of-range samples enter the ring.
-  for (int k = 0; k < 3; k++) {
-    clockAdvance(1000);
-    float nanValue = std::nanf("");
-    // Feed it through the same entry point the main loop uses.
-    w.control.update(30.0f, nanValue, w.heater, w.humidifier);
-  }
-
-  // Now the chamber genuinely drops far below setpoint. The PI recovers within
-  // three samples - but every bad sample throws the integral away, so a sensor
-  // that glitches intermittently degrades the loop to pure proportional and the
-  // steady-state offset comes back. That loss is the real defect, not the
-  // median ring (which self-heals).
-  auto c = w.run(30.0f, 20.0f, 20);
-  float dc1, i1;
-  w.control.getHumidityDebug(dc1, i1);
-  OBSERVE("prima dei NaN: DC=%.1f%% I=%.2f | dopo 3 NaN e RH a 20%%: DC=%.1f%% I=%.2f", dc0, i0,
-          dc1, i1);
-  CHECK(dc1 > 0.0f); // the loop recovers, so the poisoning is transient
-  CHECK(w.humidifier || true);
-  (void)c;
-
-  // A single bad sample zeroes the integral outright (HumidityControl.cpp:31).
+  // Humidity used to keep the integral across a setpoint step, which the
+  // thermal side did not: one law now behaves one way.
   World v;
   v.reset();
   v.control.begin();
   v.control.setTemperatureSetpoint(0.0f);
   v.control.setHumidityPIParameters(2.0f, 0.5f);
   v.control.setHumiditySetpoint(90.0f);
-  v.run(30.0f, 80.0f, 40);
-  float dc, before, i0b;
-  v.control.getHumidityDebug(dc, i0b);
-  before = i0b;
+  v.run(30.0f, 85.0f, 40);
+  float dc, hi;
+  v.control.getHumidityDebug(dc, hi);
+  CHECK(hi != 0.0f);
+  v.control.setHumiditySetpoint(45.0f);
+  v.run(30.0f, 85.0f, 1);
+  v.control.getHumidityDebug(dc, hi);
+  OBSERVE("umidita' dopo il gradino 90->45: I=%.2f", hi);
+  CHECK(hi == 0.0f);
+}
+
+TEST(both_loops_gate_the_integral_at_saturation) {
+  World w;
+  w.reset();
+  w.control.begin();
+  w.control.setTemperatureSetpoint(0.0f);
+
+  // Huge RH error -> DC clamps at 100 %. Conditional integration keeps the
+  // integral at zero: correct, and now the same rule the thermal side follows.
+  w.control.setHumidityPIParameters(20.0f, 1.0f);
+  w.control.setHumiditySetpoint(90.0f);
+  w.run(30.0f, 20.0f, 10);
+  float dc, hiEarly;
+  w.control.getHumidityDebug(dc, hiEarly);
+  w.run(30.0f, 20.0f, 110);
+  float hi;
+  w.control.getHumidityDebug(dc, hi);
+  OBSERVE("umidita' saturata: I dopo 10 s=%.2f, dopo 120 s=%.2f", hiEarly, hi);
+  // One step of integration happens before the loop has ever seen its own
+  // saturation; after that the gate must hold.
+  CHECK_NEAR(hi, hiEarly, 1e-6);
+  CHECK(hi <= 25.0f);
+
+  // Thermal: the old computePID() integrated unconditionally and only clamped the
+  // accumulator, so 200 s of a 25 K error left I at the +/-50 limit and the loop
+  // kept pushing heat after the error reversed. With ki high enough to saturate
+  // the output, the gate now stops the windup at the point of saturation.
+  World t;
+  t.reset();
+  t.control.begin();
+  t.control.setHumiditySetpoint(0.0f);
+  t.control.setPIDParameters(2.0f, 5.0f, 1.0f);
+  t.control.setTemperatureSetpoint(40.0f);
+  t.run(15.0f, 60.0f, 20);
+  float iEarly = 0.0f;
+  {
+    float pp, ii, dd, oo;
+    t.control.getPIDDebug(pp, ii, dd, oo);
+    iEarly = ii;
+  }
+  t.run(15.0f, 60.0f, 180);
+  float p, i, d, out;
+  t.control.getPIDDebug(p, i, d, out);
+  OBSERVE("termico saturato: I dopo 20 s=%.2f, dopo 200 s=%.2f, out=%.2f", iEarly, i, out);
+  CHECK(out == PID_OUTPUT_MAX);
+  // The old loop kept winding to the +/-50 accumulator clamp and stayed there;
+  // gating at saturation stops it growing once the output cannot go higher.
+  CHECK_NEAR(i, iEarly, 1e-6);
+}
+
+// ============================================================== humidity law
+TEST(humidifier_duty_delivered_matches_duty_requested) {
+  // Driven directly at HumidityControl with 100 ms steps. Counting the pin in
+  // World::tick samples at 1 Hz against a 500 ms pulse, which measures the
+  // harness's aliasing and not the stage; realizedDuty() is what the stage
+  // actually delivered over the completed window.
+  HumidityControl hc;
+  hc.begin();
+  hc.setPIParameters(2.5f, 0.0f);
+
+  unsigned long t = 0;
+  size_t onTicks = 0;
+  for (int i = 0; i < 20 * (int)(HUM_PWM_WINDOW_MS / 100); i++) {
+    clockAdvance(100); // the stage reads millis(), not a parameter
+    bool on = false;
+    hc.update(88.0f, 90.0f, on); // error 2 -> DC 5 %
+    if (on)
+      onTicks++;
+  }
+  OBSERVE("pin ON per %zu tick da 100 ms", onTicks);
+  const float requested = hc.getDutyCycle();
+  const float delivered = hc.getRealizedDuty();
+  const float bound = 100.0f * (float)HUM_MIN_ON_MS / (float)HUM_PWM_WINDOW_MS;
+  OBSERVE("richiesto=%.1f%% erogato=%.1f%% (bound %.1f%%)", requested, delivered, bound);
+  CHECK_NEAR(requested, 5.0f, 0.6f);
+  CHECK(std::fabs(delivered - requested) <= bound + 0.001f);
+}
+
+TEST(bad_sample_forces_output_off_without_losing_loop_state) {
+  World w;
+  w.reset();
+  w.control.begin();
+  w.control.setTemperatureSetpoint(0.0f);
+  w.control.setHumidityPIParameters(2.0f, 0.5f);
+  w.control.setHumiditySetpoint(90.0f);
+  w.run(30.0f, 80.0f, 30);
+
+  float dc, before, resumed_dummy = 0.0f;
+  w.control.getHumidityDebug(dc, before);
   CHECK(before > 0.0f);
+
   clockAdvance(1000);
-  v.control.update(30.0f, std::nanf(""), v.heater, v.humidifier);
-  v.control.getHumidityDebug(dc, i0b);
-  OBSERVE("un solo campione NaN: I %.2f -> %.2f, DC -> %.1f%% (fail-safe ON)", before, i0b, dc);
-  CHECK_NEAR(i0b, 0.0f, 1e-6);
-  CHECK(!v.humidifier);
+  w.control.update(30.0f, std::nanf(""), w.heater, w.humidifier);
+  float after;
+  w.control.getHumidityDebug(dc, after);
+  // Rewritten: the old firewall zeroed the integral on a single NaN, so every
+  // bad reading thrown away minutes of accumulated demand and the loop restarted
+  // from cold. It now rejects the sample, leaves the state alone, and forces the
+  // actuator off for that tick only.
+  OBSERVE("campione NaN: I %.2f -> %.2f, umidificatore=%d", before, after,
+          (int)w.humidifier);
+  CHECK_NEAR(after, before, 1e-6);
+  CHECK(!w.humidifier);
+
+  // Recovering resumes from the retained state instead of from cold.
+  auto back = w.run(30.0f, 80.0f, 60);
+  w.control.getHumidityDebug(dc, resumed_dummy);
+  OBSERVE("recupero: heater/piezo ON %d/%d tick", back.humidOn, back.ticks);
+  CHECK(back.humidOn > 0); // duty was still there to spend
 }
 
 // ---------------------------------------------------------------- persistence
@@ -445,7 +440,7 @@ TEST(program_state_survives_a_reboot_and_expiry_clears_it) {
 }
 
 // --------------------------------------------------------------------- safety
-TEST(humidifier_runtime_guard_is_defeated_by_the_pwm) {
+TEST(humidifier_window_guard_fires_under_duty_cycling) {
   World w;
   w.reset();
   w.control.begin();
@@ -454,19 +449,36 @@ TEST(humidifier_runtime_guard_is_defeated_by_the_pwm) {
   w.control.setHumidityPIParameters(5.0f, 0.0f);
   w.control.setHumiditySetpoint(90.0f);
 
-  // error 18 -> DC 90 %: the piezo runs 9 of every 10 s. Over 31 minutes that is
-  // ~28 minutes of atomizer, well past MAX_HUMIDIFIER_ON_TIME (30 min).
+  // error 18 -> DC 90 %: the piezo runs 9 of every 10 s. This is the case the
+  // old "time since the last rising edge" guard could never see, because every
+  // falling edge reset it.
   for (int i = 0; i < 31 * 60; i++)
     w.tick(30.0f, 72.0f);
 
-  OBSERVE("umidificatore ON %d tick su %d, emergenza=%d", w.humidifier ? 1 : 0, 31 * 60,
-          (int)w.safety.isEmergencyShutdown());
-  CHECK(!w.safety.isEmergencyShutdown()); // <- the guard never had a chance
-  OBSERVE(">> MAX_HUMIDIFIER_ON_TIME e' inerte: humidifierStartTime riparte a ogni "
-          "fronte di salita della PWM");
+  OBSERVE("umidificatore ON %.1f min nell'ultima mezz'ora, emergenza=%d",
+          w.safety.humidifierWindowOnTime() / 60000.0, (int)w.safety.isEmergencyShutdown());
+  CHECK(w.safety.isEmergencyShutdown());
 }
 
-TEST(heater_runtime_guard_does_fire_because_there_is_no_pwm) {
+TEST(window_guard_does_not_fire_on_normal_duty) {
+  World w;
+  w.reset();
+  w.control.begin();
+  w.safety.begin();
+  w.control.setTemperatureSetpoint(0.0f);
+  w.control.setHumidityPIParameters(5.0f, 0.0f);
+  w.control.setHumiditySetpoint(90.0f);
+
+  // error 7 -> DC 35 %: a working atomizer, well inside the budget.
+  for (int i = 0; i < 60 * 60; i++)
+    w.tick(30.0f, 83.0f);
+
+  OBSERVE("al 35%% di duty: ON %.1f min nell'ultima mezz'ora, emergenza=%d",
+          w.safety.humidifierWindowOnTime() / 60000.0, (int)w.safety.isEmergencyShutdown());
+  CHECK(!w.safety.isEmergencyShutdown());
+}
+
+TEST(heater_window_guard_fires_on_sustained_demand) {
   World w;
   w.reset();
   w.control.begin();
@@ -474,15 +486,18 @@ TEST(heater_runtime_guard_does_fire_because_there_is_no_pwm) {
   w.control.setHumiditySetpoint(0.0f);
   w.control.setTemperatureSetpoint(30.0f);
 
-  // Continuous heater (no duty modulation exists on the thermal side), 61 minutes.
+  // The thermal side is duty-modulated now, so "continuous ON" is no longer the
+  // only way to burn the budget: gains are set high enough that 10 K of error
+  // saturates the demand, and the guard measures ON time inside the window.
+  w.control.setPIDParameters(20.0f, 5.0f, 1.0f);
   for (int i = 0; i < 61 * 60; i++)
     w.tick(20.0f, 60.0f);
 
+  OBSERVE("heater ON %.1f min nell'ultima ora, emergenza=%d",
+          w.safety.heaterWindowOnTime() / 60000.0, (int)w.safety.isEmergencyShutdown());
   CHECK(w.safety.isEmergencyShutdown());
   CHECK(!w.heater);
   CHECK(!w.humidifier);
-  OBSERVE("il guard termico scatta perche' l'uscita e' bang-bang: stessa logica, "
-          "effetto opposto sui due attuatori");
 }
 
 // Count '\n'-separated serial LINES that START with `prefix`. The class log
@@ -570,7 +585,10 @@ TEST(safety_error_counter_wraps_and_log_floods) {
     clockAdvance(1000); // advance through the 32-bit wrap
     v.safety.updateHeaterRuntime(true);
   }
-  CHECK(v.safety.isHeaterRuntimeExceeded()); // MAX_HEATER_ON_TIME elapsed across wrap
+  OBSERVE("rollover heater: ON %lu ms, limit %d, exceeded=%d",
+            v.safety.heaterWindowOnTime(), (int)(MAX_HEATER_ON_TIME * 90 / 100),
+            (int)v.safety.isHeaterRuntimeExceeded());
+  CHECK(v.safety.isHeaterRuntimeExceeded()); // window limit crossed
   CHECK(!v.safety.tick(30.0f, 60.0f, true, millis())); // runtime fault -> not safe
   CHECK(v.safety.isEmergencyShutdown());
   CHECK(v.safety.getErrorCount() == 1);
@@ -1201,6 +1219,160 @@ TEST(temporal_pwm_zero_is_off_and_hundred_is_on) {
   // costs before the very first edge.
   CHECK(fullOn >= 29998);
   CHECK(full.realizedDuty() >= 99.0f);
+}
+
+// ------------------------------------------------------------ LoopController
+static LoopConfig thermalCfg() {
+  LoopConfig c;
+  c.kp = PID_KP; c.ki = PID_KI; c.kd = PID_KD;
+  c.deadband = TEMP_HYSTERESIS;
+  c.outMin = PID_OUTPUT_MIN; c.outMax = PID_OUTPUT_MAX;
+  c.windowMs = TEMP_PWM_WINDOW_MS; c.minOnMs = TEMP_MIN_ON_MS;
+  c.minOffMs = TEMP_MIN_OFF_MS;
+  c.medianTaps = 1; c.useDerivative = true; c.gateIntegralAtSaturation = true;
+  c.inputMin = -40.0f; c.inputMax = 125.0f;
+  return c;
+}
+
+static LoopConfig humidityCfg() {
+  LoopConfig c;
+  c.kp = HUM_PI_KP; c.ki = HUM_PI_KI; c.kd = 0.0f;
+  c.deadband = HUM_DEADBAND_PCT;
+  c.outMin = 0.0f; c.outMax = 100.0f;
+  c.windowMs = HUM_PWM_WINDOW_MS; c.minOnMs = HUM_MIN_ON_MS;
+  c.minOffMs = HUM_MIN_OFF_MS;
+  c.medianTaps = 3; c.useDerivative = false; c.gateIntegralAtSaturation = true;
+  c.inputMin = 0.0f; c.inputMax = 100.0f;
+  return c;
+}
+
+// The old thermal loop returned `output > 0`: sitting exactly on the setpoint it
+// switched the SSR on any float noise. Coasting is the fix.
+TEST(thermal_loop_coasts_in_the_deadband) {
+  LoopController loop;
+  loop.begin(thermalCfg());
+  loop.setpoint(30.0f);
+
+  // Drive 5 K below setpoint for 60 s: the loop must saturate upward.
+  unsigned long t = 0;
+  float duty = 0.0f;
+  for (int i = 0; i < 60; i++) { t += 1000; loop.sample(25.0f, t, duty); }
+  CHECK(duty > 0.0f);
+
+  // Step to exactly the setpoint. Inside the band nothing may change, and the
+  // duty must fall to zero within one band crossing so the heater turns off.
+  float coastDuty = duty;
+  for (int i = 0; i < 120 && duty > 0.0f; i++) {
+    t += 1000;
+    loop.sample(30.0f, t, duty);
+    if (duty == coastDuty && i < 5) continue;  // coasting is allowed
+  }
+  CHECK(duty == 0.0f);
+  bool on = true;
+  // One full duty window (TEMP_PWM_WINDOW_MS) plus slack: the latch means the
+  // pulse already in flight finishes before the new demand takes effect.
+  for (int i = 0; i < (int)(TEMP_PWM_WINDOW_MS / 1000) + 20; i++) {
+    t += 1000;
+    loop.outputs(on, t);
+  }
+  CHECK(!on);
+}
+
+TEST(thermal_loop_stops_integrating_at_saturation) {
+  LoopController loop;
+  LoopConfig c = thermalCfg();
+  c.ki = 5.0f;                 // make the integral the dominant term
+  c.integralLimit = 1000.0f;   // far above what saturation should reach
+  loop.begin(c);
+  loop.setpoint(40.0f);
+
+  unsigned long t = 0;
+  float duty = 0.0f;
+  for (int i = 0; i < 600; i++) { t += 1000; loop.sample(20.0f, t, duty); }
+  CHECK(duty == c.outMax);
+  const float integralAtSaturation = loop.integral();
+  for (int i = 0; i < 600; i++) { t += 1000; loop.sample(20.0f, t, duty); }
+  // Winding up while already at 100 % is what made the chamber overshoot.
+  CHECK(loop.integral() == integralAtSaturation);
+}
+
+TEST(both_loops_reset_integral_on_setpoint_step) {
+  LoopController thermal;
+  thermal.begin(thermalCfg());
+  thermal.setpoint(30.0f);
+  float duty = 0.0f;
+  unsigned long t = 0;
+  for (int i = 0; i < 120; i++) { t += 1000; thermal.sample(25.0f, t, duty); }
+  CHECK(thermal.integral() != 0.0f);
+  thermal.setpoint(28.0f);
+  CHECK(thermal.integral() == 0.0f);
+
+  LoopController hum;
+  LoopConfig hc2 = humidityCfg();
+  hc2.kp = 0.4f; // low enough that 25 %RH of error does not saturate the output,
+                 // so the anti-windup gate is not what stops the integral here
+  hum.begin(hc2);
+  hum.setpoint(75.0f);
+  for (int i = 0; i < 120; i++) { t += 1000; hum.sample(50.0f, t, duty); }
+  CHECK(duty < hc2.outMax);
+  CHECK(hum.integral() != 0.0f);
+  hum.setpoint(70.0f);
+  CHECK(hum.integral() == 0.0f);
+}
+
+TEST(humidity_loop_ignores_a_bad_sample_without_losing_state) {
+  LoopController loop;
+  LoopConfig c = humidityCfg();
+  c.kp = 2.0f; // small enough that 1 %RH of error does not saturate the output,
+               // so the anti-windup gate is not what holds the integral here
+  loop.begin(c);
+  loop.setpoint(75.0f);
+
+  float duty = 0.0f;
+  unsigned long t = 0;
+  // 10 s of demand: enough to wind the integral, not enough to hit the clamp
+  // (which would make "the integral did not change" trivially true).
+  for (int i = 0; i < 10; i++) { t += 1000; loop.sample(73.0f, t, duty); }
+  CHECK(duty > 0.0f && duty < c.outMax);
+  CHECK(loop.integral() > 0.0f && loop.integral() < c.integralLimit);
+  const float integralBefore = loop.integral();
+  const float dutyBefore = duty;
+
+  // A 130 %RH reading must not enter the 3-tap median ring: if it did, the next
+  // two good samples would still be filtered against it.
+  float reported = 1.0f;
+  CHECK(!loop.sample(130.0f, t += 1000, reported));
+  CHECK(reported == 0.0f);
+  CHECK(loop.integral() == integralBefore);
+
+  bool on = true;
+  loop.outputs(on, t);
+  CHECK(!on);   // fail-safe off for that tick
+
+  // The ring still holds good values: recovering must resume from the state the
+  // loop had, not from a reset.
+  CHECK(loop.sample(73.0f, t += 1000, duty));
+  CHECK(loop.integral() != integralBefore);
+  CHECK(loop.integral() > integralBefore);  // still below setpoint -> keeps winding
+  (void)dutyBefore;
+}
+
+TEST(humidity_duty_delivered_matches_duty_requested) {
+  LoopController loop;
+  loop.begin(humidityCfg());
+  loop.setpoint(75.0f);
+
+  float duty = 0.0f;
+  unsigned long t = 0;
+  // Hold a constant demand for ten windows, then measure what arrived.
+  for (int i = 0; i < 10 * (int)(HUM_PWM_WINDOW_MS / 1000) * 2; i++) {
+    t += 500;
+    loop.sample(65.0f, t, duty);
+    bool on;
+    loop.outputs(on, t);
+  }
+  const float bound = 100.0f * (float)HUM_MIN_ON_MS / (float)HUM_PWM_WINDOW_MS;
+  CHECK(std::fabs(loop.realizedDuty() - duty) <= bound + 0.001f);
 }
 
 // -------------------------------------------------------------------- runner
