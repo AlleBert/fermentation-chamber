@@ -8,7 +8,8 @@
 
 | Severity | Concern | Evidence | Impact | Suggested action |
 |----------|---------|----------|--------|------------------|
-| ~~high~~ resolved | ~~Device HTTP API + `/api/ota` completely unauthenticated~~ — writes now require `X-Api-Token`; the `/api/ota` route and `ArduinoOTA` are deleted (USB-only until the signed updater lands) | `firmware/src/WebSrv.cpp`, `docs/DEPLOYMENT.md` | — | — |
+| ~~high~~ resolved | ~~Device HTTP API + `/api/ota` completely unauthenticated~~ — writes go through `X-Api-Token` when one is configured (an empty token still lets them
+ through until Task 2); the `/api/ota` route and `ArduinoOTA` are deleted (USB-only until the signed updater lands) | `firmware/src/WebSrv.cpp`, `docs/DEPLOYMENT.md` | — | — |
 | high | Real WiFi and MQTT credentials committed to git | `firmware/include/Config.h:12-47` | credentials already in history/PRs → must be treated as compromised | rotate + move to gitignored `secrets.h` (plan S1) |
 | high | Safety below `TEMP_SAFETY_MIN` (10 °C) blocks heating | `firmware/src/SafetyManager.cpp:68-73`, `Config.h:118` | a cold chamber can never heat up; core use case fails | warn instead of block; split error counters (plan F2) |
 | high | Watchdog cannot fire | `firmware/src/main.cpp:120` feeds it unconditionally; `SafetyManager.cpp:173-175` | no protection against a hung loop; false security claim in README | real `esp_task_wdt` (plan F1) |

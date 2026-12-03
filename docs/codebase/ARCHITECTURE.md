@@ -45,7 +45,7 @@ Evidence: `firmware/src/main.cpp:20-28`, `firmware/src/WebSrv.cpp`, `firmware/sr
 
 Write path (REST): handler → mutates Control/Hardware → `api.onSyncRequired()` callback (`main.cpp:95-105`) → MQTT publish + `webServer.broadcastUpdate()`.
 
-Evidence: `firmware/src/main.cpp:153-228`, `firmware/include/Config.h:127-129`.
+Evidence: `firmware/src/main.cpp:153-229`, `firmware/include/Config.h:127-129`.
 
 ### 4) Patterns and Conventions
 
@@ -61,7 +61,7 @@ Evidence: `firmware/src/main.cpp:153-228`, `firmware/include/Config.h:127-129`.
 | Documented intent | Actual code |
 |---|---|
 | README: "WebSocket-based live updates" | `useWebSocket` commented out (`webapp/src/App.tsx:10,34`); firmware WS frame shape mismatches the contract (`firmware/src/WebSrv.cpp:307-309` vs `shared/api-contract.json:122-159`) |
-| README: "watchdog timer" safety feature | `feedWatchdog()` called unconditionally per loop (`firmware/src/main.cpp:120`) → `isWatchdogExpired()` (`SafetyManager.cpp:173-175`) can never fire; no `esp_task_wdt` |
+| README: "watchdog timer" safety feature | **implemented**: real `esp_task_wdt_init/add` in `setup()` (`firmware/src/main.cpp:130-149`, `#if ENABLE_TASK_WATCHDOG`) and `esp_task_wdt_reset()` per loop (`main.cpp:155-157`). The old `feedWatchdog()`/`isWatchdogExpired()` pair no longer exists |
 | `platformio.ini:2`: "LVGL 9.x" | no LVGL dependency; display uses TFT_eSPI (`platformio.ini:48`) |
 | `docs/HARDWARE.md`, `docs/ARCHITECTURE.md`: SSR 25 / MOSFET 26 | `Config.h:59-60`: SSR **26** / MOSFET **25** |
 | README: "control from any device on your network" | UI requires an MQTT login before rendering (`webapp/src/App.tsx:152`) |

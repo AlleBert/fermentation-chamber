@@ -36,7 +36,7 @@ Evidence: `ls` of the repo root; scan "DIRECTORY TREE" in `/tmp/opencode/codebas
 
 | Layer | Entry point | Evidence |
 |-------|-------------|----------|
-| Firmware | `setup()` / `loop()` | `firmware/src/main.cpp:37,118` |
+| Firmware | `setup()` / `loop()` | `firmware/src/main.cpp:38,153` |
 | Firmware HTTP routes | `WebServerManager::begin()` | `firmware/src/WebSrv.cpp` (route table; unknown `/api/...` → JSON 404) |
 | UI (production) | `webapp/public/boot.js` reads `/.vite/manifest.json` | `webapp/public/boot.js` |
 | UI (dev) | `webapp/src/index.tsx` via the `devEntry` Vite plugin | `webapp/vite.config.ts` |
@@ -47,7 +47,7 @@ Evidence: `ls` of the repo root; scan "DIRECTORY TREE" in `/tmp/opencode/codebas
 
 | File | Responsibility | LOC |
 |---|---|---|
-| `firmware/src/main.cpp` | system wiring, loop, safety/control ordering, sync trigger | 195 |
+| `firmware/src/main.cpp` | system wiring, loop, safety/control ordering, sync trigger | 229 |
 | `firmware/src/APIHandler.cpp` | REST handlers and JSON shape | 638 |
 | `firmware/src/ControlLogic.cpp` | PID / ON-OFF control | 566 |
 | `firmware/src/PIDAutotune.cpp` | autotune state machine | 682 |
