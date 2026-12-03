@@ -17,6 +17,7 @@
 #include "MqttCommand.h"
 #include "PIDAutotune.h"
 #include "SafetyManager.h"
+#include "TelemetryGuard.h"
 #include "stub/Arduino.h"
 #include "stub/LittleFS.h"
 #include "stub/Preferences.h"
@@ -867,6 +868,21 @@ TEST(mqtt_pid_version_stays_exact_through_parse) {
   CHECK(deserializeJson(doc, payload) == DeserializationError::Ok);
   CHECK(readVersion(doc["ver"], version));
   CHECK(version == 1728000000000ULL);
+}
+
+// The /status MQTT topic is retained: one publish of a placeholder is served
+// to every future subscriber until something overwrites it. Before the first
+// successful read the cache holds 0.0, so "publish nothing" is the only safe
+// answer; 0 degrees is only publishable when the sensor really said 0.
+TEST(telemetry_is_published_only_when_the_sensor_is_healthy) {
+  CHECK(!telemetryIsPublishable(false, 0.0f, 0.0f));   // boot placeholder
+  CHECK(!telemetryIsPublishable(false, 25.0f, 60.0f)); // stale cache, no read
+  CHECK(telemetryIsPublishable(true, 25.0f, 60.0f));
+  CHECK(telemetryIsPublishable(true, 0.0f, 0.0f)); // a real 0 C reading
+  CHECK(!telemetryIsPublishable(true, NAN, 60.0f));
+  CHECK(!telemetryIsPublishable(true, 25.0f, NAN));
+  CHECK(!telemetryIsPublishable(true, INFINITY, 60.0f));
+  CHECK(!telemetryIsPublishable(true, 25.0f, -INFINITY));
 }
 
 // -------------------------------------------------------------------- runner

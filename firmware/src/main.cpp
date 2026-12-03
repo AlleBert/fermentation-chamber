@@ -10,6 +10,7 @@
 #include "MqttManager.h"
 #include "NetworkManager.h"
 #include "PIDAutotune.h"
+#include "TelemetryGuard.h"
 #include "SafetyManager.h"
 #include "WebSrv.h"
 #include <Arduino.h>
@@ -108,11 +109,21 @@ void setup() {
   api.onSyncRequired([&]() {
     mqtt.publishPIDParameters();
     // Also trigger immediate status publish for setpoints, mode, etc.
-    float t, h;
-    hardware.readSensor(t, h);
-    mqtt.publishStatus(t, h, hardware.getHeaterState(),
-                       hardware.getHumidifierState(),
-                       control.getMode() == MODE_AUTO ? "auto" : "manual");
+    //
+    // Read the CACHE, never a fresh sample: readSensor() is rate-limited and
+    // would leave the locals untouched, which used to publish whatever was on
+    // the stack. The /status topic is retained, so one placeholder value would
+    // greet every later subscriber until the next publish.
+    const float t = hardware.getLastTemperature();
+    const float h = hardware.getLastHumidity();
+    if (telemetryIsPublishable(hardware.isSensorHealthy(), t, h)) {
+      mqtt.publishStatus(t, h, hardware.getHeaterState(),
+                         hardware.getHumidifierState(),
+                         control.getMode() == MODE_AUTO ? "auto" : "manual");
+    } else {
+      DEBUG_PRINTLN("[MAIN] Sync: no valid measurement yet, status not "
+                    "published");
+    }
     webServer.broadcastUpdate(t, h);
     DEBUG_PRINTLN("[MAIN] Real-time sync triggered by API change");
   });
@@ -221,9 +232,14 @@ void loop() {
   display.update();
 
   mqtt.update();
-  mqtt.publishStatus(currentTemperature, currentHumidity, heaterOutput,
-                     humidifierOutput,
-                     control.getMode() == MODE_AUTO ? "auto" : "manual");
+  // Skip until there is a real measurement: the topic is retained, so a 0.0
+  // placeholder published once would be served to every new subscriber.
+  if (telemetryIsPublishable(hardware.isSensorHealthy(), currentTemperature,
+                             currentHumidity)) {
+    mqtt.publishStatus(currentTemperature, currentHumidity, heaterOutput,
+                       humidifierOutput,
+                       control.getMode() == MODE_AUTO ? "auto" : "manual");
+  }
 
   delay(10);
 }
