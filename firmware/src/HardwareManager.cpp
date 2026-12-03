@@ -118,9 +118,16 @@ bool HardwareManager::readSensor(float &temperature, float &humidity) {
     }
   } else {
 #endif
-    // Read real sensor
-    sensors_event_t humidityEvent, tempEvent;
-    sht4.getEvent(&humidityEvent, &tempEvent);
+    // Read real sensor. The library returns false on a bus or CRC error and
+    // leaves both events untouched, so reading them regardless validated
+    // whatever happened to be on the stack. Zero them and honour the result:
+    // a failed transfer is a failed read, never an in-range 0/0 reading.
+    sensors_event_t humidityEvent = {}, tempEvent = {};
+    if (!sht4.getEvent(&humidityEvent, &tempEvent)) {
+      sensorErrorCount++;
+      DEBUG_PRINTLN("SHT40 read failed (I2C or CRC error)");
+      return false;
+    }
 
     newTemperature = tempEvent.temperature;
     newHumidity = humidityEvent.relative_humidity;

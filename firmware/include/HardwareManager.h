@@ -25,8 +25,10 @@ public:
   // Sensor reading
   bool readSensor(float &temperature, float &humidity);
   bool isSensorHealthy();
-  void
-  refreshHealthCheck(); // Reset timers after WiFi delay to avoid false timeout
+  // Clears the read rate-limiter after a long blocking operation so the next
+  // read is not refused. It never marks the sensor healthy: only a successful
+  // read does that.
+  void refreshHealthCheck();
 
   // Actuator control
   void setHeater(bool state);
