@@ -120,15 +120,6 @@ ControlMode ControlLogic::getMode() { return mode; }
 
 void ControlLogic::update(float currentTemp, float currentHumidity,
                           bool &heaterOutput, bool &humidifierOutput) {
-  // The re-arm gate is checked before anything else, including the rate limiter:
-  // a chamber that rebooted must not drive a heater because the loop happened
-  // to run.
-  if (_awaitingRearm) {
-    heaterOutput = false;
-    humidifierOutput = false;
-    return;
-  }
-
   // Rate limiting for control updates
   if (millis() - lastControlUpdate < CONTROL_UPDATE_INTERVAL) {
     return;
@@ -160,6 +151,18 @@ void ControlLogic::update(float currentTemp, float currentHumidity,
   // Same debounce pattern as the PID store: a slider drag is one write, not 40.
   if (_cfgDirty && (millis() - _lastCfgChangeMs > PID_SAVE_DEBOUNCE_MS))
     saveConfig();
+
+  // The re-arm gate: outputs stay off, but only after the bookkeeping above has
+  // run. Putting it first (as it was) meant a chamber waiting to be armed never
+  // expired its program, never flushed the debounced PID save and never wrote
+  // the config namespace - so setpoints an operator typed while it waited were
+  // silently lost on the next reboot, which is the exact opposite of what Task 16
+  // is for.
+  if (_awaitingRearm) {
+    heaterOutput = false;
+    humidifierOutput = false;
+    return;
+  }
 
   // Check for autotune override first
   if (autotuneOverride) {

@@ -133,27 +133,8 @@ void setup() {
   }
   BootView::setProgress(80, "Server Web...");
 
-  // Initialize MQTT
-  mqtt.begin();
-
-  // Initialize PID Autotune
-  autotune.begin();
-
-#ifdef TEST_START_PID_AUTOTUNE
-  DEBUG_PRINTLN("[TEST] starting thermal autotune");
-  autotune.startAutotune();
-#endif
-
-  BootView::setProgress(100, "Sistema Pronto!");
-  delay(500); // Mostra il 100% per un istante
-
-  // Connect API trigger to MQTT and WebSocket broadcasts for real-time sync
-  // The callback runs on whichever task changed a value: the AsyncTCP network
-  // task via drainQueue(), or the MQTT client task from callback(). Doing I2C,
-  // MQTT and WebSocket work there races the control loop, so it only raises a
-  // flag and loop() performs the publish.
-  api.onSyncRequired([&]() { syncRequested = true; });
-
+  // The journal must be loaded BEFORE the broker connects: reconnect() publishes
+  // the retained update/status, and an unloaded journal would announce idle.
   // ---------------- update path ----------------
   char manifestUrl[256];
   snprintf(manifestUrl, sizeof(manifestUrl), UPDATE_MANIFEST_URL,
@@ -181,6 +162,26 @@ void setup() {
     updateManager.resumeAfterReboot();
 #endif
   }
+  // Initialize MQTT
+  mqtt.begin();
+
+  // Initialize PID Autotune
+  autotune.begin();
+
+#ifdef TEST_START_PID_AUTOTUNE
+  DEBUG_PRINTLN("[TEST] starting thermal autotune");
+  autotune.startAutotune();
+#endif
+
+  BootView::setProgress(100, "Sistema Pronto!");
+  delay(500); // Mostra il 100% per un istante
+
+  // Connect API trigger to MQTT and WebSocket broadcasts for real-time sync
+  // The callback runs on whichever task changed a value: the AsyncTCP network
+  // task via drainQueue(), or the MQTT client task from callback(). Doing I2C,
+  // MQTT and WebSocket work there races the control loop, so it only raises a
+  // flag and loop() performs the publish.
+  api.onSyncRequired([&]() { syncRequested = true; });
 
   // Activate the system
   systemOperational = true;

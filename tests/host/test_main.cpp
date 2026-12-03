@@ -2399,6 +2399,46 @@ TEST(update_confirms_a_good_boot_and_stops_counting) {
   CHECK(h.journal.bootAttempts() == 0);
 }
 
+// Final-review regression: the re-arm gate must not stop the bookkeeping.
+TEST(disarmed_chamber_still_persists_and_expires) {
+  g_nvs.reset();
+  g_fs.reset();
+  clockSet(0);
+  ControlLogic c;
+  c.begin();
+  CHECK(c.isAwaitingRearm()); // nobody has confirmed yet
+
+  c.setTemperatureSetpoint(31.0f);
+  bool h = true, m = true;
+  for (int i = 0; i < 10; i++) {
+    clockAdvance(1000);
+    c.update(25.0f, 60.0f, h, m);
+    CHECK(!h);
+    CHECK(!m);
+  }
+
+  // The intent was written even though the chamber never armed.
+  CHECK(g_nvs.kv.count("ctrl_cfg|tsp") > 0);
+  CHECK_NEAR(c.getTemperatureSetpoint(), 31.0f, 1e-4);
+
+  ControlLogic reboot;
+  reboot.begin();
+  CHECK_NEAR(reboot.getTemperatureSetpoint(), 31.0f, 1e-4);
+  CHECK(reboot.isAwaitingRearm());
+
+  // And an expired program is noticed while disarmed, not after the re-arm.
+  g_fs.files["/active_program.json"] =
+      "{\"name\":\"scaduto\",\"duration\":10,\"remaining\":1,\"temp\":30,\"hum\":70}";
+  ControlLogic d;
+  d.begin();
+  for (int i = 0; i < 10; i++) {
+    clockAdvance(1000);
+    d.update(25.0f, 60.0f, h, m);
+  }
+  CHECK(!d.isProgramActive());
+  CHECK(g_fs.files.count("/active_program.json") == 0);
+}
+
 // -------------------------------------------------------------------- runner
 int main() {
   printf("\nControl-layer host tests\n");
