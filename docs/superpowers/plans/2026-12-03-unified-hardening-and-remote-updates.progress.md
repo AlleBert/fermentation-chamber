@@ -17,9 +17,9 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 | 7 | Tutto ciò che esce sul filo è zero-inizializzato | M1 | **done** | 105052f | host 31/238; gate: ControlLogic, HumidityControl |
 | 8 | Le rejection si vedono (setters → bool) | M1 | **done** | a75715c | host 34/263, gate: ControlLogic+HumidityControl |
 | 9 | Il pannello mostra il latch e lo apre da TFT | M1 | **done** | 85d3dd7 | host 37/290; screenshot TFT rinviato a Tier 2 |
-| 13 | Autotune umidità: dichiara "unsupported" | M2 | **done** | (vedi git) | host 38/296; T06 NON eseguito (quota) |
-| 10 | Stadio PWM temporale estratto | M2 | **doing** | | |
-| 11 | Un `LoopController`, due configurazioni | M2 | todo | | |
+| 13 | Autotune umidità: dichiara "unsupported" | M2 | **done** | 3e0f8d5 | host 38/296; T06 NON eseguito (quota) |
+| 10 | Stadio PWM temporale estratto | M2 | **done** | (vedi git) | host 41/305 |
+| 11 | Un `LoopController`, due configurazioni | M2 | **doing** | | |
 | 11b | Chip plant a ciclo chiuso per Wokwi | M2 | todo | | |
 | 12 | Autotune termica che arriva a COMMIT + misura release | M2 | todo | | |
 | 14 | Gli handler non mutano dallo task async | M3 | todo | | |
