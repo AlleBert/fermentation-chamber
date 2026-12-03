@@ -1,7 +1,7 @@
 # Todo — unified hardening & remote updates
 
 Piano: `2026-12-03-unified-hardening-and-remote-updates.md`
-Esecuzione: subagent-driven (implementer fresh per task + reviewer per task + review finale sul ramo).
+Esecuzione: **inline** dal Task 6 (scelta dell'utente: nessun subagent, modello della sessione). Review finale sul ramo a fine piano.
 
 Ordinamento modificato dalle ruling del pre-flight: **13 prima di 11**, **25 prima di 23**.
 Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked`
@@ -14,8 +14,8 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 | 4 | Mai pubblicare telemetria non inizializzata | M0 | **done** | f013366, ac33080, 545779b | approvato + 3 important + getEvent |
 | 5 | Segreti fuori dal repo per sempre (gitleaks) | M0 | **done** | c3e5bf9, 9a42a2e | 2 important chiusi |
 | 6 | Supervisor a 1 Hz, log throttled, contatore 32 bit | M1 | **done** | 4acd313 | host 30/230; wokwi BLOCCATO quota |
-| 7 | Tutto ciò che esce sul filo è zero-inizializzato | M1 | todo | | |
-| 8 | Le rejectiones si vedono (setters → bool) | M1 | todo | | |
+| 7 | Tutto ciò che esce sul filo è zero-inizializzato | M1 | **done** | 105052f | host 31/238; gate: ControlLogic, HumidityControl |
+| 8 | Le rejection si vedono (setters → bool) | M1 | **doing** | | |
 | 9 | Il pannello mostra il latch e lo apre da TFT | M1 | todo | | |
 | 13 | Autotune umidità: dichiara "unsupported" | M2 | todo | | |
 | 10 | Stadio PWM temporale estratto | M2 | todo | | |
@@ -41,4 +41,5 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 
 - **Task 27 non è eseguibile da agenti**: richiede la scheda fisica, la console HiveMQ e il router. Viene consegnato come runbook con i campi risultato vuoti.
 - **Gate di sicurezza invariato**: Config.h, SafetyManager.cpp, ControlLogic.cpp, LoopController.cpp e `shared/*` non si uniscono senza lettura umana del diff.
-- Ogni task lascia la suite verde: `make -C tests/host run`, `bash tools/run-tests.sh`, `node tools/check-contract.js`, `pio run -e esp32dev`, `pio run -e wokwi`.
+- Ogni task lascia la suite verde: `make -C tests/host run`, `node tools/check-contract.js`, `pio run -e esp32dev`, `pio run -e wokwi`, `gitleaks dir`.
+- **Tier Wokwi bloccato** dal 2026-12-03: quota mensile CI del piano free esaurita. Da Rieseguire prima di qualsiasi flash.
