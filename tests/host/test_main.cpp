@@ -376,10 +376,10 @@ TEST(nvs_crc_mismatch_falls_back_to_defaults) {
   float kp, ki, kd;
   c2.getPIDParameters(kp, ki, kd);
   CHECK_NEAR(kp, PID_KP, 1e-6);
-  CHECK(serialHas("Flash corrupted or empty"));
+  CHECK(serialHas("Flash corrupted (CRC mismatch)"));
 }
 
-TEST(empty_nvs_pid_load_is_completely_silent) {
+TEST(empty_nvs_pid_load_reports_the_reason) {
   g_nvs.reset();
   g_fs.reset();
   clockSet(0);
@@ -387,13 +387,14 @@ TEST(empty_nvs_pid_load_is_completely_silent) {
 
   ControlLogic c;
   c.begin();
-  // The values are right (Config.h defaults) but the operator learns nothing:
-  // loadPIDParametersFromFlash opens read-only, begin() fails on a namespace
-  // that was never created, and the whole body - including both log lines - is
-  // skipped. HumidityControl logs its equivalent, so the asymmetry is visible.
+  // loadPIDParametersFromFlash opens read-only and begin() fails on a namespace
+  // that was never created. It used to print nothing at all, so after a power
+  // cut an operator could not tell "restored from flash" from "silently reset
+  // to defaults". It now says so, and still does not claim a load.
   CHECK(!serialHas("Loaded from Flash"));
-  CHECK(!serialHas("Flash corrupted or empty"));
-  CHECK(serialHas("[HUM] NVS Error"));
+  CHECK(!serialHas("Flash corrupted (CRC mismatch)"));
+  CHECK(serialHas("[PID] NVS namespace empty or unavailable"));
+  CHECK(serialHas("[HUM] NVS namespace empty or unavailable"));
   float kp, ki, kd;
   c.getPIDParameters(kp, ki, kd);
   CHECK_NEAR(kp, PID_KP, 1e-6);
@@ -965,6 +966,23 @@ TEST(telemetry_is_published_only_when_the_sensor_is_healthy) {
   // The guard checks finiteness, not plausibility: range filtering belongs to
   // HardwareManager::validateReading(), which runs before anything is cached.
   CHECK(telemetryIsPublishable(true, 3.4e38f, 60.0f));
+}
+
+// ------------------------------------------------- values that cross the wire
+// A fresh HumidityControl has run no autotune, yet APIHandler serializes
+// getResults() over HTTP and MQTT. Without initializers the published Kp/Ki and
+// errorMessage were whatever the stack held - and a non-NUL-terminated buffer
+// read as a C string.
+TEST(hum_autotune_results_are_zeroed_before_any_run) {
+  HumidityControl hc;
+  const HumAutotuneResults &r = hc.getResults();
+  CHECK(r.Kp == 0.0f);
+  CHECK(r.Ki == 0.0f);
+  CHECK(r.model.deadTime == 0.0f);
+  CHECK(r.model.ascentRate == 0.0f);
+  CHECK(!r.model.valid);
+  CHECK(!r.success);
+  CHECK(r.errorMessage[0] == '\0');
 }
 
 // -------------------------------------------------------------------- runner

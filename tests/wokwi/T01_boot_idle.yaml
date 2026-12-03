@@ -8,7 +8,7 @@
 # "NVS vuota => default" per il PID termico NON produce alcun log.
 # ControlLogic::loadPIDParametersFromFlash() apre "pid_params" in sola lettura e,
 # se il namespace non esiste, begin() fallisce e l'intero blocco viene saltato:
-# niente "Loaded from Flash" e niente "Flash corrupted or empty - using defaults".
+# niente "Loaded from Flash" e niente "Flash corrupted (CRC mismatch)".
 # HumidityControl::loadParams() invece lo logga ("[HUM] NVS Error ... Using
 # defaults"), e infatti qui sotto si puo' attendere.
 name: "T01 boot + no-actuator-without-command"

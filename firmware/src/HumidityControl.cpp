@@ -9,7 +9,9 @@ HumidityControl::HumidityControl()
       _currentDutyCycle(0.0f), _windowStartTime(0), _atState(H_AT_IDLE) {
   for (int i = 0; i < 3; i++)
     _samples[i] = 0.0f;
-  _results.success = false;
+  // The struct's own default members already zero this; the assignment states
+  // the intent at the site that a caller would trust.
+  _results = HumAutotuneResults{};
 }
 
 void HumidityControl::begin() {
@@ -198,7 +200,7 @@ void HumidityControl::loadParams() {
   // defaults
   if (!prefs.begin("hum_params", true)) {
     DEBUG_PRINTLN(
-        "[HUM] NVS Error: Could not open preferences! Using defaults.");
+        "[HUM] NVS namespace empty or unavailable - using defaults");
     _kp = HUM_PI_KP;
     _ki = HUM_PI_KI;
     return;
@@ -220,8 +222,14 @@ void HumidityControl::loadParams() {
       _currentVersion = 0;
       DEBUG_PRINTF("[HUM] Params loaded (CRC OK): Kp=%.2f, Ki=%.2f\n", _kp,
                    _ki);
+    } else if (savedCrc == 0) {
+      _kp = HUM_PI_KP;
+      _ki = HUM_PI_KI;
+      DEBUG_PRINTLN("[HUM] NVS namespace empty - using defaults");
     } else {
-      DEBUG_PRINTLN("[HUM] CRC mismatch or no params, using defaults");
+      _kp = HUM_PI_KP;
+      _ki = HUM_PI_KI;
+      DEBUG_PRINTLN("[HUM] CRC mismatch - using defaults");
     }
     prefs.end();
   }

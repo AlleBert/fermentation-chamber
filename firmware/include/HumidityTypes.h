@@ -22,18 +22,21 @@ struct HumDataPoint {
 };
 
 // PI Parameters and Model
+// Every field has a default because the struct is published over HTTP and MQTT
+// before any autotune has run: an uninitialized Kp reaches the dashboard as
+// stack garbage, and an unterminated errorMessage is read as a C string.
 struct HumPIModel {
-  float deadTime;   // L (seconds)
-  float ascentRate; // R (%/s)
-  bool valid;
+  float deadTime = 0.0f;   // L (seconds)
+  float ascentRate = 0.0f; // R (%/s)
+  bool valid = false;
 };
 
 struct HumAutotuneResults {
-  float Kp;
-  float Ki;
+  float Kp = 0.0f;
+  float Ki = 0.0f;
   HumPIModel model;
-  bool success;
-  char errorMessage[64];
+  bool success = false;
+  char errorMessage[64] = {0};
 };
 
 #endif // HUMIDITY_TYPES_H

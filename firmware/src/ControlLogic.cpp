@@ -300,16 +300,31 @@ void ControlLogic::loadPIDParametersFromFlash() {
       DEBUG_PRINTF("[PID] Loaded from Flash: Kp=%.2f, Ki=%.2f, Kd=%.2f (CRC "
                    "OK, seq=%u)\n",
                    pidKp, pidKi, pidKd, currentFwSeq);
+    } else if (savedCrc == 0) {
+      // No stored CRC means the namespace was never written: a fresh board,
+      // not a corrupted one. It is not a CRC error.
+      pidKp = PID_KP;
+      pidKi = PID_KI;
+      pidKd = PID_KD;
+      DEBUG_PRINTLN("[PID] NVS namespace empty - using defaults from Config.h");
     } else {
-      // CRC mismatch or no CRC - use defaults
+      // CRC mismatch - the stored gains do not match their own checksum
       metrics.crcErrors++;
       pidKp = PID_KP;
       pidKi = PID_KI;
       pidKd = PID_KD;
-      DEBUG_PRINTLN(
-          "[PID] Flash corrupted or empty - using defaults from Config.h");
+      DEBUG_PRINTLN("[PID] Flash corrupted (CRC mismatch) - using defaults");
     }
     prefs.end();
+  } else {
+    // begin() failing printed nothing at all, so an operator could not tell
+    // "restored from flash" from "silently reset to defaults" after a power cut.
+    pidKp = PID_KP;
+    pidKi = PID_KI;
+    pidKd = PID_KD;
+    DEBUG_PRINTLN(
+        "[PID] NVS namespace empty or unavailable - using defaults from "
+        "Config.h");
   }
 }
 
@@ -394,9 +409,8 @@ HumAutotuneResults ControlLogic::getHumidityAutotuneResults() {
   if (humidityControl) {
     return humidityControl->getResults();
   }
-  HumAutotuneResults dummy;
-  dummy.success = false;
-  return dummy;
+  // Value-initialized: every member defaults to zero/false, not to the stack.
+  return HumAutotuneResults{};
 }
 
 HumAutotuneState ControlLogic::getHumidityAutotuneState() {

@@ -51,9 +51,9 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
 MqttManager::MqttManager(ControlLogic *control, HardwareManager *hardware,
                          APIHandler *api, SafetyManager *safety)
     : _control(control), _hardware(hardware), _api(api), _safety(safety),
-      _lastReconnectAttempt(0), _lastStatusPublish(0), _lastKp(-1.0f),
-      _lastKi(-1.0f), _lastKd(-1.0f), _isFirstPublishPostBoot(true),
-      _lastMetricsPublish(0) {
+      _lastReconnectAttempt(0), _lastStatusPublish(0), _lastKp(0.0f),
+      _lastKi(0.0f), _lastKd(0.0f), _lastHKp(0.0f), _lastHKi(0.0f),
+      _isFirstPublishPostBoot(true), _lastMetricsPublish(0) {
   _mqttClient.setClient(_wifiClient);
   _mqttClient.setBufferSize(1024);
 }
@@ -67,6 +67,20 @@ void MqttManager::begin() {
       [this](char *topic, byte *payload, unsigned int length) {
         this->callback(topic, payload, length);
       });
+
+  // Seed the drift baselines from the parameters that are actually loaded.
+  // _lastHKp/_lastHKi were never initialized at all, so the first update()
+  // compared the stored gains against indeterminate memory: the device either
+  // announced a change that never happened, or missed the first real one
+  // because the garbage happened to match. control.begin() has already run, so
+  // these are the values restored from NVS, not the Config.h defaults. The
+  // -1.0f sentinels went too: they guaranteed one spurious publish per boot on
+  // top of the one reconnect() already sends.
+  if (_control) {
+    _control->getPIDParameters(_lastKp, _lastKi, _lastKd);
+    uint64_t unusedVersion = 0;
+    _control->getHumidityPIParameters(_lastHKp, _lastHKi, unusedVersion);
+  }
 }
 
 void MqttManager::setupTls() { _wifiClient.setCACert(root_ca); }
