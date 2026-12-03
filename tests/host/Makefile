@@ -15,7 +15,13 @@ ROOT       := ../..
 FW         := $(ROOT)/firmware
 ARDUINOJSON := $(FW)/.pio/libdeps/wokwi/ArduinoJson
 
+# The auth tests exercise tokenMatches() against whatever API_TOKEN the build
+# provides. Pin a literal so the suite is hermetic: without this, a developer
+# machine silently picks up firmware/include/secrets.h through AuthToken.h and
+# a clean CI checkout would run the same tests against an empty token instead.
+HOST_API_TOKEN := host-test-token-0123456789abcdef
 CXXFLAGS   := -std=gnu++17 -g -O0 -Wall -Wno-unused-parameter -Wno-reorder \
+              -DAPI_TOKEN=\"$(HOST_API_TOKEN)\" \
               -I stub -I $(FW)/include -I $(ARDUINOJSON) -I $(ARDUINOJSON)/src
 
 SOURCES    := test_main.cpp stubs.cpp \

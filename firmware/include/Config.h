@@ -251,7 +251,8 @@
 #error "API_TOKEN must be a >=32-char secret (run: npm run secrets)"
 #endif
 #if !defined(WOKWI_SIM) && defined(API_TOKEN)
-static_assert(sizeof(API_TOKEN) >= 32,
+// sizeof() counts the terminating NUL, so 33 is "at least 32 characters".
+static_assert(sizeof(API_TOKEN) >= 33,
               "API_TOKEN must be a >=32-char secret (run: npm run secrets)");
 #endif
 #ifndef API_TOKEN
