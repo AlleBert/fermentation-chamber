@@ -18,13 +18,13 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 | 8 | Le rejection si vedono (setters → bool) | M1 | **done** | a75715c | host 34/263, gate: ControlLogic+HumidityControl |
 | 9 | Il pannello mostra il latch e lo apre da TFT | M1 | **done** | 85d3dd7 | host 37/290; screenshot TFT rinviato a Tier 2 |
 | 13 | Autotune umidità: dichiara "unsupported" | M2 | **done** | 3e0f8d5 | host 38/296; T06 NON eseguito (quota) |
-| 10 | Stadio PWM temporale estratto | M2 | **done** | 33f08f7 | host 41/305 |
-| 11 | Un `LoopController`, due configurazioni | M2 | **done** | 5c7bc4e | host 47/328; flash 84.5% |
+| 10 | Stadio PWM temporale estratto | M2 | **done** | 6f6472c | host 41/305 |
+| 11 | Un `LoopController`, due configurazioni | M2 | **done** | 34f695f | host 47/328; flash 84.5% |
 | 11b | Chip plant a ciclo chiuso per Wokwi | M2 | **blocked(wokwi)** | | quota CI esaurita |
-| 12 | Autotune termica che arriva a COMMIT + misura release | M2 | **done** | 9d1a1e5 | host 52/350; release 77.8% flash |
-| 14 | Gli handler non mutano dallo task async | M3 | **done** | (vedi git) | host 55/439; race = Tier 3 |
-| 15 | Retry MQTT limitati, WS autenticata, cache header | M3 | **doing** | | |
-| 16 | Setpoint persistiti dietro riarmo esplicito | M4 | todo | | |
+| 12 | Autotune termica che arriva a COMMIT + misura release | M2 | **done** | 5324dbc | host 52/350; release 77.8% flash |
+| 14 | Gli handler non mutano dallo task async | M3 | **done** | 5592285 | host 55/439; race = Tier 3 |
+| 15 | Retry MQTT limitati, WS autenticata, cache header | M3 | **done** | (vedi git) | host 56/453; gate WS su dati, non handshake |
+| 16 | Setpoint persistiti dietro riarmo esplicito | M4 | **doing** | | |
 | 17 | "0 = OFF" uguale su REST e MQTT | M4 | todo | | |
 | 18 | Preset/program/FS senza perdite silenziose | M4 | todo | | |
 | 19 | Release firmate da CI | M5 | todo | | |
