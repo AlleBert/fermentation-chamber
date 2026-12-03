@@ -1,5 +1,15 @@
 # Aggiornamenti firmware remoti dalla dashboard
 
+> **Stato (2026-12-03):** questo documento resta il riferimento per i *requisiti*
+> e per la tabella di accettazione, ma il **disegno è superato** da
+> `2026-12-03-unified-hardening-and-remote-updates.md`. Le sezioni 3 e 5 sono
+> sostituite: niente servizio amministrativo su Vercel, niente database di
+> release/richieste, niente sessioni e ruoli lato server. Il metodo unico scelto
+> è device-pull: manifest firmato servito da GitHub Releases, richiesta che arriva
+> dal canale di controllo già autenticato (MQTT, o REST in locale), rollback a
+> livello applicativo con contatore di tentativi in NVS, USB come percorso di
+> recupero. Le sezioni 1, 2, 4 e 6 restano valide e sono riprese lì.
+
 **Obiettivo** — Installare dalla sezione Impostazioni → Aggiornamenti una release approvata sulla cella di lievitazione, seguirne l'esito e recuperare l'ultima versione funzionante in caso di errore.
 
 **Architettura** — GitHub Actions compila e firma. Un servizio amministrativo su Vercel espone release, richieste e stato. L'ESP32 legge la richiesta per il proprio dispositivo via HTTPS in uscita, verifica l'immagine e scrive lo slot inattivo. HiveMQ continua a trasportare controllo e telemetria. Il dispositivo registra l'esito anche se la dashboard è chiusa.
