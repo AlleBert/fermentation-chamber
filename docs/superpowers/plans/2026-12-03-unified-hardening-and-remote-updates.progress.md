@@ -13,7 +13,7 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 | 3 | Payload MQTT malformati rifiutati | M0 | **done** | e34f0b4, 7af9130 | approvato |
 | 4 | Mai pubblicare telemetria non inizializzata | M0 | **done** | f013366, ac33080, 545779b | approvato + 3 important + getEvent |
 | 5 | Segreti fuori dal repo per sempre (gitleaks) | M0 | **done** | c3e5bf9, 9a42a2e | 2 important chiusi |
-| 6 | Supervisor a 1 Hz, log throttled, contatore 32 bit | M1 | todo | | |
+| 6 | Supervisor a 1 Hz, log throttled, contatore 32 bit | M1 | **done** | 4acd313 | host 30/230; wokwi BLOCCATO quota |
 | 7 | Tutto ciò che esce sul filo è zero-inizializzato | M1 | todo | | |
 | 8 | Le rejectiones si vedono (setters → bool) | M1 | todo | | |
 | 9 | Il pannello mostra il latch e lo apre da TFT | M1 | todo | | |
