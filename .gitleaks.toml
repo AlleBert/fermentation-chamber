@@ -25,8 +25,27 @@ description = "Credential pasted into a firmware #define"
 regex = '''(?i)#[ \t]*define[ \t]+(WIFI_PASSWORD|MQTT_PASSWORD|API_TOKEN)[ \t]+"[^"]{4,}"'''
 keywords = ["WIFI_PASSWORD", "MQTT_PASSWORD", "API_TOKEN"]
 
+# A value pasted in an assignment shape: `API_TOKEN = "…"`, `{"MQTT_PASSWORD":
+# "…"}`, `API_TOKEN: "…"`. This is the form a value takes when it is copied out
+# of `.env` into a doc, a script or a JSON fixture.
+[[rules]]
+id = "firmware-credential-quoted-assignment"
+description = "Credential assigned a quoted value outside the sanctioned store"
+regex = '''(?i)(WIFI_PASSWORD|MQTT_PASSWORD|API_TOKEN)["']?[ \t]*[:=][ \t]*["'][^"']{8,}["']'''
+keywords = ["WIFI_PASSWORD", "MQTT_PASSWORD", "API_TOKEN"]
+
+# The dotenv shape, which needs no quotes: a line that starts (or is preceded
+# only by `export ` / whitespace / a backtick) with one of the three names and
+# an unquoted value of eight characters or more. Anchoring on the name keeps
+# `env.API_TOKEN = crypto.randomBytes(16)` in the generator out of the way.
+[[rules]]
+id = "firmware-credential-dotenv-assignment"
+description = "Dotenv-style credential assignment outside the sanctioned store"
+regex = '''(?im)(?:^|[ \t`])(?:export[ \t]+)?(WIFI_PASSWORD|MQTT_PASSWORD|API_TOKEN)[ \t]*=[ \t]*[^\s"'#]{8,}'''
+keywords = ["WIFI_PASSWORD", "MQTT_PASSWORD", "API_TOKEN"]
+
 # The same, injected through a PlatformIO build flag. The `wokwi` environment
-# uses a fixed public simulator token, allowlisted by path below.
+# uses a fixed public simulator token, allowlisted by value below.
 [[rules]]
 id = "firmware-credential-build-flag"
 description = "Credential injected as a -D build flag"
@@ -51,8 +70,8 @@ paths = [
   '''(^|/)\.env$''',
   '''(^|/)\.env\.[^/]+$''',
   '''(^|/)firmware/include/secrets\.h$''',
-  # The wokwi environment's fixed, public simulator token.
-  '''(^|/)firmware/platformio\.ini$''',
+  # The wokwi environment's fixed, public simulator token is covered by the
+  # `wokwi-sim-token` value allowlist, so the file itself stays scanned.
   # Build output and local working notes, all git-ignored: a fresh CI checkout
   # never contains them, and they hold toolchain examples and dummy values.
   '''(^|/)webapp/dist/''',

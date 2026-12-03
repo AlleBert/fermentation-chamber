@@ -19,13 +19,16 @@ jobs:
       # only real remedy. What this job prevents is the *next* credential.
       - name: Scan for committed credentials
         run: |
-          curl -sSL -o gitleaks.tar.gz \
+          curl -fsSL -o gitleaks.tar.gz \
             https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz
+          # The version pin does not pin content; verify the asset we run.
+          echo "a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb  gitleaks.tar.gz" | sha256sum -c -
           tar xzf gitleaks.tar.gz gitleaks
           ./gitleaks dir . --config .gitleaks.toml --redact --no-banner
 
   webapp:
     name: Webapp (tsc, vite, contract)
+    needs: secrets
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -50,6 +53,7 @@ jobs:
 
   firmware:
     name: Firmware (pio build)
+    needs: secrets
     runs-on: ubuntu-latest
     defaults:
       run:
