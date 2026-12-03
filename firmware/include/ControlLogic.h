@@ -120,6 +120,9 @@ public:
   // Manual Controls (setpoints forced to 0 if system is OFF)
   void setAutotuneOverride(bool enable, bool heaterState = false);
   bool isAutotuneOverride() const { return autotuneOverride; }
+  // The last client version the device accepted. Sending 0 on a device-
+  // originated publish made every open cloud tab drop it forever.
+  uint64_t getLastAppliedVersion() const { return lastAppliedVersion; }
 
   // PID Debugging
   void getPIDDebug(float &p, float &i, float &d, float &output) {

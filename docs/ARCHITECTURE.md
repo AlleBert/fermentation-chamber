@@ -82,7 +82,7 @@ The system is a full-stack IoT application consisting of three main layers:
 - **Interface**: I2C (0x44 address)
 - **Readings**: Temperature (-40 to 125°C), Humidity (0-100%)
 - **Accuracy**: ±0.2°C, ±1.8% RH
-- **Update Rate**: 500ms
+- **Update Rate**: 5000ms (`SENSOR_READ_INTERVAL`)
 
 #### SSR (Solid State Relay)
 - **Control**: GPIO 25 (3.3V logic)
@@ -223,7 +223,7 @@ App
 ### 1. Real-Time Updates (WebSocket)
 
 ```
-ESP32 Sensor Read (500ms)
+ESP32 Sensor Read (5000ms)
        │
        ▼
 Control Loop (1000ms)
@@ -412,7 +412,7 @@ if (heaterOnTime > MAX_RUNTIME) {
 
 ### Update Rates
 
-- **Sensor**: 500ms (2 Hz)
+- **Sensor**: 5000ms (0.2 Hz)
 - **Control**: 1000ms (1 Hz)
 - **WebSocket**: 1000ms (1 Hz)
 - **Status LED**: 500ms (blink)

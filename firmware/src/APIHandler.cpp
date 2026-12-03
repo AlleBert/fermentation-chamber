@@ -2,6 +2,7 @@
 #include "HumidityControl.h" // autotuneReason()
 #include "PIDAutotune.h"
 #include "DeviceIdentity.h"
+#include "Uptime.h"
 #include "FirmwareUpdateManager.h"
 #include "MqttCommand.h" // readVersion: the REST path honours the same monotonic version as MQTT
 #include <LittleFS.h>
@@ -47,7 +48,7 @@ String APIHandler::getStatusJson(NetworkManager *network) {
   doc["heater"] = hardware->getHeaterState();
   doc["humidifier"] = hardware->getHumidifierState();
   doc["mode"] = getModeString(control->getMode());
-  doc["uptime"] = millis() / 1000;
+  doc["uptime"] = uptimeSeconds();
 
   // Everything the dashboard's SystemStatus type promises has to be here. The
   // REST payload used to omit half of it, so the same component showed live

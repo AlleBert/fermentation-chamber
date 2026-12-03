@@ -139,7 +139,7 @@ export function ConnectionSettings() {
                         fontSize: '12px',
                         color: 'var(--color-gray-400)'
                     }}>
-                        Sistema di controllo remoto v1.2
+                        Sistema di controllo remoto
                     </p>
                 </form>
             </div>

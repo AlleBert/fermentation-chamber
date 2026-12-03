@@ -238,36 +238,42 @@ identical to the body of `GET /api/status`:
 ```
 
 Clients written against an older subset (`temperature`, `humidity`, `heater`,
-`humidifier`, `fan`, `timestamp`) keep working; extra fields are additive.
+`humidifier`) keep working; extra fields are additive. There is no `fan` (the board has no such pin) and no `timestamp` in any payload — `uptime` is seconds since boot and resets at the ~49.7-day millis() wrap.
 
 ### Client → Server Messages
 
-Send ping to keep connection alive:
+### Authentication handshake
+
+`/ws` does not send anything to a client that has not identified itself. After the
+socket opens, send:
 
 ```json
-{
-  "type": "ping"
-}
+{"type": "auth", "token": "<API_TOKEN>"}
 ```
 
-Server responds with:
-```json
-{
-  "type": "pong"
-}
-```
+The device answers `{"type":"auth","ok":true}` and only then streams
+`{"type":"update","data":{...}}` frames. A wrong token gets `ok:false` and a
+permanently silent socket; the reason is not disclosed. At most `WS_MAX_CLIENTS`
+(4) sockets exist.
+
+There is **no** `ping`/`pong` message type: the server never answers a `ping`, so a
+client that relies on one for liveness will hang. Liveness comes from the frames
+themselves and from the socket's own close event.
 
 ---
 
-## Error Codes
+## Status codes that actually occur
 
-| Code | Description |
-|------|-------------|
-| 200  | Success |
-| 400  | Bad Request - Invalid parameters |
-| 403  | Forbidden - Action not allowed in current mode |
-| 500  | Internal Server Error |
-| 503  | Service Unavailable - Sensor error |
+| Code | When |
+|------|------|
+| 200  | accepted. For a write this means **queued**, not applied: read `GET /api/status` or the MQTT log for the outcome |
+| 400  | payload rejected (malformed JSON, missing field, out-of-range setpoint or gain, queue full, request interrupted by another connection) |
+| 401  | missing or wrong `X-Api-Token` on a write |
+| 404  | unknown `/api/...` route, or a known route with the wrong method |
+| 413  | request body larger than the 1 KB reassembly buffer |
+| 429  | this IP exceeded `AUTH_MAX_FAILS` consecutive bad tokens; retry after `AUTH_LOCKOUT_MS` |
+
+No code sends 403, 500 or 503: there is no path in the firmware that produces them.
 
 ---
 
@@ -277,15 +283,13 @@ Server responds with:
 
 ```typescript
 // Fetch status
-const response = await fetch('http://192.168.1.100/api/status');
-const status = await response.json();
+// The dashboard uses axios (webapp/src/api/client.ts), which also attaches
+// X-Api-Token from localStorage and turns a body of {success:false} into a
+// rejection - so a refused write cannot be mistaken for a successful one.
+import { apiClient } from './api/client';
 
-// Update setpoints
-await fetch('http://192.168.1.100/api/setpoints', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ temperature: 26, humidity: 70 })
-});
+const status = await apiClient.getStatus();
+await apiClient.setSetpoints(26, 70);
 
 // WebSocket connection
 const ws = new WebSocket('ws://192.168.1.100/ws');

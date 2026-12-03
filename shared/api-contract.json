@@ -440,10 +440,12 @@
     }
   },
   "error_codes": {
-    "400": "Bad Request - Invalid parameters",
-    "403": "Forbidden - Action not allowed in current mode",
-    "500": "Internal Server Error - Hardware or system error",
-    "503": "Service Unavailable - Sensor error or system not ready"
+    "200": "accepted; for a write, queued rather than applied",
+    "400": "payload rejected, or the API queue is full",
+    "401": "missing or wrong X-Api-Token on a write",
+    "404": "unknown /api route or wrong method",
+    "413": "request body larger than the 1 KB reassembly buffer",
+    "429": "too many consecutive bad tokens from this IP"
   },
   "topics": {
     "chamber/<deviceId>/status": {

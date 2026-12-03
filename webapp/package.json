@@ -10,7 +10,6 @@
         "contract": "node ../tools/check-contract.js",
         "secrets": "node ../tools/gen-secrets.js",
         "deploy": "npm run build && node ../tools/build-and-deploy.js",
-        "ili9488": "vite ../tools/ui-prototype",
         "dev:sim": "VITE_API_TARGET=http://localhost:8180 vite"
     },
     "dependencies": {

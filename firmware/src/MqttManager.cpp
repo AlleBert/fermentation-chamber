@@ -2,6 +2,7 @@
 #include "APIHandler.h"
 #include "DisplayManager.h"
 #include "DeviceIdentity.h"
+#include "Uptime.h"
 #include "FirmwareUpdateManager.h"
 #include "FirmwareUpdateManager.h"
 #include "MqttCommand.h"
@@ -105,7 +106,7 @@ void MqttManager::update() {
   }
 
   if (!_mqttClient.connected()) {
-    long now = millis();
+    const unsigned long now = millis();
     // CRITICAL FIX: Only attempt MQTT reconnect if WiFi is actually connected
     if (WiFi.status() == WL_CONNECTED) {
       // Exponential backoff 10 -> 20 -> 40 ... 300 s with up to +/-20 % jitter.
@@ -543,8 +544,11 @@ void MqttManager::publishPresets() {
 }
 
 void MqttManager::publishPIDParameters() {
-  // Legacy method - calls new versioned method
-  publishPIDStatus(0, "status");
+  // Echo the version the device actually applied. This path runs when the
+  // controller changed by itself (REST, panel, autotune commit); with ver = 0 the
+  // browser compared it against a Date.now() watermark and rejected every such
+  // message, so a tuning change made at the device never reached an open tab.
+  publishPIDStatus(_control ? _control->getLastAppliedVersion() : 0, "status");
 }
 
 void MqttManager::publishPIDStatus(uint64_t clientVer, const char *status) {
@@ -654,7 +658,7 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     // the targets are back and the outputs are not.
     doc["pending_rearm"] = _control->isAwaitingRearm();
     doc["ip"] = WiFi.localIP().toString();
-    doc["uptime"] = millis() / 1000;
+    doc["uptime"] = uptimeSeconds();
     doc["version"] = FIRMWARE_VERSION;
     doc["sensor"] = "SHT40";
     doc["rssi"] = WiFi.RSSI();

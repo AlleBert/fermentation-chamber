@@ -43,6 +43,7 @@ private:
   PubSubClient _mqttClient;
 
   // Connection timing
+
   unsigned long _lastReconnectAttempt;
   unsigned long _reconnectBackoffMs = MQTT_RECONNECT_BASE_MS;
   unsigned long _lastStatusPublish;

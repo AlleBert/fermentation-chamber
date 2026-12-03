@@ -39,6 +39,12 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     // Version tracking for PID synchronization to prevent race conditions
     const lastSentPidVersion = useRef<number>(0);
+    // Wall-clock ms of the last PID write this tab sent. The device stamps its
+    // own changes with whatever version it last applied (or 0 before any client
+    // write), so comparing those against a Date.now() watermark rejects every
+    // device-originated change forever. The pending window is the real question:
+    // is there a write of ours still in flight?
+    const lastSentPidAt = useRef<number>(0);
 
     useEffect(() => {
         // Check for saved credentials on mount
@@ -124,7 +130,12 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     // RECONCILIATION LOGIC:
                     // 1. If 'boot' is true, firmware restarted - accept unconditionally as the new truth
                     // 2. Otherwise, only accept if version is >= last sent version (ignores old out-of-order messages)
-                    if (pidPayload.boot || pidPayload.ver >= lastSentPidVersion.current) {
+                    const pending = Date.now() - lastSentPidAt.current < 5000;
+                    if (
+                        pidPayload.boot ||
+                        !pending ||
+                        pidPayload.ver >= lastSentPidVersion.current
+                    ) {
                         logger.state('MQTT', `Syncing PID state: version ${pidPayload.ver} is valid.`);
                         setPidParams(pidPayload);
                         // If it's a boot, we might want to reset our local version tracker to match
@@ -220,8 +231,11 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     if (!payload.ver) {
                         payload.ver = Date.now();
                     }
-                    // Track the exact version we are sending
+                    // Track the exact version we are sending, and when: the
+                    // pending window is what suppresses our own stale echo, not a
+                    // comparison against wall-clock forever.
                     lastSentPidVersion.current = payload.ver;
+                    lastSentPidAt.current = Date.now();
                     finalMessage = JSON.stringify(payload);
                     logger.pid(`OUTBOUND SYNC: Sending version ${payload.ver}`);
                 } catch (e) {
