@@ -19,7 +19,7 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 | 9 | Il pannello mostra il latch e lo apre da TFT | M1 | **done** | 85d3dd7 | host 37/290; screenshot TFT rinviato a Tier 2 |
 | 13 | Autotune umidità: dichiara "unsupported" | M2 | **done** | 3e0f8d5 | host 38/296; T06 NON eseguito (quota) |
 | 10 | Stadio PWM temporale estratto | M2 | **done** | 33f08f7 | host 41/305 |
-| 11 | Un `LoopController`, due configurazioni | M2 | **done** | (vedi git) | host 47/328; flash 84.5% |
+| 11 | Un `LoopController`, due configurazioni | M2 | **done** | 34f695f | host 47/328; flash 84.5% |
 | 11b | Chip plant a ciclo chiuso per Wokwi | M2 | **blocked(wokwi)** | | quota CI esaurita |
 | 12 | Autotune termica che arriva a COMMIT + misura release | M2 | todo | | |
 | 14 | Gli handler non mutano dallo task async | M3 | todo | | |

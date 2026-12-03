@@ -1375,6 +1375,179 @@ TEST(humidity_duty_delivered_matches_duty_requested) {
   CHECK(std::fabs(loop.realizedDuty() - duty) <= bound + 0.001f);
 }
 
+// ------------------------------------------------------- thermal autotune
+// The tuner used to be unable to finish: a 2 °C/min abort stopped any real
+// heater, the "oscillation" test was tautologically true on every rising
+// sample, a short step divided by zero, and a cold chamber was refused - the one
+// case a tune is wanted.
+static bool runAutotune(PIDAutotune &at, float heatRatePerMin, float &temp,
+                        int maxSeconds, AutotuneState &finalState) {
+  bool heaterEverOn = false;
+  int secondsHeating = 0;
+  for (int i = 0; i < maxSeconds; i++) {
+    clockAdvance(1000);
+    bool heat = false;
+    bool override = at.getHeaterOverride(heat);
+    if (!override)
+      heat = false;
+    if (heat) {
+      // A chamber has transport delay: the SSR is on but the air by the sensor
+      // has not moved yet. extractFOPDTModel() refuses to run without it, and
+      // that refusal is correct - a step with no dead time is not a step.
+      heaterEverOn = true;
+      if (secondsHeating >= 60)
+        temp += heatRatePerMin / 60.0f;
+      secondsHeating++;
+    } else if (heaterEverOn) {
+      temp -= 0.1f / 60.0f; // passive loss, only after the chamber got warm
+    }
+    // Before the step begins the chamber is at rest: the stability check needs
+    // < 0.1 °C of variation over AUTOTUNE_STABILITY_TIME.
+
+    at.update(temp);
+    finalState = at.getState();
+    if (finalState == AT_COMMIT)
+      return true; // updateCommit() sets success on this same tick
+    if (finalState == AT_ABORT || (finalState == AT_IDLE && i > 5))
+      return false;
+  }
+  return false;
+}
+
+TEST(autotune_reaches_commit_on_a_plant_that_heats_slowly) {
+  PIDAutotune at;
+  at.begin();
+  clockSet(0);
+  g_fs.reset();
+  float temp = 25.0f;
+  AutotuneState st = AT_IDLE;
+  CHECK(at.startAutotune());
+  // 1.5 °C/min: an ordinary chamber, and twice what the old rate limit allowed.
+  serialClear();
+  bool committed = runAutotune(at, 1.5f, temp, 40 * 60, st);
+  if (!committed) {
+    size_t pos = 0, n = 0;
+    std::string s = g_serial;
+    while ((pos = s.find("PIDAutotune:", pos)) != std::string::npos && n < 400) {
+      size_t end = s.find('\n', pos);
+      OBSERVE("  %s", s.substr(pos, end - pos).c_str());
+      pos = end; n++;
+    }
+  }
+  OBSERVE("stato finale=%d success=%d Kp=%.2f motivo=%s", (int)st, (int)at.getResults().success,
+          at.getResults().Kp, at.getResults().errorMessage);
+  CHECK(committed);
+  at.update(temp); // let the commit finish
+  CHECK(at.getResults().success);
+  CHECK(st == AT_COMMIT || st == AT_IDLE);
+}
+
+TEST(autotune_aborts_on_real_oscillation_only) {
+  PIDAutotune at;
+  at.begin();
+  clockSet(0);
+  float temp = 25.0f;
+  AutotuneState st = AT_IDLE;
+  CHECK(at.startAutotune());
+  // A monotonic rise must not be counted as oscillation.
+  runAutotune(at, 1.5f, temp, 40 * 60, st);
+  CHECK(at.getOscillationCount() < 11);
+  CHECK(std::string(at.getResults().errorMessage).find("oscillation") ==
+        std::string::npos);
+}
+
+TEST(autotune_transition_log_names_both_states) {
+  PIDAutotune at;
+  at.begin();
+  clockSet(0);
+  serialClear();
+  float temp = 25.0f;
+  at.update(temp);
+  CHECK(at.startAutotune());
+  for (int i = 0; i < 200; i++) {
+    clockAdvance(1000);
+    at.update(temp);
+  }
+  // "IDLE -> CHECK_INIT" style lines; the old log printed the same name twice
+  // because _state was overwritten before the second printf argument.
+  CHECK(serialHas("Idle ->"));
+  CHECK(!serialHas("Checking Stability -> Checking Stability"));
+  size_t sameName = 0;
+  const char *needle = "PIDAutotune: ";
+  std::string s = g_serial;
+  size_t pos = 0;
+  while ((pos = s.find(needle, pos)) != std::string::npos) {
+    size_t end = s.find('\n', pos);
+    std::string line = s.substr(pos, end - pos);
+    size_t arrow = line.find(" -> ");
+    if (arrow != std::string::npos) {
+      std::string a = line.substr(13, arrow - 13);
+      std::string b = line.substr(arrow + 4);
+      if (a == b)
+        sameName++;
+    }
+    pos = end == std::string::npos ? s.size() : end + 1;
+  }
+  OBSERVE("transizioni con lo stesso nome da/a: %zu", sameName);
+  CHECK(sameName == 0);
+}
+
+TEST(autotune_may_start_in_a_cold_chamber) {
+  PIDAutotune at;
+  at.begin();
+  clockSet(0);
+  // 8 °C: after a power cut the chamber is cold and that is exactly when a tune
+  // is wanted. TEMP_SAFETY_MIN is 10.
+  CHECK(!at.isRunning());
+  float temp = 8.0f;
+  for (int i = 0; i < 5; i++) {
+    clockAdvance(1000);
+    at.update(temp);
+  }
+  CHECK(at.startAutotune());
+  // And it must refuse near the over-temperature latch instead.
+  // Near the over-temperature latch the open-loop step has no room left, and
+  // that is the case the guard must refuse.
+  PIDAutotune hot;
+  hot.begin();
+  clockAdvance(1000);
+  CHECK(hot.startAutotune());
+  for (int i = 0; i < 5; i++) {
+    clockAdvance(1000);
+    hot.update(TEMP_SAFETY_MAX - 1.0f);
+  }
+  OBSERVE("avvio a caldo => stato %d, motivo=%s", (int)hot.getState(),
+          hot.getResults().errorMessage);
+  CHECK(hot.getState() == AT_ABORT);
+}
+
+TEST(pid_params_holds_exactly_the_documented_keys) {
+  ControlLogic c;
+  c.begin();
+  float p, i2, d;
+  c.getPIDParameters(p, i2, d);
+  c.setPIDParameters(p + 1.0f, i2, d);
+  bool heater = false, humid = false;
+  clockAdvance(60000);
+  c.update(20.0f, 50.0f, heater, humid); // drives the debounced save path
+  clockAdvance(15000); // PID_SAVE_DEBOUNCE_MS
+  c.update(20.0f, 50.0f, heater, humid);
+
+  size_t inNamespace = 0;
+  for (auto &kv : g_nvs.kv) {
+    if (kv.first.compare(0, 11, "pid_params|") != 0)
+      continue;
+    inNamespace++;
+    const std::string key = kv.first.substr(11);
+    CHECK(key == "kp" || key == "ki" || key == "kd" || key == "crc" ||
+          key == "fw_seq");
+  }
+  CHECK(inNamespace == 5);
+  // The autotune used to write Kp/Ki/Kd (capitalised, unchecked) into this same
+  // namespace on commit: keys nothing read, in the namespace that a CRC guards.
+  CHECK(g_nvs.kv.count("pid_params|Kp") == 0);
+}
+
 // -------------------------------------------------------------------- runner
 int main() {
   printf("\nControl-layer host tests\n");

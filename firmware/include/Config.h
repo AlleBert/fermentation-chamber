@@ -126,9 +126,9 @@
 #ifndef HUMIDITY_MAX
 #define HUMIDITY_MAX 90.0f
 #endif
-#ifndef HUMIDITY_HYSTERESIS
-#define HUMIDITY_HYSTERESIS 3.0f // % for ON/OFF control
-#endif
+// HUMIDITY_HYSTERESIS was read by ControlLogic::computeHumidityControl(), a
+// second humidity on/off law that nothing called: the piezo is driven by the
+// duty window in HumidityControl. Both are gone.
 #ifndef HUM_PI_KP
 #define HUM_PI_KP 5.0f
 #endif
@@ -172,6 +172,21 @@
 #endif
 #ifndef AUTOTUNE_VALIDATION_TIME
 #define AUTOTUNE_VALIDATION_TIME 900000   // ms - 15 minutes validation
+#endif
+#ifndef AUTOTUNE_OSC_DEADBAND_C
+#define AUTOTUNE_OSC_DEADBAND_C 0.15f    // °C - swing that counts as real motion
+#endif
+#ifndef AUTOTUNE_OSC_WINDOW_S
+#define AUTOTUNE_OSC_WINDOW_S 60         // s - reversal must happen inside this
+#endif
+#ifndef AUTOTUNE_MAX_RATE_C_PER_MIN
+#define AUTOTUNE_MAX_RATE_C_PER_MIN 8.0f // °C/min - runaway, not a strong heater
+#endif
+#ifndef AUTOTUNE_MIN_COOL_MS
+#define AUTOTUNE_MIN_COOL_MS AUTOTUNE_SAMPLE_INTERVAL // s - divisor floor
+#endif
+#ifndef AUTOTUNE_DEADTIME_RATE_C_PER_MIN
+#define AUTOTUNE_DEADTIME_RATE_C_PER_MIN 0.5f // °C/min that means the step landed
 #endif
 #ifndef AUTOTUNE_MAX_OVERSHOOT
 #define AUTOTUNE_MAX_OVERSHOOT 0.5f       // °C - max acceptable overshoot

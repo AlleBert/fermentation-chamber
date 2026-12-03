@@ -215,22 +215,6 @@ float ControlLogic::computePID(float current, float setpoint) {
   return duty;
 }
 
-bool ControlLogic::computeHumidityControl(float current, float setpoint) {
-  if (setpoint < 0.1f) {
-    return false; // OFF
-  }
-
-  float error = setpoint - current;
-
-  if (error > HUMIDITY_HYSTERESIS) {
-    return true; // Turn ON
-  } else if (error < -HUMIDITY_HYSTERESIS) {
-    return false; // Turn OFF
-  }
-
-  return (error > 0); // Default if in band
-}
-
 // PID Validation
 bool ControlLogic::validatePID(float kp, float ki, float kd) {
   // Check for NaN

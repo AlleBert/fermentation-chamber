@@ -145,7 +145,7 @@ private:
   // Control methods
   bool computeTemperatureControl(float current, float setpoint);
   static LoopConfig makeThermalConfig(float kp, float ki, float kd);
-  bool computeHumidityControl(float current, float setpoint);
+
   float computePID(float current, float setpoint);
 
   // PID Persistence (async)

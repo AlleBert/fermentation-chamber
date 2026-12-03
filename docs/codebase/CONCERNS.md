@@ -77,3 +77,22 @@
 - `webapp/src/App.tsx`, `webapp/src/components/Dashboard.tsx`, `webapp/src/components/ConnectionSettings.tsx`, `webapp/src/context/MqttContext.tsx`, `webapp/src/api/websocket.ts`
 - `shared/api-contract.json`, `shared/types.ts`
 - `git log`, `AGENTS.md`
+
+## OTA slot budget — measured 2026-12-03
+
+| Build | Image | `ota_0` (0x180000 = 1 572 864 B) | Headroom |
+|---|---|---|---|
+| `debug` (`env:esp32dev` before Task 12) | 1 328 337 B | 84.5 % | 244 527 B |
+| **`release` (current)** | **1 223 893 B** | **77.8 %** | **348 971 B** |
+
+The A/B scheme in `firmware/partitions_ota.csv` is unchanged: the release image
+stays under the 1 400 000-byte threshold that would force a
+`partitions_app2m.csv` repartition (which is a USB-only bootstrap step and would
+rescue the whole chip). RAM is at 16.0 % of the 327 680-byte app heap.
+
+Two consequences worth knowing: switching to `release` is what bought the
+headroom, and it did **not** remove the serial logs — `DEBUG_PRINT*` is gated by
+`ENABLE_DEBUG_LOGS` in `Config.h`, not by `build_type`. And the budget is per
+image: Task 22's downloader plus its verification buffer must fit in the same
+348 KB, so a heap-allocated SHA-256/streaming design is required, not a
+full-image buffer.
