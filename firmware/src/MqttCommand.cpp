@@ -56,6 +56,31 @@ bool readNumber(JsonVariantConst v, float &out) {
   return true;
 }
 
+bool readVersion(JsonVariantConst v, uint64_t &out) {
+  if (v.isNull() || v.isUnbound())
+    return false;
+  if (v.is<bool>())
+    return false;
+
+  // Integers are the only acceptable shape. `is<uint64_t>` covers values up
+  // to 2^64-1; `is<int64_t>` covers the signed half so we can reject negatives
+  // explicitly instead of letting them wrap.
+  if (v.is<uint64_t>()) {
+    out = v.as<uint64_t>();
+    return true;
+  }
+  if (v.is<int64_t>()) {
+    const int64_t signedValue = v.as<int64_t>();
+    if (signedValue < 0)
+      return false;
+    out = static_cast<uint64_t>(signedValue);
+    return true;
+  }
+  // Anything else (float, string, array, object) is rejected: a fractional
+  // timestamp is not a timestamp, and a string would be coerced silently.
+  return false;
+}
+
 CommandKind parseCommand(const char *json, size_t len, Command &out) {
   if (json == nullptr || len == 0)
     return CommandKind::NONE;

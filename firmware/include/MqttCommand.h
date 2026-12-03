@@ -62,4 +62,13 @@ CommandKind parseCommand(const char *json, size_t len, Command &out);
 // unless true is returned.
 bool readNumber(JsonVariantConst v, float &out);
 
+// Reader for the PID/version counters (`ver`).
+//
+// These are millisecond epoch values (~1.7e12) compared for last-write-wins,
+// so they must NEVER travel through a float: float32 has ~24 bits of mantissa
+// and would collapse distinct timestamps into the same value, which makes a
+// stale PID update look current. Accepts only non-negative integers; returns
+// false for bools, strings, nulls, fractions and negatives.
+bool readVersion(JsonVariantConst v, uint64_t &out);
+
 #endif // MQTT_COMMAND_H

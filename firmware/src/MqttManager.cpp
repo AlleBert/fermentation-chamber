@@ -177,21 +177,15 @@ namespace {
 // dropped before a buffer is allocated (R4); no variable-length stack array.
 constexpr unsigned int kMaxMqttPayload = 2048;
 
-// Read an optional PID version counter through readNumber(); a present but
-// non-numeric "ver" is logged and treated as 0, never silently coerced.
-uint64_t readPidVersion(JsonVariantConst ver) {
-  if (ver.isNull())
-    return 0;
-  float v = 0.0f;
-  if (!readNumber(ver, v)) {
-    DEBUG_PRINTLN("[MQTT] PID 'ver' not numeric, using 0");
-    return 0;
-  }
-  if (v <= 0.0f)
-    return 0;
-  if (v >= 18446744073709551615.0f)
-    return 0xFFFFFFFFFFFFFFFFULL;
-  return static_cast<uint64_t>(v);
+// Read the optional PID version counter. Absent means "no versioning" (0).
+// Present but not a non-negative integer is an error: the whole update is
+// dropped rather than applied with version 0, which would defeat the
+// last-write-wins check and let a stale update overwrite a newer one.
+bool readPidVersion(JsonObjectConst doc, uint64_t &version) {
+  version = 0;
+  if (!doc.containsKey("ver"))
+    return true;
+  return readVersion(doc["ver"], version);
 }
 
 } // namespace
@@ -311,7 +305,11 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
 
   // 3. PID PARAMETERS
   else if (isPidSet) {
-    uint64_t version = readPidVersion(doc["ver"]);
+    uint64_t version = 0;
+    if (!readPidVersion(doc.as<JsonObjectConst>(), version)) {
+      DEBUG_PRINTLN("[MQTT] PID update dropped: 'ver' is not a valid integer");
+      return;
+    }
 
     if (doc.containsKey("reset") && doc["reset"] == true) {
       _control->setPIDParameters(PID_KP, PID_KI, PID_KD, version);
@@ -334,7 +332,11 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
 
   // 4. HUMIDITY PI PARAMETERS
   else if (isHumPidSet) {
-    uint64_t version = readPidVersion(doc["ver"]);
+    uint64_t version = 0;
+    if (!readPidVersion(doc.as<JsonObjectConst>(), version)) {
+      DEBUG_PRINTLN("[MQTT] PI update dropped: 'ver' is not a valid integer");
+      return;
+    }
     if (doc.containsKey("reset") && doc["reset"] == true) {
       _control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI, version);
       _lastHKp = HUM_PI_KP;

@@ -826,6 +826,47 @@ TEST(mqtt_read_number_accepts_int_and_float_rejects_bool_string_null_array) {
   }
 }
 
+// A PID version is a millisecond epoch (~1.7e12) compared for last-write-wins.
+// float32 has 24 mantissa bits, so routing it through readNumber() collapsed
+// neighbouring timestamps onto the same value and made a stale update look
+// current. readVersion() must keep the integer exact.
+TEST(mqtt_pid_version_stays_exact_through_parse) {
+  // JsonVariantConst cannot be built from a scalar, so each case is a payload.
+  auto readVersionFrom = [](const char *json, uint64_t &value) {
+    DynamicJsonDocument doc(256);
+    if (deserializeJson(doc, json) != DeserializationError::Ok)
+      return false;
+    return readVersion(doc["v"], value);
+  };
+
+  uint64_t version = 0;
+
+  CHECK(readVersionFrom("{\"v\":1728000000000}", version));
+  CHECK(version == 1728000000000ULL);
+
+  // Adjacent milliseconds must stay distinct (a float32 would merge them).
+  CHECK(readVersionFrom("{\"v\":1728000000001}", version));
+  CHECK(version == 1728000000001ULL);
+
+  // A string, bool, fraction or negative is not a version.
+  CHECK(!readVersionFrom("{\"v\":\"1728000000000\"}", version));
+  CHECK(!readVersionFrom("{\"v\":true}", version));
+  CHECK(!readVersionFrom("{\"v\":1.5}", version));
+  CHECK(!readVersionFrom("{\"v\":-1}", version));
+  CHECK(!readVersionFrom("{\"v\":null}", version));
+
+  // The shape the webapp actually publishes.
+  const char *payload =
+      "{\"kp\":1.2,\"ki\":0.05,\"kd\":0.0,\"ver\":1728000000000}";
+  Command cmd;
+  CHECK(parseCommand(payload, strlen(payload), cmd) == CommandKind::NONE);
+  CHECK(readVersionFrom(payload, version) == false); // key is "ver", not "v"
+  DynamicJsonDocument doc(512);
+  CHECK(deserializeJson(doc, payload) == DeserializationError::Ok);
+  CHECK(readVersion(doc["ver"], version));
+  CHECK(version == 1728000000000ULL);
+}
+
 // -------------------------------------------------------------------- runner
 int main() {
   printf("\nControl-layer host tests\n");
