@@ -256,6 +256,9 @@
 #ifndef UPDATE_LEASE_SECONDS
 #define UPDATE_LEASE_SECONDS 1800 // s - how long a request stays honoured
 #endif
+#ifndef UPDATE_POLL_INTERVAL_MS
+#define UPDATE_POLL_INTERVAL_MS 3600000 // ms - read-only availability check (1 h)
+#endif
 #ifndef UPDATE_CHIP_ID
 #define UPDATE_CHIP_ID "esp32" // must match the manifest's chip field
 #endif

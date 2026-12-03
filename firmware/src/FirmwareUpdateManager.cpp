@@ -12,6 +12,35 @@ const unsigned long kPollIntervalMs = 1000;
 const uint16_t kMaxEmptyReads = 120; // ~2 minutes of silence
 } // namespace
 
+bool FirmwareUpdateManager::checkAvailability(uint32_t nowEpoch) {
+  char body[1600];
+  size_t len = 0;
+  ReleaseManifest candidate;
+
+  _availabilityKnown = true;
+  if (!_transport || !_transport->fetchManifest(body, sizeof(body), len)) {
+    strncpy(_availabilityReason, "manifest not reachable",
+            sizeof(_availabilityReason) - 1);
+    return false;
+  }
+  const ManifestStatus st = validateReleaseManifest(
+      body, len, nowEpoch, identity.deviceId(), UPDATE_CHIP_ID, FIRMWARE_VERSION,
+      candidate, _verifySignature, _verifyCtx);
+  if (st != ManifestStatus::OK) {
+    strncpy(_availabilityReason, manifestStatusText(st),
+            sizeof(_availabilityReason) - 1);
+    _availableRelease[0] = '\0';
+    _availableVersion[0] = '\0';
+    return false;
+  }
+  strncpy(_availableRelease, candidate.releaseId, sizeof(_availableRelease) - 1);
+  _availableRelease[sizeof(_availableRelease) - 1] = '\0';
+  strncpy(_availableVersion, candidate.version, sizeof(_availableVersion) - 1);
+  _availableVersion[sizeof(_availableVersion) - 1] = '\0';
+  _availabilityReason[0] = '\0';
+  return true;
+}
+
 void FirmwareUpdateManager::begin(UpdateJournal *journal, ControlLogic *control,
                                   SafetyManager *safety,
                                   UpdateTransport *transport,
@@ -49,9 +78,17 @@ const char *FirmwareUpdateManager::deferralReason(uint32_t nowEpoch) const {
 }
 
 void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
-  (void)nowMs;
   if (!_journal || !_transport)
     return;
+
+  // Availability poll. Read-only: it fetches the manifest the device would
+  // install and validates it, without touching a slot. Without this the
+  // dashboard would have to guess whether an update exists.
+  if ((s_isQuiescent(_journal->state())) &&
+      (uint32_t)(nowMs - _lastAvailabilityMs) >= UPDATE_POLL_INTERVAL_MS) {
+    _lastAvailabilityMs = nowMs;
+    checkAvailability(nowEpoch);
+  }
 
   const UpdateState s = _journal->state();
   if (s != UpdateState::PENDING && s != UpdateState::DEFERRED)

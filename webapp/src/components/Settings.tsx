@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { TriangleAlert, Brain } from 'lucide-react';
 import { PIDControlCard } from './PIDControlCard';
+import { UpdatePanel } from './UpdatePanel';
 import type { SystemStatus } from '../../../shared/types';
 
 interface SettingsProps {
@@ -22,6 +23,7 @@ export function Settings({ status }: SettingsProps) {
 
     return (
         <div className="settings">
+            <UpdatePanel />
             <h1 className="page-title">Impostazioni Avanzate</h1>
             <p className="page-subtitle">Configurazione sistema</p>
 

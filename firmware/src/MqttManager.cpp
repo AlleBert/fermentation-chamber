@@ -93,6 +93,13 @@ void MqttManager::begin() {
 void MqttManager::setupTls() { _wifiClient.setCACert(root_ca); }
 
 void MqttManager::update() {
+  // Publish the journal whenever it moved (called from loop(), which drives the
+  // update machine one line earlier).
+  if (_mqttClient.connected() &&
+      (updateJournal.state() != _lastPublishedUpdateState ||
+       strcmp(updateManager.availableVersion(), _lastPublishedAvailable) != 0))
+    publishUpdateStatus();
+
   if (MQTT_BROKER_URL[0] == '\0') {
     return;
   }
@@ -196,6 +203,9 @@ boolean MqttManager::reconnect() {
     _mqttClient.subscribe(humPidSetTopic.c_str(), 1);
     _mqttClient.subscribe(autotuneSetTopic.c_str(), 1);
     _mqttClient.subscribe(updateSetTopic.c_str(), 1);
+    // The dashboard needs the journal even when it is not looking at a live
+    // telemetry stream, so the state is retained on its own topic.
+    publishUpdateStatus();
 
     publishLog("success", "MQTT", "Connesso al Broker");
     // Availability reflects the broker connection, not the sensor: the device
@@ -574,6 +584,38 @@ void MqttManager::publishPIDStatus(uint64_t clientVer, const char *status) {
 
   DEBUG_PRINTF("[PID] Published status: ver=%llu, fw_seq=%u, status=%s\n",
                clientVer, _control->getFwSeq(), status);
+}
+
+void MqttManager::publishUpdateStatus() {
+  if (!_mqttClient.connected())
+    return;
+  const UpdateState s = updateJournal.state();
+  // Retained, so it is written on every change. The journal only moves on
+  // operator action or during an update, so this is a handful of writes.
+  _lastPublishedUpdateState = s;
+  strncpy(_lastPublishedAvailable, updateManager.availableVersion(),
+          sizeof(_lastPublishedAvailable) - 1);
+
+  StaticJsonDocument<320> doc;
+  doc["state"] = updateStateText(s);
+  doc["release_id"] = updateJournal.releaseId();
+  doc["request_id"] = updateJournal.requestId();
+  doc["reason"] = updateJournal.reason();
+  doc["boot_attempts"] = updateJournal.bootAttempts();
+  doc["lease_expires_at"] = updateJournal.leaseExpiresAt();
+  doc["device_id"] = identity.deviceId();
+  // What the device's own availability poll found. Read-only for the dashboard:
+  // a release is not offered by the UI, it is reported by the device.
+  doc["available_release"] = updateManager.availableRelease();
+  doc["available_version"] = updateManager.availableVersion();
+  doc["availability_reason"] = updateManager.availabilityReason();
+  doc["installed_version"] = FIRMWARE_VERSION;
+  doc["firmware_version"] = FIRMWARE_VERSION;
+
+  String buffer;
+  serializeJson(doc, buffer);
+  String topic = String("chamber/") + identity.deviceId() + "/update/status";
+  _mqttClient.publish(topic.c_str(), buffer.c_str(), true);
 }
 
 void MqttManager::publishAck(const char *msgId, const char *kind, bool applied,

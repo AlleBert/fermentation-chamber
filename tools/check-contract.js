@@ -26,6 +26,8 @@ const PATHS = {
     contract: path.join(ROOT, 'shared', 'api-contract.json'),
     firmware: path.join(ROOT, 'firmware', 'src', 'WebSrv.cpp'),
     client: path.join(ROOT, 'webapp', 'src', 'api', 'client.ts'),
+    // MQTT topics are built here, not in WebSrv.cpp
+    mqtt: path.join(ROOT, 'firmware', 'src', 'MqttManager.cpp'),
 };
 
 function read(file) {
@@ -72,6 +74,33 @@ for (const p of client) {
     }
 }
 
+// ---------------------------------------------------------------- topics
+// Topics come from firmware/src/MqttManager.cpp and from the webapp's own
+// subscriptions and publishes.
+// The MQTT surface lives in string concatenations in MqttManager.cpp, e.g.
+//   String("chamber/") + identity.deviceId() + "/set"
+// and in the webapp as `chamber/${deviceId}/...`. Both are compared against the
+// contract's `topics` section, with the device id normalised to a placeholder.
+const topicFromConcat = (src) => {
+    const found = new Set();
+    const re = /"chamber\/"\)\s*\+[^;]*?\+\s*"([A-Za-z0-9_\/-]+)"/g;
+    for (const m of src.matchAll(re)) found.add(`chamber/<deviceId>${m[1]}`);
+    const re2 = /"chamber\/"\)\s*\+\s*identity\.deviceId\(\)\s*\+\s*"([A-Za-z0-9_\/-]+)"/g;
+    for (const m of src.matchAll(re2)) found.add(`chamber/<deviceId>${m[1]}`);
+    return found;
+};
+
+const firmwareTopics = topicFromConcat(read(PATHS.mqtt));
+const clientTopics = new Set(
+    [...clientSource.matchAll(/[`'"]chamber\/\$\{[^}]+\}([A-Za-z0-9_\/-]+)[`'"]/g)]
+        .map((m) => `chamber/<deviceId>${m[1]}`)
+);
+// The webapp subscribes with a wildcard; treat chamber/+ as chamber/<deviceId>.
+for (const m of clientSource.matchAll(/['"]chamber\/\+([A-Za-z0-9_\/-]+)['"]/g))
+    clientTopics.add(`chamber/<deviceId>${m[1]}`);
+
+const contractTopics = new Set(Object.keys(contract.topics || {}));
+
 for (const p of doc) {
     if (![...firmware].some((f) => p === f || p.startsWith(f + '/'))) {
         problems.push(`contract documents ${p} but the firmware does not expose it`);
@@ -88,6 +117,23 @@ for (const p of firmware) {
     }
 }
 
+// Topics are matched exactly after normalising the id segment, because a
+// renamed topic silently breaks a dashboard that is still subscribed.
+const normTopic = (s) => s.replace(/\/\+\//g, '/<deviceId>/').replace(/<[^>]+>/g, '<id>');
+const fwT = new Set([...firmwareTopics].map(normTopic));
+const clT = new Set([...clientTopics].map(normTopic));
+const ctT = new Set([...contractTopics].map(normTopic));
+
+for (const topic of fwT)
+    if (!ctT.has(topic))
+        problems.push(`firmware publishes/subscribes topic ${topic} but the contract does not document it`);
+for (const topic of clT)
+    if (!ctT.has(topic))
+        problems.push(`webapp uses topic ${topic} but the contract does not document it`);
+for (const topic of ctT)
+    if (!fwT.has(topic) && !clT.has(topic))
+        problems.push(`contract documents topic ${topic} that neither side uses`);
+
 if (problems.length) {
     console.error('Contract drift detected:\n' + problems.map((p) => `  - ${p}`).join('\n'));
     process.exit(1);
@@ -95,5 +141,5 @@ if (problems.length) {
 
 console.log(
     `Contract OK: ${firmware.size} firmware paths, ${client.size} client paths, ` +
-    `${doc.size} documented paths`
+    `${doc.size} documented paths, ${ctT.size} topics`
 );

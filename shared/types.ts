@@ -1,6 +1,23 @@
 // TypeScript type definitions for Fermentation Chamber API
 // This file is shared between frontend and documentation
 
+export interface UpdateStatus {
+    state: 'idle' | 'pending' | 'deferred' | 'downloading' | 'verifying' |
+        'staged' | 'rebooting' | 'confirming' | 'succeeded' | 'failed' |
+        'cancelled' | 'rolled-back' | string;
+    release_id?: string;
+    request_id?: string;
+    reason?: string;
+    boot_attempts?: number;
+    lease_expires_at?: number;
+    device_id?: string;
+    firmware_version?: string;
+    available_release?: string;
+    available_version?: string;
+    availability_reason?: string;
+    installed_version?: string;
+}
+
 export interface SystemStatus {
     temperature: number;
     humidity: number;

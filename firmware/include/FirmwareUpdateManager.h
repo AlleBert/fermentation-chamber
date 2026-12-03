@@ -69,6 +69,12 @@ public:
   // is known, time(nullptr).
   void update(unsigned long nowMs, uint32_t nowEpoch);
 
+  // Read-only availability: the newest manifest the device could install, from
+  // its own periodic poll. The dashboard shows this and never infers it.
+  const char *availableRelease() const { return _availableRelease; }
+  const char *availableVersion() const { return _availableVersion; }
+  const char *availabilityReason() const { return _availabilityReason; }
+
   UpdateState state() const { return _journal ? _journal->state()
                                               : UpdateState::IDLE; }
   const ReleaseManifest &manifest() const { return _manifest; }
@@ -84,7 +90,14 @@ public:
   // one control cycle completed. Deliberately does NOT switch a load on.
   bool selfTest();
 
+  bool checkAvailability(uint32_t nowEpoch);
+
 private:
+  static bool s_isQuiescent(UpdateState s) {
+    return s == UpdateState::IDLE || s == UpdateState::SUCCEEDED ||
+           s == UpdateState::FAILED || s == UpdateState::CANCELLED ||
+           s == UpdateState::ROLLED_BACK;
+  }
   void stepPending(uint32_t nowEpoch);
   void stepDownloading();
   void stepVerifying();
@@ -101,6 +114,11 @@ private:
   UpdateTransport *_transport = nullptr;
 
   ReleaseManifest _manifest;
+  char _availableRelease[32] = {0};
+  char _availableVersion[24] = {0};
+  char _availabilityReason[64] = {0};
+  unsigned long _lastAvailabilityMs = 0;
+  bool _availabilityKnown = false;
   uint8_t _chunk[1024];
   bool _haveManifest = false;
 };

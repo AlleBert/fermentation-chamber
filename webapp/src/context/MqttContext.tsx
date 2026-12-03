@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useRef, ReactNode } from 'react';
 import mqtt, { MqttClient } from 'mqtt';
 import { logger } from '../utils/logger';
-import { SystemStatus } from '../../../shared/types';
+import { SystemStatus, UpdateStatus } from '../../../shared/types';
 
 // Use SystemStatus directly instead of redefining TelemetryData
 // but alias it for compatibility if needed, or just replace usages.
@@ -18,7 +18,8 @@ interface MqttContextType {
     logs: any[];
     connect: (brokerUrl: string, options: any) => void;
     disconnect: () => void;
-    publish: (topic: string, message: string) => void;
+    publish: (topic: string, message: string) => boolean;
+    updateStatus: UpdateStatus | null;
     clearLogs: () => void;
     isConfigured: boolean;
 }
@@ -30,6 +31,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const [connectionStatus, setConnectionStatus] = useState<'Connected' | 'Disconnected' | 'Connecting' | 'Error'>('Disconnected');
     const [deviceAvailability, setDeviceAvailability] = useState<'online' | 'offline' | 'unknown'>('unknown');
     const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
+    const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
     const [pidParams, setPidParams] = useState<any | null>(null);
     const [presets, setPresets] = useState<any[]>([]);
     const [isConfigured, setIsConfigured] = useState(false);
@@ -105,7 +107,8 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 'chamber/+/log',
                 'chamber/+/availability',
                 'chamber/+/preset/list',
-                'chamber/+/pid/status'
+                'chamber/+/pid/status',
+                'chamber/+/update/status'
             ]);
         });
 
@@ -133,6 +136,16 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     }
                 } catch (e) {
                     logger.mqtt.error('Failed to parse PID status', e);
+                }
+            } else if (topic.endsWith('/update/status')) {
+                // Must be tested before the plain /status branch: the same
+                // suffix matcher would otherwise merge an update record into
+                // the telemetry object.
+                try {
+                    setUpdateStatus(JSON.parse(payloadStr));
+                    logger.mqtt.inbound('Update Status', JSON.parse(payloadStr));
+                } catch (e) {
+                    logger.mqtt.error('Failed to parse update status', e);
                 }
             } else if (topic.endsWith('/status')) {
                 try {
@@ -223,9 +236,12 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 logger.mqtt.outbound(topic, finalMessage);
             }
             client.publish(topic, finalMessage, { qos: 1 });
-        } else {
-            console.warn('[MQTT OUTBOUND] Cannot publish: client not connected');
+            // Returning the truth is what lets a caller stop claiming success:
+            // the old void return made every toast a lie when the socket was down.
+            return true;
         }
+        console.warn('[MQTT OUTBOUND] Cannot publish: client not connected');
+        return false;
     };
 
     const clearLogs = () => {
@@ -235,7 +251,8 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return (
         <MqttContext.Provider value={{
             client, connectionStatus, deviceAvailability, telemetry, pidParams,
-            presets, logs, connect, disconnect, publish, clearLogs, isConfigured
+            presets, logs, connect, disconnect, publish, clearLogs, isConfigured,
+            updateStatus
         }}>
             {children}
         </MqttContext.Provider>

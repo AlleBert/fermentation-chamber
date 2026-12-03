@@ -402,5 +402,171 @@
     "403": "Forbidden - Action not allowed in current mode",
     "500": "Internal Server Error - Hardware or system error",
     "503": "Service Unavailable - Sensor error or system not ready"
+  },
+  "topics": {
+    "chamber/<deviceId>/status": {
+      "retained": true,
+      "direction": "device -> cloud",
+      "schema": {
+        "temperature": "number",
+        "humidity": "number",
+        "heater": "boolean",
+        "humidifier": "boolean",
+        "mode": "string",
+        "device_id": "string",
+        "ip": "string",
+        "uptime": "number",
+        "version": "string",
+        "rssi": "number",
+        "heater_power": "number",
+        "cycle_energy": "number",
+        "cycle_cost": "number",
+        "pending_rearm": "boolean",
+        "pid_debug": "object",
+        "active_program": "object",
+        "autotune": "object",
+        "sensor": "string"
+      }
+    },
+    "chamber/<deviceId>/update/request": {
+      "retained": false,
+      "direction": "cloud -> device",
+      "schema": {
+        "requestId": "string (uuid, unique per click)",
+        "releaseId": "string"
+      }
+    },
+    "chamber/<deviceId>/update/ack": {
+      "retained": false,
+      "direction": "device -> cloud",
+      "schema": {
+        "requestId": "string",
+        "releaseId": "string",
+        "accepted": "boolean",
+        "reason": "string"
+      }
+    },
+    "chamber/<deviceId>/update/status": {
+      "retained": true,
+      "direction": "device -> cloud",
+      "schema": {
+        "state": "string (idle|pending|deferred|downloading|verifying|staged|rebooting|confirming|succeeded|failed|cancelled|rolled-back)",
+        "release_id": "string",
+        "request_id": "string",
+        "reason": "string",
+        "boot_attempts": "number",
+        "lease_expires_at": "number",
+        "device_id": "string",
+        "firmware_version": "string",
+        "available_release": "string",
+        "available_version": "string",
+        "availability_reason": "string",
+        "installed_version": "string"
+      }
+    },
+    "chamber/<deviceId>/set": {
+      "retained": false,
+      "direction": "cloud -> device",
+      "schema": {
+        "mode": "string",
+        "temperature": "number",
+        "humidity": "number",
+        "action": "string"
+      }
+    },
+    "chamber/<deviceId>/set/ack": {
+      "retained": false,
+      "direction": "device -> cloud",
+      "schema": {
+        "msgId": "string",
+        "kind": "string",
+        "applied": "boolean",
+        "reason": "string"
+      }
+    },
+    "chamber/<deviceId>/log": {
+      "retained": false,
+      "direction": "device -> cloud",
+      "schema": {
+        "level": "string",
+        "component": "string",
+        "message": "string"
+      }
+    },
+    "chamber/<deviceId>/availability": {
+      "retained": true,
+      "direction": "device -> cloud",
+      "schema": {
+        "value": "online|offline (offline is the LWT)"
+      }
+    },
+    "chamber/<deviceId>/pid/status": {
+      "retained": true,
+      "direction": "device -> cloud",
+      "schema": {
+        "kp": "number",
+        "ki": "number",
+        "kd": "number",
+        "h_kp": "number",
+        "h_ki": "number",
+        "ver": "number",
+        "boot": "boolean"
+      }
+    },
+    "chamber/<deviceId>/preset/list": {
+      "retained": true,
+      "direction": "device -> cloud",
+      "schema": {
+        "presets": "array"
+      }
+    },
+    "chamber/<deviceId>/metrics": {
+      "retained": false,
+      "direction": "device -> cloud",
+      "schema": {
+        "free_heap": "number"
+      }
+    },
+    "chamber/<deviceId>/preset/set": {
+      "retained": false,
+      "direction": "cloud -> device",
+      "schema": {
+        "action": "string (create|update|delete|request_presets)",
+        "id": "string",
+        "name": "string",
+        "temperature": "number",
+        "humidity": "number",
+        "durationMinutes": "number"
+      }
+    },
+    "chamber/<deviceId>/pid/set": {
+      "retained": false,
+      "direction": "cloud -> device",
+      "schema": {
+        "kp": "number",
+        "ki": "number",
+        "kd": "number",
+        "ver": "number (monotonic; stale is dropped)",
+        "reset": "boolean"
+      }
+    },
+    "chamber/<deviceId>/pid/humidity/set": {
+      "retained": false,
+      "direction": "cloud -> device",
+      "schema": {
+        "kp": "number (0..1000)",
+        "ki": "number (0..1000)",
+        "ver": "number",
+        "reset": "boolean"
+      }
+    },
+    "chamber/<deviceId>/autotune/set": {
+      "retained": false,
+      "direction": "cloud -> device",
+      "schema": {
+        "action": "string (start|abort)",
+        "type": "string (thermal|humidity); humidity answers unsupported"
+      }
+    }
   }
 }

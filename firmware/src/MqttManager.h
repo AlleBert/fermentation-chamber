@@ -2,6 +2,7 @@
 #define MQTT_MANAGER_H
 
 #include "Config.h"
+#include "UpdateJournal.h"
 #include <Arduino.h>
 #include <PubSubClient.h>
 #include <WiFiClientSecure.h>
@@ -20,6 +21,7 @@ public:
   void loop();
 
   bool isConnected();
+  void publishUpdateStatus();
   void publishAck(const char *msgId, const char *kind, bool applied,
                   const char *reason);
   void publishStatus(float temp, float hum, bool heater, bool humidifier,
@@ -56,6 +58,8 @@ private:
 
   // Boot flag for firmware restart detection
   bool _isFirstPublishPostBoot;
+  UpdateState _lastPublishedUpdateState = UpdateState::IDLE;
+  char _lastPublishedAvailable[24] = {0};
 
   // Metrics timing
   unsigned long _lastMetricsPublish;
