@@ -6,12 +6,14 @@
 HumidityControl::HumidityControl()
     : _kp(HUM_PI_KP), _ki(HUM_PI_KI), _integral(0.0f), _lastFilteredRH(0.0f),
       _lastUpdateTime(0), _currentVersion(0), _sampleIdx(0),
-      _currentDutyCycle(0.0f), _windowStartTime(0), _atState(H_AT_IDLE) {
+      _currentDutyCycle(0.0f), _windowStartTime(0) {
   for (int i = 0; i < 3; i++)
     _samples[i] = 0.0f;
-  // The struct's own default members already zero this; the assignment states
-  // the intent at the site that a caller would trust.
   _results = HumAutotuneResults{};
+  // The refusal has to be readable by whoever asks for the results, not only by
+  // whoever tries to start it.
+  strncpy(_results.errorMessage, autotuneReason(),
+          sizeof(_results.errorMessage) - 1);
 }
 
 void HumidityControl::begin() {
@@ -35,11 +37,9 @@ bool HumidityControl::update(float rawHumidity, float setpoint, bool &output) {
     return false;
   }
 
-  if (isAutotuneRunning()) {
-    handleAutotune(filteredRH);
-    // In autotune, handleAutotune sets _currentDutyCycle
-  } else {
-    // PI Control Logic
+  // No autotune branch: isAutotuneRunning() is constant false and the stub FSM
+  // that used to sit here is deleted.
+  {
     if (setpoint < 0.1f) {
       _currentDutyCycle = 0.0f;
       _integral = 0.0f;
@@ -91,71 +91,17 @@ bool HumidityControl::computeTemporalPWM(float dutyCycle) {
   return (now - _windowStartTime < onTime);
 }
 
-void HumidityControl::handleAutotune(float filteredRH) {
-  unsigned long now = millis();
-  unsigned long elapsed = now - _atStateStartTime;
-
-  switch (_atState) {
-  case H_AT_BASELINE:
-    _currentDutyCycle = 0.0f;
-    if (elapsed > HUM_AT_BASELINE_MS) {
-      _atState = H_AT_STEP_ON;
-      _atStateStartTime = now;
-      DEBUG_PRINTLN("[HUM-AT] Baseline OK, starting STEP_ON");
-    }
-    break;
-
-  case H_AT_STEP_ON:
-    _currentDutyCycle = 100.0f;
-    if (elapsed > HUM_AT_STEP_ON_MS) {
-      _atState = H_AT_OBSERVE;
-      _atStateStartTime = now;
-      _currentDutyCycle = 0.0f;
-      DEBUG_PRINTLN("[HUM-AT] Pulse finished, observing rise");
-    }
-    break;
-
-  case H_AT_OBSERVE:
-    _currentDutyCycle = 0.0f;
-    // Sampling for analysis would happen here
-    if (elapsed > HUM_AT_OBSERVE_MS) {
-      _atState = H_AT_CALCULATE;
-      _atStateStartTime = now;
-    }
-    break;
-
-  case H_AT_CALCULATE:
-    // Simplified calculation for now
-    _results.success = true;
-    _atState = H_AT_COMMIT;
-    break;
-
-  case H_AT_COMMIT:
-    saveParams();
-    _atState = H_AT_IDLE;
-    break;
-
-  case H_AT_ABORT:
-    _currentDutyCycle = 0.0f;
-    _atState = H_AT_IDLE;
-    break;
-
-  default:
-    break;
-  }
-}
-
 bool HumidityControl::startAutotune() {
-  if (isAutotuneRunning())
-    return false;
-  _atState = H_AT_BASELINE;
-  _atStartTime = millis();
-  _atStateStartTime = _atStartTime;
-  _atData.clear();
-  return true;
+  // There is no step-response sampling behind this call. The stub used to run
+  // the timings, set _results.success = true and persist the gains unchanged -
+  // it told the operator a tuning had happened when nothing was measured.
+  DEBUG_PRINTLN("[HUM-AT] refused: no step-response sampling is implemented");
+  return false;
 }
 
-void HumidityControl::abortAutotune() { _atState = H_AT_ABORT; }
+void HumidityControl::abortAutotune() {
+  DEBUG_PRINTLN("[HUM-AT] refused: no autotune to abort");
+}
 
 bool HumidityControl::setPIParameters(float kp, float ki, uint64_t version) {
   // These gains drive the piezo duty cycle and are persisted to NVS. Nothing

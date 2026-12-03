@@ -567,19 +567,15 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
 
     // Autotune Status Integration
     JsonObject atStatus = doc.createNestedObject("autotune");
-    bool humRunning = _control->isHumidityAutotuneRunning();
     bool thermalRunning = autotune.isRunning();
 
-    atStatus["running"] = humRunning || thermalRunning;
-    atStatus["type"] =
-        humRunning ? "humidity" : (thermalRunning ? "thermal" : "none");
+    // Only the thermal side exists; the humidity branch reported a fake 50%.
+    atStatus["running"] = thermalRunning;
+    atStatus["type"] = thermalRunning ? "thermal" : "none";
 
     if (thermalRunning) {
       atStatus["state"] = autotune.getStateString();
       atStatus["progress"] = autotune.getProgress();
-    } else if (humRunning) {
-      atStatus["state"] = String((int)_control->getHumidityAutotuneState());
-      atStatus["progress"] = 50; // Match APIHandler behavior
     } else {
       atStatus["state"] = "Idle";
       atStatus["progress"] = 0;

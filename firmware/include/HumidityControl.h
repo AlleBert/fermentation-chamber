@@ -7,7 +7,6 @@
 #include "Config.h"
 #include "HumidityTypes.h"
 #include <Arduino.h>
-#include <vector>
 
 class HumidityControl {
 public:
@@ -22,13 +21,15 @@ public:
   bool setPIParameters(float kp, float ki, uint64_t version = 0);
   void getPIParameters(float &kp, float &ki, uint64_t &version);
 
-  // Autotune Control
+  // Autotune: not implemented, and no longer pretending otherwise. Every
+  // entry point refuses with the same reason the API reports.
   bool startAutotune();
   void abortAutotune();
-  HumAutotuneState getAutotuneState() const { return _atState; }
-  bool isAutotuneRunning() const {
-    return _atState != H_AT_IDLE && _atState != H_AT_ABORT;
+  static const char *autotuneReason() {
+    return "humidity autotune unsupported: no step-response sampling is "
+           "implemented";
   }
+  bool isAutotuneRunning() const { return false; }
   const HumAutotuneResults &getResults() const { return _results; }
 
   // Telemetry
@@ -52,17 +53,12 @@ private:
   unsigned long _windowStartTime;
   static const unsigned long TW_DURATION = 10000; // 10s Window
 
-  // Autotune State
-  HumAutotuneState _atState;
-  unsigned long _atStartTime;
-  unsigned long _atStateStartTime;
-  std::vector<HumDataPoint> _atData;
+  // The only autotune state is the refusal, written once in the constructor.
   HumAutotuneResults _results;
 
   // Internal methods
   float applyMedianFilter(float raw);
   bool computeTemporalPWM(float dutyCycle);
-  void handleAutotune(float filteredRH);
 
   // Persistence
   void saveParams();

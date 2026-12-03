@@ -983,7 +983,9 @@ TEST(hum_autotune_results_are_zeroed_before_any_run) {
   CHECK(r.model.ascentRate == 0.0f);
   CHECK(!r.model.valid);
   CHECK(!r.success);
-  CHECK(r.errorMessage[0] == '\0');
+  // Task 7 required a terminated buffer; Task 13 put the refusal reason in it.
+  // What must never happen is an unterminated array serialized as a string.
+  CHECK(strnlen(r.errorMessage, sizeof(r.errorMessage)) < sizeof(r.errorMessage));
 }
 
 // ------------------------------------------- rejections are visible to callers
@@ -1111,6 +1113,27 @@ TEST(long_press_survives_the_millis_rollover) {
   // expires instead of being swallowed.
   CHECK(!r.update(true, 0x000025B8u));
   CHECK(r.update(true, 0x00003100u)); // 0x800 + 11008 ms, past the cooldown
+}
+
+// ------------------------------------------- the humidity "autotune"
+// The stub FSM ran BASELINE -> STEP_ON -> OBSERVE, computed nothing, set
+// success = true and saved the gains it started with. Callers were told a
+// tuning had happened. It must refuse, in words.
+TEST(humidity_autotune_reports_unsupported) {
+  World w;
+  w.reset();
+  w.control.begin();
+
+  const size_t keysBefore = g_nvs.kv.size();
+  CHECK(!w.control.startHumidityAutotune());
+  CHECK(!w.control.isHumidityAutotuneRunning());
+
+  // Nothing was measured, so nothing may have been persisted or claimed.
+  CHECK(g_nvs.kv.size() == keysBefore);
+  const HumAutotuneResults &r = w.control.getHumidityAutotuneResults();
+  CHECK(!r.success);
+  CHECK(std::string(r.errorMessage).find("unsupported") != std::string::npos);
+  CHECK(r.Kp == 0.0f && r.Ki == 0.0f);
 }
 
 // -------------------------------------------------------------------- runner

@@ -245,19 +245,29 @@
       }
     },
     "POST /api/autotune/humidity/start": {
-      "description": "Start the humidity PI autotune",
+      "description": "Not implemented: the device answers 501 with the reason. The stub that used to run phase timings and report success is deleted.",
       "auth": "required (X-Api-Token)",
       "response": {
         "success": "boolean",
         "message": "string"
+      },
+      "error_response": {
+        "http_status": 501,
+        "success": false,
+        "message": "humidity autotune unsupported: no step-response sampling is implemented"
       }
     },
     "POST /api/autotune/humidity/abort": {
-      "description": "Abort the humidity PI autotune",
+      "description": "Not implemented: nothing can be running, so nothing can be aborted.",
       "auth": "required (X-Api-Token)",
       "response": {
         "success": "boolean",
         "message": "string"
+      },
+      "error_response": {
+        "http_status": 501,
+        "success": false,
+        "message": "humidity autotune unsupported: no step-response sampling is implemented"
       }
     },
     "GET /api/autotune/status": {
@@ -278,7 +288,7 @@
       }
     },
     "GET /api/autotune/humidity/status": {
-      "description": "Humidity autotune status",
+      "description": "Humidity autotune status — sempre `unsupported`: la funzione non e' implementata.",
       "response": {
         "running": "boolean",
         "state": "number",
@@ -286,7 +296,7 @@
       }
     },
     "GET /api/autotune/humidity/results": {
-      "description": "Humidity autotune results",
+      "description": "Humidity autotune results — sempre `unsupported`: la funzione non e' implementata.",
       "response": {
         "success": "boolean",
         "kp": "number",

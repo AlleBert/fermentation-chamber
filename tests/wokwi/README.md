@@ -16,12 +16,13 @@ e lancia `wokwi-cli` headless. Log in `tests/wokwi/logs/` (git-ignored).
 - **Il comando arriva dall'immagine LittleFS.** `active_program.json` seminato nel
   filesystem viene ripristinato da `ControlLogic::loadProgramState()`, che rimette
   `MODE_AUTO` e i setpoint. Un caso usa `remaining: 0` per verificare il contrario.
-- **Le autotune non sono innescabili da scenario.** Il profilo `fast` definisce
-  `TEST_START_HUM_AUTOTUNE`, letto in `main.cpp` sotto `#ifdef`: mai definito in
-  un build di produzione.
-- **Il profilo `fast` comprime solo i tempi**, non le leggi: i `HUM_AT_*` di
-  `Config.h` passano da 120/30/300 s a 5/3/8 s. Senza, quel caso costa 7,5 minuti
-  di quota.
+- **L'autotune umidita' non esiste.** Risponde `unsupported` e i suoi `HUM_AT_*`
+  di `Config.h` sono stati rimossi insieme alla FSM che li leggeva; non c'e' piu'
+  alcun hook di test (`TEST_START_HUM_AUTOTUNE` era definito solo in build di
+  test, mai in produzione).
+- **Il profilo `fast` e' ora un no-op.** Serviva solo a comprimere quelle fasi;
+  preservato per non toccare la tabella CASES, genera un `test_overrides.h`
+  vuoto.
 - **NVS non sopravvive tra run**: il round-trip `scrivi → riavvia → leggi` per
   `pid_params`/`hum_params` e' Tier 2 (board reale). Qui si verifica solo il
   ramo a NVS vuota.
@@ -33,15 +34,19 @@ e lancia `wokwi-cli` headless. Log in `tests/wokwi/logs/` (git-ignored).
 | T01 | plain | assente | boot completo, NVS vuota, `API token protection enabled`, `Update path: usb-only (no LAN ota)` (il runner vieta inoltre `OTA` maiuscolo nel log), watchdog armato, e **GPIO26/25 LOW con camera a 8 °C e 20 % RH**: nessun attuatore senza comando |
 | T02 | plain | attivo | richiesta attiva sotto setpoint; **sotto `TEMP_SAFETY_MIN` si scalda ancora**; lettura implausibile (130 °C) → fail-safe entro `SENSOR_HEALTH_TIMEOUT` senza latch; 46 °C → latch di emergenza e attuatori spenti |
 | T03 | plain | scaduto | `remaining: 0` → nessun ripristino, attuatori spenti (asserito anche come `--fail-text` dal runner) |
-| T06 | fast | attivo | autotune umidita' arriva a COMMIT salvando **Kp=5.00 Ki=0.10**, cioe' i default di `Config.h` |
+| T06 | plain | attivo | **nessun log `[HUM-AT]`**: la FSM finta e' cancellata, l'autotune umidita' risponde `unsupported` (il runner la vieta come `--fail-text`) |
 
 ## Test di caratterizzazione
 
-**T06 passa oggi perche' assere il difetto, non il comportamento voluto.** Il log
-mostra che l'autotune impegna 5+3+8 s di stato `STEP_ON`/`OBSERVE`, poi scrive i
-guadagni senza aver mai stimato nulla (`_atData` non viene popolato,
-`_results.Kp/Ki` non vengono assegnati). Quando B1 verra' corretto, T06 va
-riscritto per attendere valori **diversi** dai default e un `HumPIModel` popolato.
+**T06 era un test di caratterizzazione del difetto ed e' stato riscritto.** La FSM
+impegnava 5+3+8 s di `STEP_ON`/`OBSERVE`, poneva `success = true` senza mai
+popolare `_atData` e salvava i guadagni cosi' come erano (Kp=5.00, Ki=0.10 = i
+default di `Config.h`): riferiva una taratura avvenuta quando nulla era stato
+misurato. Ora `startAutotune()` rifiuta, gli stati `H_AT_*` e i `HUM_AT_*` non
+esistono piu', e lo scenario asserisce l'assenza di quei log.
+
+Lo scenario **non e' stato eseguito**: il free plan Wokwi ha esaurito i minuti CI
+mensili il 2026-12-03. Va rieseguito alla ripresa della finestra (Tier 1).
 
 Le altre evidenze raccolte (A1 deadband termica assente, A5/A6 duty della PWM
 temporale, D1 guard runtime umidita', B3 autotune termica) richiedono il plant

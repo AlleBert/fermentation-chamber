@@ -402,7 +402,7 @@ void ControlLogic::getHumidityPIParameters(float &kp, float &ki,
   humidityControl->getPIParameters(kp, ki, version);
 }
 
-bool ControlLogic::startHumidityAutotune() {
+bool ControlLogic::startHumidityAutotune() {  // always false, see below
   if (mode != MODE_AUTO)
     return false;
   return humidityControl->startAutotune();
@@ -420,13 +420,6 @@ HumAutotuneResults ControlLogic::getHumidityAutotuneResults() {
   }
   // Value-initialized: every member defaults to zero/false, not to the stack.
   return HumAutotuneResults{};
-}
-
-HumAutotuneState ControlLogic::getHumidityAutotuneState() {
-  if (humidityControl) {
-    return humidityControl->getAutotuneState();
-  }
-  return H_AT_IDLE;
 }
 
 // Get PID Parameters with version

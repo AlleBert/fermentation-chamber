@@ -40,7 +40,7 @@ public:
   void abortHumidityAutotune();
   bool isHumidityAutotuneRunning();
   HumAutotuneResults getHumidityAutotuneResults();
-  HumAutotuneState getHumidityAutotuneState();
+
 
   // Control update (call with current readings)
   void update(float currentTemp, float currentHumidity, bool &heaterOutput,

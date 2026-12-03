@@ -138,15 +138,8 @@
 
 // Humidity autotune phase durations. These were literals inside
 // HumidityControl::handleAutotune(); named so the suite can compress them.
-#ifndef HUM_AT_BASELINE_MS
-#define HUM_AT_BASELINE_MS 120000 // 2 minutes baseline
-#endif
-#ifndef HUM_AT_STEP_ON_MS
-#define HUM_AT_STEP_ON_MS 30000 // 30 s piezo pulse
-#endif
-#ifndef HUM_AT_OBSERVE_MS
-#define HUM_AT_OBSERVE_MS 300000 // 5 minutes observation
-#endif
+// HUM_AT_* phase timings were removed with the stub humidity autotune they
+// drove: the feature reports "unsupported" instead of running them.
 
 // PID parameters (for temperature control)
 #ifndef PID_KP

@@ -1,4 +1,5 @@
 #include "APIHandler.h"
+#include "HumidityControl.h" // autotuneReason()
 #include "PIDAutotune.h"
 #include "MqttCommand.h" // readVersion: the REST path honours the same monotonic version as MQTT
 #include <LittleFS.h>
@@ -367,11 +368,13 @@ bool APIHandler::handleAutotuneAbort(String &responseMsg) {
 
 // Humidity Autotune Implementations
 String APIHandler::getHumidityAutotuneStatusJson() {
+  // There is no humidity autotune to report progress on. Saying "state 50%"
+  // made an unimplemented feature look like one in flight.
   StaticJsonDocument<256> doc;
-  doc["running"] = control->isHumidityAutotuneRunning();
-  doc["state"] = (int)control->getHumidityAutotuneState();
-  // Progress is simplified
-  doc["progress"] = control->isHumidityAutotuneRunning() ? 50 : 0;
+  doc["running"] = false;
+  doc["state"] = "unsupported";
+  doc["progress"] = 0;
+  doc["error"] = HumidityControl::autotuneReason();
 
   String response;
   serializeJson(doc, response);
@@ -379,22 +382,14 @@ String APIHandler::getHumidityAutotuneStatusJson() {
 }
 
 bool APIHandler::handleHumidityAutotuneStart(String &responseMsg) {
-  if (control->isHumidityAutotuneRunning()) {
-    responseMsg = "Humidity autotune already running";
-    return false;
-  }
-  if (control->startHumidityAutotune()) {
-    responseMsg = "Humidity autotune started";
-    return true;
-  }
-  responseMsg = "Failed to start humidity autotune";
+  // 501, not 400: nothing about the request was wrong, the feature is absent.
+  responseMsg = HumidityControl::autotuneReason();
   return false;
 }
 
 bool APIHandler::handleHumidityAutotuneAbort(String &responseMsg) {
-  control->abortHumidityAutotune();
-  responseMsg = "Humidity autotune aborted";
-  return true;
+  responseMsg = HumidityControl::autotuneReason();
+  return false;
 }
 
 String APIHandler::getHumidityAutotuneResultsJson() {
