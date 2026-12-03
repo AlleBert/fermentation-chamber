@@ -43,7 +43,11 @@ No relational/cloud database.
   (`pio run -e esp32dev -t upload`). A signed device-pull updater is planned.
   An unknown `/api/...` URI now answers `404` in JSON instead of hanging.
 - WebSocket: `/ws`, broadcast every 1 s. Evidence: `firmware/src/WebSrv.cpp:292-298`.
-- **Authentication: `X-Api-Token` on all write endpoints** (`API_TOKEN`, fail-closed when unset). No network firmware-update endpoint exists.
+- **Authentication: `X-Api-Token` on all write endpoints** (`API_TOKEN`). **Caveat: an empty
+  `API_TOKEN` currently lets writes through** (`isAuthorized()` returns `true`, and `WebSrv.cpp`
+  prints an "UNPROTECTED write API" warning at boot). Task 2 turns a missing token into a build
+  `#error`, adds a constant-time compare and a 401 lockout. No network firmware-update endpoint
+  exists.
 
 ### 5) MQTT Topics
 
@@ -56,7 +60,7 @@ No relational/cloud database.
 
 | Aspect | Current state | Evidence |
 |---|---|---|
-| Device HTTP API | `X-Api-Token` required on writes; constant-time compare | `firmware/src/WebSrv.cpp` |
+| Device HTTP API | `X-Api-Token` required on writes; **empty token = writes open** until Task 2 | `firmware/src/WebSrv.cpp:271-282` |
 | Device OTA | removed (USB-only until the signed device-pull updater lands) | `docs/DEPLOYMENT.md` OTA section |
 | Device secrets | git-ignored `secrets.h`, generated from `.env` | `tools/gen-secrets.js` |
 | Browser broker credentials | typed by the user, stored in `localStorage` | `ConnectionSettings.tsx:7-19`, `MqttContext.tsx:100` |
@@ -67,7 +71,7 @@ No relational/cloud database.
 - `firmware/include/Config.h`, `firmware/src/MqttManager.cpp`, `firmware/src/WebSrv.cpp`
 - `webapp/src/context/MqttContext.tsx`, `webapp/src/components/ConnectionSettings.tsx`
 - `shared/api-contract.json`
-- grep for auth (`firmware/src`, `firmware/include`) — `X-Api-Token` on write routes, constant-time compare
+- grep for auth (`firmware/src`, `firmware/include`) — `X-Api-Token` on write routes (`isAuthorized`)
 
 ## Extended Sections (Optional)
 

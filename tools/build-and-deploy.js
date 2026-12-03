@@ -97,9 +97,9 @@ console.log('✅ Build and Deploy Complete!');
 console.log('========================================');
 console.log('Next steps:');
 console.log('1. Upload filesystem to ESP32:');
-console.log('   cd ../firmware; pio run --target uploadfs');
+console.log('   cd ../firmware; pio run -e esp32dev -t uploadfs');
 console.log('2. Upload firmware to ESP32:');
-console.log('   cd ../firmware; pio run --target upload');
+console.log('   cd ../firmware; pio run -e esp32dev -t upload');
 console.log('========================================\n');
 
 // Helper function to copy directory recursively

@@ -53,10 +53,10 @@ Evidence: `ls` of the repo root; scan "DIRECTORY TREE" in `/tmp/opencode/codebas
 | `firmware/src/PIDAutotune.cpp` | autotune state machine | 682 |
 | `firmware/src/DisplayManager.cpp` | TFT rendering | 543 |
 | `firmware/src/MqttManager.cpp` | MQTT topics (remote path) | 534 |
-| `firmware/src/WebSrv.cpp` | HTTP server, WS broadcast | 308 |
+| `firmware/src/WebSrv.cpp` | HTTP server, WS broadcast | 324 |
 | `firmware/src/SafetyManager.cpp` | limits, runtimes, watchdog, emergency | 179 |
 | `firmware/src/HardwareManager.cpp` | I2C sensor + actuator pins | 233 |
-| `firmware/src/NetworkManager.cpp` | WiFi (no LAN firmware-update service) | 115 |
+| `firmware/src/NetworkManager.cpp` | WiFi (no LAN firmware-update service) | 80 |
 | `firmware/include/Config.h` | pins, tuning, credentials (source of truth) | 156 |
 | `webapp/src/App.tsx` | routing, WS/REST wiring, MQTT gate | — |
 | `webapp/src/context/MqttContext.tsx` | MQTT topics + connection state | — |

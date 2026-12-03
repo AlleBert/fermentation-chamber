@@ -35,7 +35,7 @@
 
 | Risk | OWASP category | Evidence | Current mitigation | Gap |
 |------|----------------|----------|--------------------|-----|
-| Unauthenticated control endpoints on a device driving mains | A01 Broken Access Control | `firmware/src/WebSrv.cpp:200-236` | none | auth on writes |
+| Unauthenticated control endpoints on a device driving mains | A01 Broken Access Control | `firmware/src/WebSrv.cpp:200-236` | `X-Api-Token` on writes, but an empty `API_TOKEN` still lets them through | build must fail without a token (plan Task 2) |
 | Unauthenticated OTA firmware replacement | A08 Software/Data Integrity Failures | **resolved**: `ArduinoOTA` and `POST /api/ota` deleted | USB-only until the signed device-pull updater lands | signed manifest + A/B slots (plan M5) |
 | Secrets in version control | A02 Cryptographic Failures / A05 Misconfiguration | `firmware/include/Config.h:12-47` | none | rotate + externalize |
 | Broker credentials in the browser | A01/A07 | `ConnectionSettings.tsx:7-19`, `MqttContext.tsx:100` | TLS to broker | move to server-side gateway / ACL |

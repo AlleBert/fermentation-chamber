@@ -8,14 +8,14 @@ echo ""
 cd "$(dirname "$0")/../firmware"
 
 # Upload filesystem using PlatformIO
-pio run --target uploadfs
+pio run -e esp32dev -t uploadfs
 
 if [ $? -eq 0 ]; then
   echo ""
   echo "✅ Filesystem uploaded successfully!"
   echo ""
   echo "Next step: Upload firmware"
-  echo "  pio run --target upload"
+  echo "  pio run -e esp32dev -t upload"
 else
   echo ""
   echo "❌ Filesystem upload failed!"

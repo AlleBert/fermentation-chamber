@@ -35,7 +35,7 @@ Evidence: `firmware/src/main.cpp:20-28`, `firmware/src/WebSrv.cpp`, `firmware/sr
 ### 3) Data Flow (single loop, cooperative)
 
 `main.cpp:loop()` order:
-1. `safety.feedWatchdog()`
+1. `esp_task_wdt_reset()`
 2. `hardware.update()` → `hardware.readSensor(currentTemperature, currentHumidity)` (rate-limited by `SENSOR_READ_INTERVAL`, 5 s)
 3. if operational and sensor healthy: `safety.checkSafety(...)` → `autotune.update(...)` → `control.update(...)` → `hardware.setHeater/setHumidifier`; else actuators forced OFF
 4. `webServer.update()` (WS broadcast every `WS_BROADCAST_INTERVAL`, 1 s)
@@ -45,7 +45,7 @@ Evidence: `firmware/src/main.cpp:20-28`, `firmware/src/WebSrv.cpp`, `firmware/sr
 
 Write path (REST): handler → mutates Control/Hardware → `api.onSyncRequired()` callback (`main.cpp:95-105`) → MQTT publish + `webServer.broadcastUpdate()`.
 
-Evidence: `firmware/src/main.cpp:118-195`, `firmware/include/Config.h:127-129`.
+Evidence: `firmware/src/main.cpp:153-228`, `firmware/include/Config.h:127-129`.
 
 ### 4) Patterns and Conventions
 

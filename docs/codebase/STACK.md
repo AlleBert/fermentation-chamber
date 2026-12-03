@@ -58,8 +58,8 @@ npm run dev:sim        # :3000 -> http://localhost:8180 (Wokwi gateway)
 
 # firmware (run in firmware/)
 pio run
-pio run -t upload
-pio run -t uploadfs
+pio run -e esp32dev -t upload
+pio run -e esp32dev -t uploadfs
 pio device monitor
 
 # verification

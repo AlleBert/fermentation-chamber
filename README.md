@@ -80,8 +80,8 @@ npm run deploy
 
 # Upload to ESP32
 cd ../firmware
-pio run --target uploadfs  # Upload filesystem
-pio run --target upload    # Upload firmware
+pio run -e esp32dev -t uploadfs  # Upload filesystem
+pio run -e esp32dev -t upload    # Upload firmware
 ```
 
 ### 4. Access Web Interface
@@ -111,7 +111,7 @@ Configure proxy in `vite.config.ts` to point to your ESP32 IP.
 ```bash
 cd firmware
 pio run        # Compile
-pio run -t upload  # Upload
+pio run -e esp32dev -t upload  # Upload
 pio device monitor  # Serial monitor
 ```
 
