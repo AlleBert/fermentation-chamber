@@ -233,12 +233,28 @@ void loop() {
   // 4. Update Web Server, MQTT & Display
   webServer.update(currentTemperature, currentHumidity);
 
+  const bool latched = safety.isEmergencyShutdown();
+  String latchReason = latched ? safety.getLastError() : String("");
   display.setData(currentTemperature, currentHumidity,
                   control.getTemperatureSetpoint(),
                   control.getHumiditySetpoint(), heaterOutput, humidifierOutput,
                   systemOperational, network.isConnected(),
-                  control.getMode() == MODE_AUTO ? "auto" : "manual");
+                  control.getMode() == MODE_AUTO ? "auto" : "manual", latched,
+                  latchReason.c_str());
   display.update();
+
+  // The panel only raises the request; clearing the latch stays here, where
+  // the actuators are actually driven. LongPressReset rate-limits it to one per
+  // 10 s, so a held finger cannot re-arm repeatedly.
+  if (display.consumeSafetyResetRequest()) {
+    DEBUG_PRINTLN("[MAIN] Riarmo richiesto dal pannello");
+    safety.resetEmergency();
+    mqtt.publishLog("warn", "Safety",
+                    "Emergenza azzerata dal pannello");
+    // Anti-goal: the chamber must not re-energize itself. resetEmergency()
+    // clears the latch only; the operator still has to turn the system back on
+    // and re-issue the setpoints.
+  }
 
   mqtt.update();
   // Publish the hardware cache, the same source isSensorHealthy() describes,

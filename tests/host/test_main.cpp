@@ -14,6 +14,7 @@
 #include "AuthToken.h"
 #include "ControlLogic.h"
 #include "HumidityControl.h"
+#include "LongPressReset.h"
 #include "MqttCommand.h"
 #include "PIDAutotune.h"
 #include "SafetyManager.h"
@@ -1061,6 +1062,55 @@ TEST(start_program_duration_is_bounded) {
 
   CHECK(w.control.startProgram("Pane", 26.0f, 75.0f, 480));
   CHECK(w.control.isProgramActive());
+}
+
+// ------------------------------------- the physical re-arm gesture
+// The latch must be clearable at the device and nowhere else, so the panel uses
+// a hold, not a tap: a tap must never re-energize the heater, and one hold must
+// not fire twice.
+TEST(long_press_fires_once_after_the_hold_and_respects_the_cooldown) {
+  LongPressReset r(3000, 10000);
+
+  CHECK(!r.update(true, 0));
+  CHECK(!r.update(true, 2999));
+  CHECK(r.update(true, 3000));  // the gesture completes
+  CHECK(!r.update(true, 4000)); // same press: exactly one fire
+  CHECK(!r.update(true, 9000));
+
+  CHECK(!r.update(false, 9500)); // release
+  CHECK(!r.update(true, 10000)); // a fresh press starts a fresh hold
+  CHECK(!r.update(true, 12999)); // 2999 ms: too short
+  CHECK(!r.update(true, 12999));
+  CHECK(r.update(true, 13000));  // 3000 ms held AND cooldown (from 3000) expired
+
+  CHECK(!r.update(false, 20000));
+  CHECK(!r.update(true, 20000)); // a fresh press must not fire instantly
+  CHECK(!r.update(true, 22999));
+  CHECK(r.update(true, 23000));
+}
+
+TEST(long_press_requires_a_fresh_press_each_time) {
+  LongPressReset r(3000, 0); // no cooldown
+  CHECK(!r.update(true, 1000));
+  CHECK(r.update(true, 4000));
+  CHECK(!r.update(true, 9000)); // same press: one fire only
+  CHECK(!r.update(false, 9000));
+  CHECK(!r.update(true, 9000)); // new press, new hold
+  CHECK(!r.update(true, 11999));
+  CHECK(r.update(true, 12000));
+}
+
+TEST(long_press_survives_the_millis_rollover) {
+  LongPressReset r(3000, 10000);
+  CHECK(!r.update(true, 0xFFFFF000u)); // pressed 4096 ms before the wrap
+  CHECK(r.update(true, 0x00000800u));  // 4096 ms later, through the wrap
+  CHECK(!r.update(false, 0x00000900u));
+  CHECK(!r.update(true, 0x00000A00u));
+  // Hold alone would complete at 0x25B8, but the 10 s cooldown runs from the
+  // first fire at 0x800: the press is still held, so it fires when the cooldown
+  // expires instead of being swallowed.
+  CHECK(!r.update(true, 0x000025B8u));
+  CHECK(r.update(true, 0x00003100u)); // 0x800 + 11008 ms, past the cooldown
 }
 
 // -------------------------------------------------------------------- runner
