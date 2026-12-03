@@ -3,7 +3,20 @@
     "title": "Fermentation Chamber API",
     "version": "1.0.0",
     "description": "REST API and WebSocket contract for ESP32-based fermentation chamber control system",
-    "write_semantics": "POST/PUT/DELETE handlers validate on the network task and enqueue the mutation; the Arduino loop task applies it (ApiQueue.h). A 200 means accepted, not yet applied: read GET /api/status to confirm, and watch chamber/<id>/log for a deferred rejection (autotune gate, stale version, manual-mode required). Range and shape errors are still 400 synchronously."
+    "write_semantics": "POST/PUT/DELETE handlers validate on the network task and enqueue the mutation; the Arduino loop task applies it (ApiQueue.h). A 200 means accepted, not yet applied: read GET /api/status to confirm, and watch chamber/<id>/log for a deferred rejection (autotune gate, stale version, manual-mode required). Range and shape errors are still 400 synchronously.",
+    "setpoint_ranges": {
+      "temperature": {
+        "min": 15,
+        "max": 40,
+        "disable_value": 0
+      },
+      "humidity": {
+        "min": 40,
+        "max": 90,
+        "disable_value": 0
+      },
+      "note": "0 disables the loop on both transports; any other value outside the range is refused with 400, never clamped."
+    }
   },
   "authentication": {
     "write_endpoints": "POST/PUT/DELETE require the X-Api-Token header",

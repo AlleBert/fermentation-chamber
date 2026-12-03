@@ -404,17 +404,23 @@ TEST(empty_nvs_pid_load_reports_the_reason) {
   CHECK_NEAR(kp, PID_KP, 1e-6);
 }
 
-TEST(setpoint_clamps_are_silent) {
+TEST(out_of_range_setpoints_are_refused_not_clamped) {
+  // Rewritten from `setpoint_clamps_are_silent`, which pinned the old behaviour:
+  // 0.1..15 silently became 15 and the caller was told nothing.
   World w;
   w.reset();
   w.control.begin(); w.control.confirmRearm();
-  w.control.setTemperatureSetpoint(5.0f);
-  w.control.setHumiditySetpoint(20.0f);
-  // 0..0.1 means OFF; 0.1..15 silently becomes 15, 20..40 silently becomes 40.
-  CHECK_NEAR(w.control.getTemperatureSetpoint(), TEMP_MIN, 1e-6);
-  CHECK_NEAR(w.control.getHumiditySetpoint(), HUMIDITY_MIN, 1e-6);
-  OBSERVE("5->%.1f, 20->%.1f: nessuna risposta all'operatore sul clamp",
-          w.control.getTemperatureSetpoint(), w.control.getHumiditySetpoint());
+  w.control.setTemperatureSetpoint(25.0f);
+  w.control.setHumiditySetpoint(60.0f);
+
+  CHECK(!w.control.setTemperatureSetpoint(5.0f));
+  CHECK(!w.control.setHumiditySetpoint(20.0f));
+  CHECK_NEAR(w.control.getTemperatureSetpoint(), 25.0f, 1e-6);
+  CHECK_NEAR(w.control.getHumiditySetpoint(), 60.0f, 1e-6);
+
+  // And the boundary values are accepted, so 0 stays the only disable signal.
+  CHECK(w.control.setTemperatureSetpoint(TEMP_MIN));
+  CHECK(w.control.setHumiditySetpoint(HUMIDITY_MAX));
 }
 
 TEST(program_state_survives_a_reboot_and_expiry_clears_it) {
@@ -563,6 +569,48 @@ TEST(rearm_is_required_again_after_each_boot) {
     later.confirmRearm();
     CHECK(!later.isAwaitingRearm());
   }
+}
+
+// ------------------------------------------------------ "0 means off", once
+// The rule was different per transport: REST answered 400 to a 0, MQTT accepted
+// it, and both clamped an out-of-range value to the nearest bound while saying
+// 200. One predicate now serves both.
+TEST(zero_disables_on_both_paths_and_out_of_range_is_refused) {
+  World w;
+  w.reset();
+  w.control.begin();
+  w.control.confirmRearm();
+  w.control.setTemperatureSetpoint(30.0f);
+  w.control.setHumiditySetpoint(75.0f);
+
+  // 0 disables, on both axes, and is not an error.
+  CHECK(w.control.setTemperatureSetpoint(0.0f));
+  CHECK_NEAR(w.control.getTemperatureSetpoint(), 0.0f, 1e-6);
+  CHECK(w.control.setHumiditySetpoint(0.0f));
+  CHECK_NEAR(w.control.getHumiditySetpoint(), 0.0f, 1e-6);
+
+  // Out of range is refused and leaves the previous value alone.
+  w.control.setTemperatureSetpoint(30.0f);
+  w.control.setHumiditySetpoint(75.0f);
+  CHECK(!w.control.setTemperatureSetpoint(5.0f));
+  CHECK_NEAR(w.control.getTemperatureSetpoint(), 30.0f, 1e-6);
+  CHECK(!w.control.setTemperatureSetpoint(45.0f));
+  CHECK(!w.control.setHumiditySetpoint(95.0f));
+  CHECK_NEAR(w.control.getHumiditySetpoint(), 75.0f, 1e-6);
+
+  // The predicate the REST handler uses is the same one, so a request cannot be
+  // accepted and then silently rewritten.
+  CHECK(ControlLogic::isTemperatureSetpointValid(0.0f));
+  CHECK(ControlLogic::isTemperatureSetpointValid(TEMP_MIN));
+  CHECK(ControlLogic::isTemperatureSetpointValid(TEMP_MAX));
+  CHECK(!ControlLogic::isTemperatureSetpointValid(5.0f));
+  CHECK(!ControlLogic::isTemperatureSetpointValid(41.0f));
+  CHECK(ControlLogic::isHumiditySetpointValid(0.0f));
+  CHECK(!ControlLogic::isHumiditySetpointValid(39.0f));
+
+  // A program carrying an illegal target is refused rather than clamped.
+  CHECK(!w.control.startProgram("Fuori range", 5.0f, 75.0f, 60));
+  CHECK(!w.control.isProgramActive());
 }
 
 // --------------------------------------------------------------------- safety

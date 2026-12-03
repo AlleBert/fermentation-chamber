@@ -124,13 +124,14 @@ bool APIHandler::handleSetSetpoints(uint8_t *data, size_t len,
   float humidity = doc["humidity"];
 
   // Validate ranges
-  if (temp < TEMP_MIN || temp > TEMP_MAX) {
-    responseMsg = "Temperature out of range";
+  // Same predicate the setters use, so the answer cannot disagree with the
+  // write. 0 is a legal value: it disables the loop.
+  if (!ControlLogic::isTemperatureSetpointValid(temp)) {
+    responseMsg = "Temperature must be 0 (off) or between 15 and 40 C";
     return false;
   }
-
-  if (humidity < HUMIDITY_MIN || humidity > HUMIDITY_MAX) {
-    responseMsg = "Humidity out of range";
+  if (!ControlLogic::isHumiditySetpointValid(humidity)) {
+    responseMsg = "Humidity must be 0 (off) or between 40 and 90 %";
     return false;
   }
 

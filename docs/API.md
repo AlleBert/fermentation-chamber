@@ -332,3 +332,13 @@ prossimo ciclo": lo stato definitivo si legge da `GET /api/status`, e un rifiuto
 dipendente dallo stato (autotune attivo, versione obsoleta, manual mode
 richiesto) arriva su `chamber/<id>/log` con livello `warn`. Gli errori di range e
 di forma restano `400` sincroni. Coda piena = `400` "Code API piena, riprovare".
+
+## Valore 0 e fuori range
+
+Sia REST sia MQTT usano la stessa regola: `0` (o <0.1) **disattiva** il loop,
+qualunque altro valore deve essere già dentro l'intervallo — temperatura
+15‑40 °C, umidità 40‑90 %RH. Nessun clamp silenzioso: `5` è un `400`
+(`"Temperature must be 0 (off) or between 15 and 40 C"`), non un `200` che
+impone 15. Il client importa gli stessi quattro numeri da
+`webapp/src/lib/ranges.ts`; `shared/api-contract.json` è la fonte confrontata dal
+contract check.

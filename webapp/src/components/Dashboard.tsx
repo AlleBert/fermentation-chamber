@@ -7,6 +7,7 @@ import { MetricCard } from './MetricCard';
 import { SliderControl } from './SliderControl';
 import { useMqtt } from '../context/MqttContext';
 import { apiClient } from '../api/client';
+import { TEMP_MAX, TEMP_MIN, HUMIDITY_MAX, HUMIDITY_MIN } from '../lib/ranges';
 import { isDeviceHosted } from '../api/mode';
 import { Wifi, WifiOff, LogOut, Thermometer, Droplets, Flame, Wind, AlertTriangle, X, Clock } from 'lucide-react';
 import PowerMonitor from './PowerMonitor';
@@ -447,8 +448,8 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                                 setTempTarget(val);
                                 setLastInteraction(Date.now());
                             }}
-                            min={10}
-                            max={40}
+                            min={TEMP_MIN}
+                            max={TEMP_MAX}
                             unit="°C"
                             step={0.5}
                         />
@@ -497,8 +498,8 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                                 setHumTarget(val);
                                 setLastInteraction(Date.now());
                             }}
-                            min={40}
-                            max={90}
+                            min={HUMIDITY_MIN}
+                            max={HUMIDITY_MAX}
                             unit="%"
                             step={1}
                         />

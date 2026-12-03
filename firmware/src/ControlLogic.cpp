@@ -50,11 +50,17 @@ bool ControlLogic::setTemperatureSetpoint(float temp) {
     return false;
   }
 
-  // Allow 0.0 as a special "OFF" value, otherwise clamp to safety range
+  // 0.0 is the documented "off" value; anything else must be in range. The
+  // constrain() that used to live here silently turned a 5 into a 15 and still
+  // answered 200.
   if (temp < 0.1f) {
     tempSetpoint = 0.0f;
+  } else if (temp < TEMP_MIN || temp > TEMP_MAX) {
+    DEBUG_PRINTF("[SET] temperature setpoint %.1f outside %.0f-%.0f, refused\n",
+                 temp, (double)TEMP_MIN, (double)TEMP_MAX);
+    return false;
   } else {
-    tempSetpoint = constrain(temp, TEMP_MIN, TEMP_MAX);
+    tempSetpoint = temp;
   }
   DEBUG_PRINTF("Temperature setpoint: %.1f°C\n", tempSetpoint);
 
@@ -73,11 +79,14 @@ bool ControlLogic::setHumiditySetpoint(float humidity) {
     return false;
   }
 
-  // Allow 0.0 as a special "OFF" value, otherwise clamp to safety range
   if (humidity < 0.1f) {
     humiditySetpoint = 0.0f;
+  } else if (humidity < HUMIDITY_MIN || humidity > HUMIDITY_MAX) {
+    DEBUG_PRINTF("[SET] humidity setpoint %.1f outside %.0f-%.0f, refused\n",
+                 humidity, (double)HUMIDITY_MIN, (double)HUMIDITY_MAX);
+    return false;
   } else {
-    humiditySetpoint = constrain(humidity, HUMIDITY_MIN, HUMIDITY_MAX);
+    humiditySetpoint = humidity;
   }
   DEBUG_PRINTF("Humidity setpoint: %.1f%%\n", humiditySetpoint);
   saveConfigDebounced();
@@ -495,6 +504,11 @@ bool ControlLogic::startProgram(const String &name, float temp, float humidity,
   if (durationMinutes == 0 || durationMinutes > 43200) {
     DEBUG_PRINTF("[PROG] rejected: duration %u min out of 1..43200\n",
                  durationMinutes);
+    return false;
+  }
+
+  if (!isTemperatureSetpointValid(temp) || !isHumiditySetpointValid(humidity)) {
+    DEBUG_PRINTLN("[PROG] rejected: program target outside the setpoint range");
     return false;
   }
 

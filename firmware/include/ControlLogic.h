@@ -23,6 +23,17 @@ public:
   void begin();
 
   // Setpoint management
+  // One rule for both transports (REST and MQTT call the same code):
+  // 0 (or below 0.1) disables the loop; anything else must already be inside
+  // the range. The old behaviour clamped silently, so a client asking for 5 C
+  // was told 15 C and saw a 200.
+  static bool isTemperatureSetpointValid(float temp) {
+    return temp < 0.1f || (temp >= TEMP_MIN && temp <= TEMP_MAX);
+  }
+  static bool isHumiditySetpointValid(float hum) {
+    return hum < 0.1f || (hum >= HUMIDITY_MIN && hum <= HUMIDITY_MAX);
+  }
+
   bool setTemperatureSetpoint(float temp);
   bool setHumiditySetpoint(float humidity);
   float getTemperatureSetpoint();

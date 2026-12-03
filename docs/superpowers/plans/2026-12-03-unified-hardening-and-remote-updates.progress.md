@@ -23,8 +23,8 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 | 11b | Chip plant a ciclo chiuso per Wokwi | M2 | **blocked(wokwi)** | | quota CI esaurita |
 | 12 | Autotune termica che arriva a COMMIT + misura release | M2 | **done** | 5324dbc | host 52/350; release 77.8% flash |
 | 14 | Gli handler non mutano dallo task async | M3 | **done** | 5592285 | host 55/439; race = Tier 3 |
-| 15 | Retry MQTT limitati, WS autenticata, cache header | M3 | **done** | 0e00000 | host 56/453; gate WS su dati, non handshake |
-| 16 | Setpoint persistiti dietro riarmo esplicito | M4 | **done** | (vedi git) | host 59/532 |
+| 15 | Retry MQTT limitati, WS autenticata, cache header | M3 | **done** | 40c9f6b | host 56/453; gate WS su dati, non handshake |
+| 16 | Setpoint persistiti dietro riarmo esplicito | M4 | **done** | d0208c3 | host 59/532 |
 | 17 | "0 = OFF" uguale su REST e MQTT | M4 | **doing** | | |
 | 18 | Preset/program/FS senza perdite silenziose | M4 | todo | | |
 | 19 | Release firmate da CI | M5 | todo | | |
