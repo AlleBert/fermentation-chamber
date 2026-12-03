@@ -8,7 +8,7 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 
 | # | Task | Milestone | Stato | Commit | Review |
 |---|---|---|---|---|---|
-| 1 | Eliminati i percorsi OTA non autenticati | M0 | todo | | |
+| 1 | Eliminati i percorsi OTA non autenticati | M0 | **doing** | | |
 | 2 | Token mancante = build che fallisce | M0 | todo | | |
 | 3 | Payload MQTT malformati rifiutati | M0 | todo | | |
 | 4 | Mai pubblicare telemetria non inizializzata | M0 | todo | | |
