@@ -17,6 +17,12 @@ public:
   // Status API
   String getStatusJson(NetworkManager *network);
 
+  // Boot-time filesystem outcome, surfaced rather than left in the serial log.
+  void setFsStatus(bool mounted, bool formatted) {
+    _fsMounted = mounted;
+    _fsFormatted = formatted;
+  }
+
   // Command handlers
   // Each returns true on success, false on failure
   // responseMsg is populated with a user-friendly message
@@ -77,6 +83,8 @@ private:
   // not that the state changed - see docs/API.md.
   static const char *queuedMessage() { return "Accettato: applicato al prossimo ciclo"; }
 
+  bool _fsMounted = false;
+  bool _fsFormatted = false;
   SyncCallback syncCb = nullptr;
   void triggerSync() {
     if (syncCb)

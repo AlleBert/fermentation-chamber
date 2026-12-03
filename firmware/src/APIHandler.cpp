@@ -53,6 +53,11 @@ String APIHandler::getStatusJson(NetworkManager *network) {
   // cold chamber as a broken heater.
   doc["pending_rearm"] = control->isAwaitingRearm();
 
+  JsonObject fs = doc.createNestedObject("fs");
+  fs["mounted"] = _fsMounted;
+  fs["formatted"] = _fsFormatted;
+
+
   JsonObject activeProg = doc.createNestedObject("active_program");
   activeProg["active"] = control->isProgramActive();
   if (control->isProgramActive()) {
@@ -506,14 +511,23 @@ bool APIHandler::loadPresets(JsonDocument &doc) {
 }
 
 bool APIHandler::savePresets(const JsonDocument &doc) {
-  File file = LittleFS.open(PRESETS_FILE, FILE_WRITE);
-  if (!file) {
+  // Write-then-rename: a reset in the middle of the old in-place rewrite left a
+  // half-written presets.json, which loadPresets then reported as "Failed to
+  // load presets" with every preset gone.
+  const String tmp = String(PRESETS_FILE) + ".tmp";
+  File file = LittleFS.open(tmp, FILE_WRITE);
+  if (!file)
+    return false;
+
+  size_t written = serializeJson(doc, file);
+  file.close();
+  if (written == 0) {
+    LittleFS.remove(tmp);
     return false;
   }
-
-  serializeJson(doc, file);
-  file.close();
-
+  LittleFS.remove(PRESETS_FILE); // rename() will not overwrite on this core
+  if (!LittleFS.rename(tmp, PRESETS_FILE))
+    return false;
   return true;
 }
 
@@ -602,7 +616,31 @@ bool APIHandler::applyCreatePreset(const uint8_t *data, size_t len,
 
   // Add to array
   JsonArray arr = presets.as<JsonArray>();
+
+  const String newId = newPreset["id"].as<String>();
+  if (newId.length() == 0) {
+    responseMsg = "Preset id is empty";
+    return false;
+  }
+  for (JsonObject existing : arr) {
+    if (existing["id"] == newId) {
+      // A duplicate id silently hijacks the preset a client thinks it edited.
+      responseMsg = "Preset id gia' esistente";
+      return false;
+    }
+  }
+  if (arr.size() >= PRESET_MAX_COUNT) {
+    // The document has a fixed capacity: past it, createNestedObject() returns
+    // a null object, the write appears to succeed and the preset is gone.
+    responseMsg = "presets_full";
+    return false;
+  }
+
   JsonObject obj = arr.createNestedObject();
+  if (obj.isNull()) {
+    responseMsg = "presets_full";
+    return false;
+  }
   obj["id"] = newPreset["id"];
   obj["name"] = newPreset["name"];
 
@@ -628,6 +666,10 @@ bool APIHandler::applyCreatePreset(const uint8_t *data, size_t len,
 bool APIHandler::applyUpdatePreset(const char *id, uint8_t *data, size_t len,
                                    String &responseMsg) {
   const String idStr(id);
+  if (idStr.length() == 0) {
+    responseMsg = "Missing preset id";
+    return false;
+  }
   DynamicJsonDocument presets(4096);
 
   if (!loadPresets(presets)) {

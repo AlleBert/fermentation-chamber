@@ -87,6 +87,8 @@ private:
 
 class LittleFSStub {
 public:
+  bool formatted = false;
+
   bool begin(bool formatOnFail = false) {
     (void)formatOnFail;
     g_fs.mounted = true;
@@ -94,6 +96,20 @@ public:
   }
   bool exists(const char *path) { return g_fs.files.count(path) > 0; }
   bool remove(const char *path) { return g_fs.files.erase(path) > 0; }
+  bool rename(const char *from, const char *to) {
+    auto it = g_fs.files.find(from);
+    if (it == g_fs.files.end())
+      return false;
+    g_fs.files[to] = it->second;
+    g_fs.files.erase(it);
+    return true;
+  }
+  bool format() {
+    g_fs.files.clear();
+    formatted = true;
+    return true;
+  }
+  bool wasFormatted() const { return formatted; }
 
   File open(const char *path, const char *mode = "r") {
     bool writable = mode && (strchr(mode, 'w') || strchr(mode, 'a'));

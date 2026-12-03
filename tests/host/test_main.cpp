@@ -613,6 +613,72 @@ TEST(zero_disables_on_both_paths_and_out_of_range_is_refused) {
   CHECK(!w.control.isProgramActive());
 }
 
+// ------------------------------------------------------ program store integrity
+TEST(program_file_survives_a_partial_write) {
+  g_nvs.reset();
+  g_fs.reset();
+  clockSet(0);
+  ControlLogic c;
+  c.begin();
+  c.confirmRearm();
+  CHECK(c.startProgram("Pane", 26.0f, 75.0f, 480));
+  bool h = false, m = false;
+  for (int i = 0; i < 5; i++) {
+    clockAdvance(1000);
+    c.update(25.0f, 60.0f, h, m);
+  }
+  CHECK(g_fs.files.count("/active_program.json") > 0);
+  const std::string good = g_fs.files["/active_program.json"];
+
+  // A reset in the middle of the old in-place rewrite used to leave a truncated
+  // file, which parsed to zeros and "restored" as a program of no duration.
+  g_fs.files["/active_program.json"] = good.substr(0, good.size() / 2);
+  ControlLogic r;
+  r.begin();
+  CHECK(!r.isProgramActive());
+  // The temp file must be gone: the writer cleans up after itself.
+  CHECK(g_fs.files.count("/active_program.json.tmp") == 0);
+}
+
+TEST(program_file_discards_an_impossible_state) {
+  g_nvs.reset();
+  g_fs.reset();
+  clockSet(0);
+  // remaining greater than duration cannot come from our own writer; it would
+  // compute a start time years in the past.
+  g_fs.files["/active_program.json"] =
+      "{\"name\":\"corrupt\",\"duration\":10,\"remaining\":999999,\"temp\":33,\"hum\":88}";
+  ControlLogic c;
+  c.begin();
+  CHECK(!c.isProgramActive());
+  CHECK(g_fs.files.count("/active_program.json") == 0);
+
+  // A duration beyond the 43200-minute ceiling is discarded the same way.
+  g_fs.reset();
+  g_fs.files["/active_program.json"] =
+      "{\"name\":\"huge\",\"duration\":999999999,\"remaining\":10,\"temp\":30,\"hum\":70}";
+  ControlLogic d;
+  d.begin();
+  CHECK(!d.isProgramActive());
+}
+
+TEST(saved_program_round_trips_through_the_rename) {
+  g_nvs.reset();
+  g_fs.reset();
+  clockSet(0);
+  ControlLogic c;
+  c.begin();
+  c.confirmRearm();
+  CHECK(c.startProgram("Baguette", 24.0f, 70.0f, 120));
+  CHECK(g_fs.files.count("/active_program.json") > 0);
+  CHECK(g_fs.files.count("/active_program.json.tmp") == 0);
+
+  ControlLogic r;
+  r.begin();
+  CHECK(r.isProgramActive());
+  CHECK_NEAR(r.getTemperatureSetpoint(), 24.0f, 1e-4);
+}
+
 // --------------------------------------------------------------------- safety
 TEST(humidifier_window_guard_fires_under_duty_cycling) {
   World w;

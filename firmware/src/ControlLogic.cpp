@@ -549,7 +549,11 @@ void ControlLogic::stopProgram() {
 }
 
 void ControlLogic::saveProgramState() {
-  File file = LittleFS.open("/active_program.json", "w");
+  // Write the temp file, then rename. A reboot in the middle of the old
+  // in-place rewrite truncated /active_program.json, and the truncated parse
+  // yielded a program of zeros that "restored" as an expired run.
+  const char *tmp = "/active_program.json.tmp";
+  File file = LittleFS.open(tmp, "w");
   if (!file)
     return;
 
@@ -560,8 +564,18 @@ void ControlLogic::saveProgramState() {
   doc["temp"] = tempSetpoint;
   doc["hum"] = humiditySetpoint;
 
-  serializeJson(doc, file);
+  size_t written = serializeJson(doc, file);
   file.close();
+  if (written == 0) {
+    LittleFS.remove(tmp);
+    DEBUG_PRINTLN("[PROG] save serialized nothing - previous state kept");
+    return;
+  }
+  LittleFS.remove("/active_program.json");
+  if (!LittleFS.rename(tmp, "/active_program.json")) {
+    DEBUG_PRINTLN("[PROG] rename failed - previous state kept");
+    LittleFS.remove(tmp);
+  }
 }
 
 void ControlLogic::loadProgramState() {
@@ -584,6 +598,20 @@ void ControlLogic::loadProgramState() {
   uint32_t remaining = doc["remaining"];
   float temp = doc["temp"];
   float hum = doc["hum"];
+
+  // A corrupt file must not be able to invent a program. durationMinutes is
+  // bounded at 43200 (72 h) by startProgram, so anything larger, or a remaining
+  // that exceeds the total, means the bytes are not a state we wrote - and the
+  // arithmetic below turns a huge `remaining` into a start time years in the
+  // past, i.e. a program that never ends.
+  const uint32_t kMaxProgramSeconds = 43200u * 60u;
+  if (totalDuration == 0 || totalDuration > kMaxProgramSeconds ||
+      remaining > totalDuration) {
+    DEBUG_PRINTF("[PROG] stored program impossible (dur=%u rem=%u) - discarded\n",
+                 totalDuration, remaining);
+    clearProgramState();
+    return;
+  }
 
   if (remaining > 0) {
     // Restore program active state

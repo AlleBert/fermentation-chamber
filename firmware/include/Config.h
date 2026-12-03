@@ -245,6 +245,14 @@
 #ifndef MQTT_RECONNECT_MAX_MS
 #define MQTT_RECONNECT_MAX_MS 300000 // backoff ceiling (5 min)
 #endif
+#ifndef PRESET_MAX_COUNT
+#define PRESET_MAX_COUNT 12 // hard ceiling; the 4 KB document cannot hold more
+#endif
+#ifndef LITTLEFS_FORMAT_ON_FAIL
+// A field unit must not wipe presets, the running program and the log because a
+// mount failed once. Set to 1 only when re-provisioning a bench board.
+#define LITTLEFS_FORMAT_ON_FAIL 0
+#endif
 #ifndef WS_MAX_CLIENTS
 #define WS_MAX_CLIENTS 4 // concurrent socket slots
 #endif

@@ -36,6 +36,8 @@ float currentHumidity = 0.0f;
 bool heaterOutput = false;
 bool humidifierOutput = false;
 bool systemOperational = false;
+bool fsMounted = false;
+bool fsFormatted = false;
 // Raised by the API sync callback (any task), consumed in loop().
 volatile bool syncRequested = false;
 // Last safety verdict from safety.tick(); persists between loops (tick
@@ -48,11 +50,23 @@ void setup() {
   delay(1000);
 
   // Initialize LittleFS for logging and data
-  if (!LittleFS.begin(true)) {
-    Serial.println("WARNING: LittleFS Mount Failed - System may be unstable");
+  // LittleFS.begin(true) formatted the partition whenever a mount failed: the
+  // presets, the running program and the autotune log were gone, and the only
+  // trace was one serial line nobody was watching. Formatting is now opt-in at
+  // build time, and the outcome is reported.
+  fsMounted = LittleFS.begin(LITTLEFS_FORMAT_ON_FAIL != 0);
+#if LITTLEFS_FORMAT_ON_FAIL
+  fsFormatted = !LittleFS.exists("/.provisioned");
+#endif
+  if (!fsMounted) {
+    Serial.println("ERROR: LittleFS mount failed - NOT formatting; presets and "
+                   "program left untouched");
+  } else if (fsFormatted) {
+    Serial.println("WARNING: LittleFS was formatted - all stored data is gone");
   } else {
     Serial.println("LittleFS mounted successfully");
   }
+  api.setFsStatus(fsMounted, fsFormatted);
 
   DEBUG_PRINTLN("\n\n========================================");
   DEBUG_PRINTLN("  Fermentation Chamber Control System");
