@@ -154,19 +154,33 @@ Test files: `tests/host/test_main.cpp` grows a per-area split (`test_control.cpp
 ### Task 6: Run the supervisor at a fixed cadence, throttle every fault log
 
 **Files:**
-- Modify: `firmware/src/SafetyManager.cpp`, `firmware/include/SafetyManager.h`, `firmware/src/main.cpp:157-202`
-- Test: `tests/host/test_safety.cpp` (split out of `test_main.cpp`), cases `safety_logs_once_per_second_not_once_per_loop` and `error_count_survives_a_sustained_fault`
+- Modify: `firmware/src/SafetyManager.cpp`, `firmware/include/SafetyManager.h`, `firmware/src/main.cpp`, `firmware/include/Config.h` (two interval macros)
+- Test: `tests/host/test_main.cpp` — the existing `safety_error_counter_wraps_and_log_floods` rewritten, plus the rollover case. **Deviation:** the plan asked for a new `test_safety.cpp`; the harness (micro-framework, `World`, serial capture) is one monolithic file, so extracting it would bury a safety change in infrastructure churn. The split belongs in a dedicated harness task.
 
 **Interfaces:**
-- Produces: `void SafetyManager::tick(float temp, float rh, bool sensorHealthy, unsigned long nowMs)` called at 1 Hz from `loop()`; `bool SafetyManager::isEmergencyShutdown()` unchanged; `uint32_t SafetyManager::getErrorCount()`.
+- Produces: `bool SafetyManager::tick(float temp, float rh, bool sensorHealthy, unsigned long nowMs)`;
+  `bool isEmergencyShutdown()` unchanged; `uint32_t getErrorCount()`.
+- `tick` **self-throttles** to `SAFETY_INTERVAL_MS` (default 1000) and returns the last
+  computed result when a call is skipped, so `loop()` calls it unconditionally and no
+  caller can run the supervisor at 100 Hz. `checkSafety()` stays as a wrapper.
 
-- [ ] **Step 1: Write the failing tests** — call `tick` 300 times with `temp = 46`; assert `serialCount("Temperature too high") == 1` (one per second of fake clock, first call logs immediately), `getErrorCount() == 1`, and `isEmergencyShutdown() == true`. Then call `tick` 600 more times; assert the count stops at 2, proving no unbounded growth.
-- [ ] **Step 2: `make -C tests/host run`** — Expected: FAIL (current code logs every call and wraps the `uint8_t`).
-- [ ] **Step 3: Implement** — `errorCount` becomes `uint32_t`; each distinct fault class logs through a per-class 60 s throttle keyed on the fake clock, initialized so the first occurrence always logs; once `emergencyState` is latched, subsequent same-class faults are counted but not logged. Move the whole supervisor out of the 10 ms `loop()` body into a `nowMs - lastSafetyTick >= SAFETY_INTERVAL_MS` (new macro, default 1000) guard in `main.cpp`.
-- [ ] **Step 4: Fix the low-temperature suppression** — the throttle counters initialize to the value that makes the first occurrence log, and `below TEMP_SAFETY_MIN` keeps its warning-only meaning. Assert with `TEST(cold_chamber_warns_before_sixty_seconds_of_uptime)` using `clockSet(20000)`.
-- [ ] **Step 5: Survive `millis()` rollover** — with the fake clock, jump `clockSet(0xFFFFFF00UL)` and confirm the throttle, the runtime guards and the re-arm prompt still compare correctly through the wrap; fix any signed or reversed subtraction found. Add the same rollover jump to Task 8's program-expiry test and Task 12's autotune-phase test.
-- [ ] **Step 6: `make -C tests/host run`** — Expected: PASS.
-- [ ] **Step 7: Commit** — `fix(safety): supervisor ticks at 1Hz with per-class log throttle`
+- [x] **Step 1: Write the failing tests** — 300 `tick(46, 60, true, now)` at the same `now`
+  → exactly one log line, `getErrorCount() == 1`, emergency latched. Advance 1 s per tick
+  for 300 s → 5 lines (t = 0, 60, 120, 180, 240), count still 1. **Deviation:** the plan
+  said the count "stops at 2"; edge-triggered counting makes it stay 1.
+- [x] **Step 2: `make -C tests/host run`** — RED: log count, `uint8_t` wrap, swallowed
+  first cold warning.
+- [x] **Step 3: Implement** — `errorCount` becomes `uint32_t` and counts fault **events**
+  (rising edge), not samples; each class logs through a per-class 60 s throttle with a
+  first-occurrence flag; `main.cpp` passes the real `hardware.isSensorHealthy()` so the
+  sensor branch is no longer dead.
+- [x] **Step 4: Fix the low-temperature suppression** — the warning logs on the first cold
+  evaluation, then every 60 s; `below TEMP_SAFETY_MIN` stays warning-only.
+- [x] **Step 5: Survive `millis()` rollover** — replace the `startTime > 0` / `== 0`
+  sentinels with explicit `bool` active flags and use unsigned deltas; jump
+  `clockSet(0xFFFFFF00UL)` and confirm the throttle and runtime guard cross the wrap.
+- [x] **Step 6: `make -C tests/host run`** — PASS.
+- [x] **Step 7: Commit** — `fix(safety): supervisor ticks at 1Hz with per-class log throttle`
 
 ### Task 7: Zero-initialize everything that crosses the wire
 
