@@ -119,14 +119,22 @@ Test files: `tests/host/test_main.cpp` grows a per-area split (`test_control.cpp
 ### Task 4: Stop publishing uninitialized telemetry
 
 **Files:**
-- Modify: `firmware/src/main.cpp:96-106` (the `onSyncRequired` lambda), `firmware/src/WebSrv.cpp` broadcast call sites
-- Test: `tests/wokwi/T04_no_uninitialized_status.yaml`
+- Modify: `firmware/src/main.cpp` (`onSyncRequired` lambda + the periodic publish in `loop()`)
+- Create: `firmware/include/TelemetryGuard.h`
+- Test: `tests/host/test_main.cpp` — `telemetry_is_published_only_when_the_sensor_is_healthy`
 
-- [ ] **Step 1: Write the scenario** — boot with a seeded program, issue nothing, `wait-serial` on `Real-time sync triggered` after forcing a sync from the sim (Task 1's boot line guarantees ordering), then assert the log's next `[MQTT] Publish …/status` payload contains a temperature equal to the simulated sensor value. Because headless cannot POST, assert instead the cheaper invariant: after `System Ready`, the *first* status publish must not report `0.0` while the sensor chip reads 25.
-- [ ] **Step 2: Confirm it fails** on the current code (the sync lambda reads through `readSensor`, which is rate-limited and leaves the locals untouched).
-- [ ] **Step 3: Fix** — the sync callback sets a `pendingSync` flag consumed in `loop()`; the publish uses `hardware.getLastTemperature()/getLastHumidity()` and skips entirely if `!hardware.isSensorHealthy()`.
-- [ ] **Step 4: `bash tools/run-tests.sh T04`** — Expected: PASS.
-- [ ] **Step 5: Commit** — `fix(firmware): publish cached sensor values on sync`
+- [x] **Step 1 (superseded)** — a Wokwi scenario cannot observe this. `publishStatus()` returns
+  immediately when the broker is not connected, and `[env:wokwi]` points the broker at
+  `127.0.0.1:1` on purpose, so no simulated run ever reaches a status publish. A scenario
+  asserting on that log line could never fail, so it would be theatre. Covered by a host test
+  on the guard instead; the real end-to-end check belongs to the hardware tier.
+- [x] **Step 2: Fix** — both publish sites read the cache (`getLastTemperature()/getLastHumidity()`)
+  and ask `telemetryIsPublishable(sensorHealthy, t, h)`; the sync lambda no longer calls
+  `readSensor()` (rate-limited, left the locals untouched) and `broadcastUpdate()` keeps its
+  signature (it builds the frame from `api->getStatusJson`, so its float arguments are inert).
+- [x] **Step 3: `make -C tests/host run`** — 30 tests / 214 checks, guard pinned including the
+  boot placeholder and NaN/Inf.
+- [x] **Step 4: Commit** — `fix(firmware): never publish telemetry that no sensor reading backs`
 
 ### Task 5: Secrets never re-enter the repository
 
