@@ -215,6 +215,37 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
 
     return (
         <div className="dashboard">
+            {status?.pending_rearm && (
+                // A reboot restores the targets but never the outputs: 230 V is
+                // only closed by a human, from here or from the panel's 3 s hold.
+                <div
+                    style={{
+                        margin: '0 16px 12px',
+                        padding: '14px 16px',
+                        borderRadius: 'var(--radius-lg)',
+                        borderLeft: '4px solid var(--color-warning, #F59E0B)',
+                        background: 'rgba(245, 158, 11, 0.12)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '12px',
+                    }}
+                >
+                    <span style={{ fontSize: '14px' }}>
+                        Riavvio rilevato: target ripristinati, uscite disattivate
+                    </span>
+                    <button
+                        className="btn btn-sm btn-primary"
+                        onClick={() => {
+                            void apiClient
+                                .rearm()
+                                .then(() => setTimeout(onUpdate, 400));
+                        }}
+                    >
+                        Riattiva
+                    </button>
+                </div>
+            )}
             {/* Header */}
             <div className="dashboard-header" style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>

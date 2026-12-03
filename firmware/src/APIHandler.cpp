@@ -48,6 +48,11 @@ String APIHandler::getStatusJson(NetworkManager *network) {
   doc["uptime"] = millis() / 1000;
 
   // Active Program Info
+  // After a reboot the chamber holds its targets and refuses to drive anything
+  // until a human confirms. The dashboard must show that, or an operator reads a
+  // cold chamber as a broken heater.
+  doc["pending_rearm"] = control->isAwaitingRearm();
+
   JsonObject activeProg = doc.createNestedObject("active_program");
   activeProg["active"] = control->isProgramActive();
   if (control->isProgramActive()) {
@@ -781,6 +786,23 @@ bool APIHandler::handleStopProgram(String &responseMsg) {
   return true;
 }
 
+bool APIHandler::handleRearm(String &responseMsg) {
+  if (!control->isAwaitingRearm()) {
+    responseMsg = "Gia' attivo: nessun riarmo in attesa";
+    return true;
+  }
+  // Queued like every other mutation: the flag that lets 230 V through must
+  // only be flipped by the loop task.
+  ApiOp op;
+  op.kind = ApiOp::REARM;
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
+    return false;
+  }
+  responseMsg = queuedMessage();
+  return true;
+}
+
 bool APIHandler::handleResetSafety(String &responseMsg) {
   if (!safety->isEmergencyShutdown()) {
     responseMsg = "Nessuna emergenza attiva";
@@ -864,6 +886,9 @@ unsigned int APIHandler::drainQueue() {
       if (!control->startProgram(String(op.name), op.a, op.b,
                                  op.durationMinutes))
         _lastRejection = "Programma rifiutato: autotune attivo o durata invalida";
+      break;
+    case ApiOp::REARM:
+      control->confirmRearm();
       break;
     case ApiOp::PROGRAM_STOP:
       control->stopProgram();

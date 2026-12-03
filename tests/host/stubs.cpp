@@ -104,6 +104,8 @@ PUT(unsigned long long, putULong64)
 GET(unsigned long long, getULong64, 0ull)
 PUT(bool, putBool)
 GET(bool, getBool, false)
+PUT(int, putInt)
+GET(int, getInt, 0)
 PUT(uint8_t, putUChar)
 GET(uint8_t, getUChar, 0)
 

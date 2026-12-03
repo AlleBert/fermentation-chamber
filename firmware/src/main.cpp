@@ -9,6 +9,7 @@
 #include "HardwareManager.h"
 #include "MqttManager.h"
 #include "NetworkManager.h"
+#include "DeviceIdentity.h"
 #include "PIDAutotune.h"
 #include "TelemetryGuard.h"
 #include "SafetyManager.h"
@@ -58,6 +59,8 @@ void setup() {
   DEBUG_PRINTLN("  ESP32 Firmware v1.0");
   DEBUG_PRINTLN("========================================\n");
 
+  identity.begin();
+
   // Initialize hardware
   DEBUG_PRINTLN("Step 1/5: Initializing hardware...");
   if (!hardware.begin()) {
@@ -83,6 +86,14 @@ void setup() {
   DEBUG_PRINTLN("Step 3/5: Initializing control logic...");
   BootView::setProgress(30, "Logica di controllo...");
   control.begin();
+
+#ifdef WOKWI_SIM
+  // The simulator has no panel to press and no reachable HTTP port, so the
+  // scenarios would all see a permanently disarmed chamber. This is compiled
+  // only for the wokwi environment; a real build keeps the human gate.
+  control.confirmRearm();
+  DEBUG_PRINTLN("[TEST] auto re-arm (simulation build only)");
+#endif
 
   // Initialize safety manager
   DEBUG_PRINTLN("Step 4/5: Initializing safety manager...");
@@ -254,6 +265,7 @@ void loop() {
   if (display.consumeSafetyResetRequest()) {
     DEBUG_PRINTLN("[MAIN] Riarmo richiesto dal pannello");
     control.resetControlState();
+    control.confirmRearm();
     safety.resetEmergency();
     mqtt.publishLog("warn", "Safety",
                     "Emergenza azzerata dal pannello");

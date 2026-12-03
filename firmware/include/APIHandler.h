@@ -53,6 +53,7 @@ public:
 
   // Safety
   bool handleResetSafety(String &responseMsg);
+  bool handleRearm(String &responseMsg);
 
   // Applies everything the network task queued. Must be called from the Arduino
   // loop task: this is where ControlLogic, HardwareManager, SafetyManager and

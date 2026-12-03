@@ -24,6 +24,8 @@ void ControlLogic::begin() {
   // Load PID parameters with CRC32 validation
   loadPIDParametersFromFlash();
 
+  loadConfig();
+
   _thermal.begin(makeThermalConfig(pidKp, pidKi, pidKd));
   _thermal.setpoint(tempSetpoint);
   pidLastTime = millis();
@@ -59,6 +61,7 @@ bool ControlLogic::setTemperatureSetpoint(float temp) {
   // setpoint() zeroes the integral: a step of several degrees is a new goal,
   // not an error to remember.
   _thermal.setpoint(tempSetpoint);
+  saveConfigDebounced();
   return true;
 }
 
@@ -77,6 +80,7 @@ bool ControlLogic::setHumiditySetpoint(float humidity) {
     humiditySetpoint = constrain(humidity, HUMIDITY_MIN, HUMIDITY_MAX);
   }
   DEBUG_PRINTF("Humidity setpoint: %.1f%%\n", humiditySetpoint);
+  saveConfigDebounced();
   return true;
 }
 
@@ -98,6 +102,7 @@ bool ControlLogic::setMode(ControlMode newMode) {
     // Reset PID when switching to auto
     if (mode == MODE_AUTO)
       _thermal.setpoint(tempSetpoint);
+    saveConfigDebounced();
   }
   return true;
 }
@@ -106,6 +111,15 @@ ControlMode ControlLogic::getMode() { return mode; }
 
 void ControlLogic::update(float currentTemp, float currentHumidity,
                           bool &heaterOutput, bool &humidifierOutput) {
+  // The re-arm gate is checked before anything else, including the rate limiter:
+  // a chamber that rebooted must not drive a heater because the loop happened
+  // to run.
+  if (_awaitingRearm) {
+    heaterOutput = false;
+    humidifierOutput = false;
+    return;
+  }
+
   // Rate limiting for control updates
   if (millis() - lastControlUpdate < CONTROL_UPDATE_INTERVAL) {
     return;
@@ -133,6 +147,10 @@ void ControlLogic::update(float currentTemp, float currentHumidity,
     savePIDParametersToFlash();
     isPidDirty = false;
   }
+
+  // Same debounce pattern as the PID store: a slider drag is one write, not 40.
+  if (_cfgDirty && (millis() - _lastCfgChangeMs > PID_SAVE_DEBOUNCE_MS))
+    saveConfig();
 
   // Check for autotune override first
   if (autotuneOverride) {
@@ -585,4 +603,91 @@ uint32_t ControlLogic::getProgramRemainingSeconds() const {
     return 0;
 
   return programDurationSec - elapsed;
+}
+
+// ---------------------------------------------- persisted intent and re-arm
+namespace {
+const char *const CFG_NS = "ctrl_cfg";
+
+uint32_t cfgChecksum(float tsp, float hsp, int mode, bool armed) {
+  float vals[2] = {tsp, hsp};
+  uint32_t crc = crc32_le(0, (const uint8_t *)vals, sizeof(vals));
+  crc = crc32_le(crc, (const uint8_t *)&mode, sizeof(mode));
+  const unsigned char a = armed ? 1 : 0;
+  return crc32_le(crc, &a, sizeof(a));
+}
+} // namespace
+
+bool ControlLogic::saveConfig() {
+  Preferences prefs;
+  if (!prefs.begin(CFG_NS, false)) {
+    DEBUG_PRINTLN("[CFG] NVS unavailable - setpoints not persisted");
+    return false;
+  }
+  const int modeVal = (mode == MODE_AUTO) ? 1 : 0;
+  const bool armed = !_awaitingRearm;
+  prefs.putFloat("tsp", tempSetpoint);
+  prefs.putFloat("hsp", humiditySetpoint);
+  prefs.putInt("mode", modeVal);
+  prefs.putBool("armed", armed);
+  prefs.putUInt("crc", cfgChecksum(tempSetpoint, humiditySetpoint, modeVal, armed));
+  prefs.end();
+  _cfgDirty = false;
+  return true;
+}
+
+bool ControlLogic::loadConfig() { return loadConfigFromFlash(); }
+
+bool ControlLogic::loadConfigFromFlash() {
+  // The gate starts closed on every boot, whatever is stored: persisting the
+  // intent to heat is not the same as being allowed to heat.
+  _awaitingRearm = true;
+
+  Preferences prefs;
+  if (!prefs.begin(CFG_NS, true)) {
+    DEBUG_PRINTLN("[CFG] namespace empty - compiled defaults, re-arm required");
+    return false;
+  }
+  const float tsp = prefs.getFloat("tsp", tempSetpoint);
+  const float hsp = prefs.getFloat("hsp", humiditySetpoint);
+  const int modeVal = prefs.getInt("mode", mode == MODE_AUTO ? 1 : 0);
+  const bool armed = prefs.getBool("armed", false);
+  const uint32_t crc = prefs.getUInt("crc", 0);
+  prefs.end();
+
+  if (crc == 0 || crc != cfgChecksum(tsp, hsp, modeVal, armed)) {
+    // Corrupt: keep the compiled defaults rather than restoring a half-read
+    // setpoint, and above all rather than "0 then heat".
+    metrics.crcErrors++;
+    DEBUG_PRINTLN("[CFG] CRC mismatch - compiled defaults kept, re-arm required");
+    return false;
+  }
+
+  // Range-check on the way in as well: a plausible-but-wrong stored value must
+  // not become a 90 C target the moment a human presses re-arm.
+  tempSetpoint = (tsp < 0.1f) ? 0.0f : constrain(tsp, TEMP_MIN, TEMP_MAX);
+  humiditySetpoint =
+      (hsp < 0.1f) ? 0.0f : constrain(hsp, HUMIDITY_MIN, HUMIDITY_MAX);
+  mode = (modeVal == 0) ? MODE_MANUAL : MODE_AUTO;
+  programActive = false; // programs are LittleFS-owned and win by themselves
+
+  DEBUG_PRINTF("[CFG] restored tsp=%.1f hsp=%.1f mode=%s (armed=%d)\n",
+               tempSetpoint, humiditySetpoint,
+               mode == MODE_AUTO ? "AUTO" : "MANUAL", (int)armed);
+  DEBUG_PRINTLN("[CFG] outputs stay OFF until a human re-arms");
+  return true;
+}
+
+void ControlLogic::saveConfigDebounced() {
+  _cfgDirty = true;
+  _lastCfgChangeMs = millis();
+}
+
+void ControlLogic::confirmRearm() {
+  _awaitingRearm = false;
+  _thermal.setpoint(tempSetpoint); // drop anything carried across the blackout
+  if (humidityControl)
+    humidityControl->resetControlState();
+  saveConfig();
+  DEBUG_PRINTLN("[CFG] re-armed by human confirmation");
 }

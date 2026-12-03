@@ -81,6 +81,14 @@ public:
   // active:true with remaining:0 whenever the loop was not running (system off,
   // sensor unhealthy, safety latched) - exactly when nobody is looking at the
   // loop.
+  // -------------------------------------------------- persisted intent + re-arm
+  // Setpoints and mode survive a reboot; the outputs do not. After any power
+  // cycle the chamber waits for a human before it drives 230 V again.
+  bool saveConfig();
+  bool loadConfig();
+  bool isAwaitingRearm() const { return _awaitingRearm; }
+  void confirmRearm();
+
   bool isProgramActive() const {
     if (!programActive)
       return false;
@@ -93,6 +101,8 @@ public:
 
   // Persistence
   void loadProgramState();
+  void saveConfigDebounced();
+  bool loadConfigFromFlash();
   void saveProgramState();
   void clearProgramState();
 
@@ -123,6 +133,9 @@ private:
 
   // Program state
   bool programActive;
+  bool _awaitingRearm = true;
+  bool _cfgDirty = false;
+  unsigned long _lastCfgChangeMs = 0;
   String programName;
   unsigned long programStartTime;
   uint32_t programDurationSec;

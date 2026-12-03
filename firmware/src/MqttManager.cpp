@@ -1,6 +1,7 @@
 #include "MqttManager.h"
 #include "APIHandler.h"
 #include "DisplayManager.h"
+#include "DeviceIdentity.h"
 #include "MqttCommand.h"
 #include "PIDAutotune.h"
 
@@ -166,11 +167,11 @@ boolean MqttManager::reconnect() {
   // SET STATIC CLIENT ID: Using a static ID (device ID) ensures that
   // if the ESP32 reconnects, the broker immediately terminates the
   // old session. This prevents 'ghost' offline messages from the LWT.
-  String clientId = String("ESP32-") + DEVICE_ID;
+  String clientId = String("ESP32-") + identity.deviceId();
 
   _mqttClient.setKeepAlive(30); // Higher keepalive
 
-  String availTopic = String("chamber/") + DEVICE_ID + "/availability";
+  String availTopic = String("chamber/") + identity.deviceId() + "/availability";
   const char *willTopic = availTopic.c_str();
 
   // cleanSession = false: a device that dropped while the broker held QoS 1
@@ -179,12 +180,12 @@ boolean MqttManager::reconnect() {
   if (_mqttClient.connect(clientId.c_str(), MQTT_USERNAME, MQTT_PASSWORD,
                           willTopic, 1, true, "offline", false)) {
     DEBUG_PRINTLN("connected");
-    String setTopic = String("chamber/") + DEVICE_ID + "/set";
-    String presetSetTopic = String("chamber/") + DEVICE_ID + "/preset/set";
-    String pidSetTopic = String("chamber/") + DEVICE_ID + "/pid/set";
+    String setTopic = String("chamber/") + identity.deviceId() + "/set";
+    String presetSetTopic = String("chamber/") + identity.deviceId() + "/preset/set";
+    String pidSetTopic = String("chamber/") + identity.deviceId() + "/pid/set";
     String humPidSetTopic =
-        String("chamber/") + DEVICE_ID + "/pid/humidity/set";
-    String autotuneSetTopic = String("chamber/") + DEVICE_ID + "/autotune/set";
+        String("chamber/") + identity.deviceId() + "/pid/humidity/set";
+    String autotuneSetTopic = String("chamber/") + identity.deviceId() + "/autotune/set";
     _mqttClient.subscribe(setTopic.c_str(), 1);
     _mqttClient.subscribe(presetSetTopic.c_str(), 1);
     _mqttClient.subscribe(pidSetTopic.c_str(), 1);
@@ -253,8 +254,8 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
                length);
 
   // --- ROBUST ROUTING ---
-  String base = String("chamber/") + DEVICE_ID;
-  // The device segment must equal DEVICE_ID; anything else falls through to
+  String base = String("chamber/") + identity.deviceId();
+  // The device segment must equal identity.deviceId(); anything else falls through to
   // the unmatched-topic drop below.
   bool isControlSet = (sTopic == base + "/set");
   bool isPresetSet = (sTopic == base + "/preset/set");
@@ -481,7 +482,7 @@ void MqttManager::publishPresets() {
     return;
 
   String json = _api->getPresetsJson();
-  String topic = String("chamber/") + DEVICE_ID + "/preset/list";
+  String topic = String("chamber/") + identity.deviceId() + "/preset/list";
 
   // Publish with retain so clients get the list immediately on connect
   _mqttClient.publish(topic.c_str(), json.c_str(), true);
@@ -526,7 +527,7 @@ void MqttManager::publishPIDStatus(uint64_t clientVer, const char *status) {
 
   String buffer;
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + DEVICE_ID + "/pid/status";
+  String topic = String("chamber/") + identity.deviceId() + "/pid/status";
   _mqttClient.publish(topic.c_str(), buffer.c_str(), true); // Retained
 
   DEBUG_PRINTF("[PID] Published status: ver=%llu, fw_seq=%u, status=%s\n",
@@ -543,10 +544,10 @@ void MqttManager::publishAck(const char *msgId, const char *kind, bool applied,
   doc["applied"] = applied;
   if (reason && reason[0])
     doc["reason"] = reason;
-  doc["device_id"] = DEVICE_ID;
+  doc["device_id"] = identity.deviceId();
   String buffer;
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + DEVICE_ID + "/set/ack";
+  String topic = String("chamber/") + identity.deviceId() + "/set/ack";
   // Not retained: an ack is about one command, not the current world state.
   _mqttClient.publish(topic.c_str(), buffer.c_str(), false);
 }
@@ -564,7 +565,10 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     doc["heater"] = heater;
     doc["humidifier"] = humidifier;
     doc["mode"] = mode;
-    doc["device_id"] = DEVICE_ID;
+    doc["device_id"] = identity.deviceId();
+    // A remote operator must see the same truth the panel shows: after a reboot
+    // the targets are back and the outputs are not.
+    doc["pending_rearm"] = _control->isAwaitingRearm();
     doc["ip"] = WiFi.localIP().toString();
     doc["uptime"] = millis() / 1000;
     doc["version"] = FIRMWARE_VERSION;
@@ -634,7 +638,7 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
 
     String buffer;
     serializeJson(doc, buffer);
-    String topic = String("chamber/") + DEVICE_ID + "/status";
+    String topic = String("chamber/") + identity.deviceId() + "/status";
     _mqttClient.publish(topic.c_str(), buffer.c_str(), true);
   }
 }
@@ -649,7 +653,7 @@ void MqttManager::publishLog(const char *level, const char *component,
   doc["message"] = message;
   char buffer[256];
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + DEVICE_ID + "/log";
+  String topic = String("chamber/") + identity.deviceId() + "/log";
   _mqttClient.publish(topic.c_str(), buffer, false);
 }
 
@@ -665,7 +669,7 @@ void MqttManager::publishMetrics() {
 
   String buffer;
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + DEVICE_ID + "/metrics";
+  String topic = String("chamber/") + identity.deviceId() + "/metrics";
   _mqttClient.publish(topic.c_str(), buffer.c_str(), false);
 
   DEBUG_PRINTF("[Metrics] Published: writes=%u, errors=%u, crc_errors=%u\n",

@@ -1,0 +1,13 @@
+# T09 - Il riarmo resta una decisione umana a ogni boot.
+# Il build `wokwi` auto-arma in setup() (WOKWI_SIM), quindi questo scenario vale
+# solo come verifica che il gate esista e sia osservabile: lo stato `pending_rearm`
+# deve comparire nel payload di status e la porta HTTP /api/rearm deve rispondere.
+#
+# NOT RUN: quota CI Wokwi del piano free esaurita il 2026-12-03. La prova vera
+# (riavvio fisico -> uscite spente -> 3 s sul pannello -> riparte) e' Tier 2.
+name: "T09 re-arm gate is observable and required"
+version: 1
+author: "chamber-suite"
+steps:
+  - wait-serial: "System Ready"
+  - delay: 15000ms

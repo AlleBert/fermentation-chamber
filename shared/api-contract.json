@@ -309,6 +309,18 @@
       "response": {
         "log": "array of strings"
       }
+    },
+    "POST /api/rearm": {
+      "description": "Explicit human re-arm after a reboot. Setpoints and mode are restored from NVS, but the outputs stay off until this succeeds. Queued and applied by the loop task.",
+      "request": {},
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      },
+      "example_response": {
+        "success": true,
+        "message": "Accettato: applicato al prossimo ciclo"
+      }
     }
   },
   "websocket": {

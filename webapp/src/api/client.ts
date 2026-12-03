@@ -102,6 +102,11 @@ class ApiClient {
         return response.data;
     }
 
+    async rearm(): Promise<ApiResponse> {
+        const response = await this.instance.post<ApiResponse>('/api/rearm');
+        return response.data;
+    }
+
     async setMode(mode: 'auto' | 'manual'): Promise<ApiResponse> {
         const body: ModeRequest = { mode };
         const response = await this.instance.post<ApiResponse>('/api/mode', body);

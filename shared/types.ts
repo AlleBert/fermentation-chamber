@@ -5,6 +5,7 @@ export interface SystemStatus {
     temperature: number;
     humidity: number;
     device_id?: string;
+    pending_rearm?: boolean;
     setpoints: {
         temperature: number;
         humidity: number;

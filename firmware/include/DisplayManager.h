@@ -45,6 +45,7 @@ private:
   bool _wifi = false;
   bool _programActive = false;
   bool _emergency = false;
+  bool _bannerShown = false;
   char _mode[16] = "AUTO";
   char _emergencyReason[48] = {0};
 

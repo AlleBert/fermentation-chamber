@@ -47,6 +47,8 @@ public:
 
   float getFloat(const char *key, float def = 0.0f);
   uint32_t getUInt(const char *key, uint32_t def = 0);
+  int getInt(const char *key, int def = 0);
+  uint8_t putInt(const char *key, int v);
   unsigned long getULong(const char *key, unsigned long def = 0);
   unsigned long long getULong64(const char *key, unsigned long long def = 0);
   bool getBool(const char *key, bool def = false);

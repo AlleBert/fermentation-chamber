@@ -196,7 +196,7 @@ void DisplayManager::update() {
   // While the latch is up, the master button is not a toggle: the heater must
   // not be able to come back on with a brush of a finger. The region becomes
   // the re-arm gesture instead, and it needs a 3 s hold.
-  if (_emergency && inPowerRegion(x, y)) {
+  if (( _emergency || control.isAwaitingRearm()) && inPowerRegion(x, y)) {
     if (_rearmHold.update(true, nowMs)) {
       _safetyResetRequest = true;
       DEBUG_PRINTLN("[DISP] Riarmo di emergenza richiesto (hold 3s)");
@@ -222,8 +222,33 @@ bool DisplayManager::inPowerRegion(uint16_t x, uint16_t y) const {
 }
 
 void DisplayManager::drawEmergencyBanner() {
-  if (!_emergency)
+  const bool awaiting = control.isAwaitingRearm();
+  // Nothing outstanding: clear the band, otherwise the old banner stays painted
+  // on the panel after a successful re-arm.
+  if (!_emergency && !awaiting) {
+    if (_bannerShown) {
+      tft.fillRect(0, _headerH, 480, 30, CLR_CREAM);
+      _bannerShown = false;
+    }
     return;
+  }
+  _bannerShown = true;
+
+  if (!_emergency) {
+    // Reboot re-arm prompt. Same physical gesture as clearing a latch, because
+    // it is the same question: is a human standing here, meaning this?
+    tft.fillRect(0, _headerH, 480, 30, CLR_SAND);
+    tft.setTextColor(CLR_GRAY_800);
+    tft.setTextDatum(ML_DATUM);
+    tft.setFreeFont(&FreeSansBold9pt7b);
+    tft.drawString("PREMI 3s PER RIATTIVARE", 10, _headerH + 15, 1);
+    tft.setFreeFont(&FreeSans9pt7b);
+    int used = tft.textWidth("PREMI 3s PER RIATTIVARE", 1);
+    tft.drawString("target ripristinati, uscite spente", 10 + used + 14,
+                   _headerH + 15, 1);
+    tft.setTextDatum(TL_DATUM);
+    return;
+  }
 
   // Full-width red bar under the header: the latch has to be impossible to miss
   // on a panel that sits on the chamber, and it has to say what to do about it.

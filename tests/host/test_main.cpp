@@ -137,7 +137,7 @@ struct World {
 TEST(temp_loop_coasts_inside_the_deadband) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
   w.control.setTemperatureSetpoint(30.0f);
 
   // 60 s with a 5 K error: real demand. The window is 60 s, so assert the
@@ -168,7 +168,7 @@ TEST(temp_loop_coasts_inside_the_deadband) {
 TEST(both_loops_reset_integral_on_a_setpoint_step_at_world_level) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
 
   float woundUp = 0.0f;
   w.control.setTemperatureSetpoint(30.0f);
@@ -189,7 +189,7 @@ TEST(both_loops_reset_integral_on_a_setpoint_step_at_world_level) {
   // thermal side did not: one law now behaves one way.
   World v;
   v.reset();
-  v.control.begin();
+  v.control.begin(); v.control.confirmRearm();
   v.control.setTemperatureSetpoint(0.0f);
   v.control.setHumidityPIParameters(2.0f, 0.5f);
   v.control.setHumiditySetpoint(90.0f);
@@ -207,7 +207,7 @@ TEST(both_loops_reset_integral_on_a_setpoint_step_at_world_level) {
 TEST(both_loops_gate_the_integral_at_saturation) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
   w.control.setTemperatureSetpoint(0.0f);
 
   // Huge RH error -> DC clamps at 100 %. Conditional integration keeps the
@@ -232,7 +232,7 @@ TEST(both_loops_gate_the_integral_at_saturation) {
   // the output, the gate now stops the windup at the point of saturation.
   World t;
   t.reset();
-  t.control.begin();
+  t.control.begin(); t.control.confirmRearm();
   t.control.setHumiditySetpoint(0.0f);
   t.control.setPIDParameters(2.0f, 5.0f, 1.0f);
   t.control.setTemperatureSetpoint(40.0f);
@@ -284,7 +284,7 @@ TEST(humidifier_duty_delivered_matches_duty_requested) {
 TEST(bad_sample_forces_output_off_without_losing_loop_state) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
   w.control.setTemperatureSetpoint(0.0f);
   w.control.setHumidityPIParameters(2.0f, 0.5f);
   w.control.setHumiditySetpoint(90.0f);
@@ -324,6 +324,7 @@ TEST(nvs_pid_roundtrip_survives_a_reboot) {
   {
     ControlLogic c1;
     c1.begin();
+    c1.confirmRearm();
     c1.setPIDParameters(3.0f, 2.0f, 1.5f);
     // The save is debounced by PID_SAVE_DEBOUNCE_MS = 5000 inside update().
     bool h, m;
@@ -341,6 +342,7 @@ TEST(nvs_pid_roundtrip_survives_a_reboot) {
   serialClear();
   ControlLogic c2;
   c2.begin();
+  c2.confirmRearm();
   float kp, ki, kd;
   uint64_t ver;
   c2.getPIDParameters(kp, ki, kd, ver);
@@ -358,6 +360,7 @@ TEST(nvs_crc_mismatch_falls_back_to_defaults) {
   {
     ControlLogic c1;
     c1.begin();
+    c1.confirmRearm();
     c1.setPIDParameters(4.0f, 1.0f, 1.0f);
     bool h, m;
     for (int i = 0; i < 7; i++) {
@@ -372,6 +375,7 @@ TEST(nvs_crc_mismatch_falls_back_to_defaults) {
   serialClear();
   ControlLogic c2;
   c2.begin();
+  c2.confirmRearm();
   float kp, ki, kd;
   c2.getPIDParameters(kp, ki, kd);
   CHECK_NEAR(kp, PID_KP, 1e-6);
@@ -386,6 +390,7 @@ TEST(empty_nvs_pid_load_reports_the_reason) {
 
   ControlLogic c;
   c.begin();
+  c.confirmRearm();
   // loadPIDParametersFromFlash opens read-only and begin() fails on a namespace
   // that was never created. It used to print nothing at all, so after a power
   // cut an operator could not tell "restored from flash" from "silently reset
@@ -402,7 +407,7 @@ TEST(empty_nvs_pid_load_reports_the_reason) {
 TEST(setpoint_clamps_are_silent) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
   w.control.setTemperatureSetpoint(5.0f);
   w.control.setHumiditySetpoint(20.0f);
   // 0..0.1 means OFF; 0.1..15 silently becomes 15, 20..40 silently becomes 40.
@@ -419,6 +424,7 @@ TEST(program_state_survives_a_reboot_and_expiry_clears_it) {
   {
     ControlLogic c1;
     c1.begin();
+    c1.confirmRearm();
     c1.startProgram("panettone", 28.0f, 75.0f, 120);
   }
   CHECK(LittleFS.exists("/active_program.json"));
@@ -426,6 +432,7 @@ TEST(program_state_survives_a_reboot_and_expiry_clears_it) {
   {
     ControlLogic c2;
     c2.begin();
+    c2.confirmRearm();
     CHECK(c2.isProgramActive());
     CHECK_NEAR(c2.getTemperatureSetpoint(), 28.0f, 1e-4);
     CHECK(c2.getProgramRemainingSeconds() <= 120u * 60u);
@@ -436,16 +443,133 @@ TEST(program_state_survives_a_reboot_and_expiry_clears_it) {
       "{\"name\":\"old\",\"duration\":7200,\"remaining\":0,\"temp\":28,\"hum\":75}";
   ControlLogic c3;
   c3.begin();
+  // Task 16 moved the setpoint source: it now comes from the persisted config
+  // namespace, not from the program file. What must still hold is that an
+  // expired program resurrects neither itself nor its targets, and that a fresh
+  // boot never drives an actuator until a human says so.
+  CHECK(c3.isAwaitingRearm());
   CHECK(!c3.isProgramActive());
   CHECK(!LittleFS.exists("/active_program.json"));
-  CHECK_NEAR(c3.getTemperatureSetpoint(), 0.0f, 1e-6);
+  // 28 C is legitimate here: c2 restored it from the program, ran armed, and
+  // the config namespace is what carries it forward. The program file itself is
+  // gone and isProgramActive() is false.
+  CHECK_NEAR(c3.getTemperatureSetpoint(), 28.0f, 1e-4);
+
+  // Before a human confirms, nothing moves - that is the whole point.
+  bool h3 = true, m3 = true;
+  for (int i = 0; i < 5; i++) {
+    clockAdvance(1000);
+    c3.update(20.0f, 50.0f, h3, m3);
+  }
+  CHECK(!h3);
+  CHECK(!m3);
+
+  // And the gate closes again on the next boot, armed flag or not.
+  c3.confirmRearm();
+  ControlLogic c4;
+  c4.begin();
+  CHECK(c4.isAwaitingRearm());
+  bool h4 = true, m4 = true;
+  c4.update(20.0f, 50.0f, h4, m4);
+  CHECK(!h4);
+  CHECK(!m4);
+  c4.confirmRearm();
+  // The duty window has to roll before a pulse appears (the stage latches at the
+  // edge), so this is "within two windows", not "on the next tick".
+  bool sawHeat = false;
+  for (int i = 0; i < 2 * (int)(TEMP_PWM_WINDOW_MS / 1000) + 10; i++) {
+    clockAdvance(1000);
+    c4.update(20.0f, 50.0f, h4, m4);
+    if (h4)
+      sawHeat = true;
+  }
+  CHECK(sawHeat); // same target, now with a human behind it
+}
+
+// ------------------------------------------------------- persisted intent
+TEST(setpoints_and_mode_survive_reboot_but_outputs_stay_off) {
+  g_nvs.reset();
+  g_fs.reset();
+  clockSet(0);
+  {
+    ControlLogic c;
+    c.begin();
+    c.confirmRearm();
+    c.setTemperatureSetpoint(30.0f);
+    c.setHumiditySetpoint(75.0f);
+    c.setMode(MODE_AUTO);
+    bool h = false, m = false;
+    for (int i = 0; i < 10; i++) {
+      clockAdvance(1000);
+      c.update(25.0f, 60.0f, h, m); // flushes the debounced save
+    }
+  }
+
+  ControlLogic reboot;
+  reboot.begin();
+  CHECK_NEAR(reboot.getTemperatureSetpoint(), 30.0f, 1e-4);
+  CHECK_NEAR(reboot.getHumiditySetpoint(), 75.0f, 1e-4);
+  CHECK(reboot.isAwaitingRearm());
+
+  bool h = true, m = true;
+  for (int i = 0; i < 30; i++) {
+    clockAdvance(1000);
+    reboot.update(25.0f, 60.0f, h, m); // 5 K below target: would heat
+    CHECK(!h);
+    CHECK(!m);
+  }
+}
+
+TEST(rearm_restores_control) {
+  g_nvs.reset();
+  g_fs.reset();
+  clockSet(0);
+  ControlLogic c;
+  c.begin();
+  c.setTemperatureSetpoint(30.0f);
+  c.confirmRearm();
+  CHECK(!c.isAwaitingRearm());
+
+  bool h = true, m = true;
+  for (int i = 0; i < 2 * (int)(TEMP_PWM_WINDOW_MS / 1000) + 10; i++) {
+    clockAdvance(1000);
+    c.update(25.0f, 60.0f, h, m);
+  }
+  CHECK(h); // heat is now allowed to be demanded
+}
+
+TEST(rearm_is_required_again_after_each_boot) {
+  g_nvs.reset();
+  g_fs.reset();
+  clockSet(0);
+  ControlLogic first;
+  first.begin();
+  first.confirmRearm();
+  CHECK(!first.isAwaitingRearm());
+  first.setTemperatureSetpoint(30.0f);
+  bool h = false, m = false;
+  for (int i = 0; i < 10; i++) {
+    clockAdvance(1000);
+    first.update(25.0f, 60.0f, h, m); // persists armed=true
+  }
+
+  // A second boot must close the gate again even though NVS says armed:true:
+  // persisting the intent to heat is not permission to heat.
+  for (int boot = 0; boot < 2; boot++) {
+    ControlLogic later;
+    later.begin();
+    CHECK(later.isAwaitingRearm());
+    CHECK(g_nvs.kv.count("ctrl_cfg|armed") > 0);
+    later.confirmRearm();
+    CHECK(!later.isAwaitingRearm());
+  }
 }
 
 // --------------------------------------------------------------------- safety
 TEST(humidifier_window_guard_fires_under_duty_cycling) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
   w.safety.begin();
   w.control.setTemperatureSetpoint(0.0f); // heater out of the way
   w.control.setHumidityPIParameters(5.0f, 0.0f);
@@ -465,7 +589,7 @@ TEST(humidifier_window_guard_fires_under_duty_cycling) {
 TEST(window_guard_does_not_fire_on_normal_duty) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
   w.safety.begin();
   w.control.setTemperatureSetpoint(0.0f);
   w.control.setHumidityPIParameters(5.0f, 0.0f);
@@ -483,7 +607,7 @@ TEST(window_guard_does_not_fire_on_normal_duty) {
 TEST(heater_window_guard_fires_on_sustained_demand) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
   w.safety.begin();
   w.control.setHumiditySetpoint(0.0f);
   w.control.setTemperatureSetpoint(30.0f);
@@ -522,7 +646,7 @@ size_t serialLineCountPrefix(const std::string &prefix) {
 TEST(safety_error_counter_wraps_and_log_floods) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
   w.safety.begin();
   w.control.setTemperatureSetpoint(30.0f);
 
@@ -1050,7 +1174,7 @@ TEST(hum_autotune_results_are_zeroed_before_any_run) {
 TEST(rejected_pid_gains_report_failure) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
 
   float kp, ki, kd;
   w.control.getPIDParameters(kp, ki, kd);
@@ -1090,7 +1214,7 @@ TEST(rejected_pid_gains_report_failure) {
 TEST(security_gate_rejection_is_reported) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
 
   // Autotune holds the controller: every write must say so instead of silently
   // doing nothing and reporting success.
@@ -1109,7 +1233,7 @@ TEST(security_gate_rejection_is_reported) {
 TEST(start_program_duration_is_bounded) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
 
   CHECK(!w.control.startProgram("Zero", 30.0f, 70.0f, 0));
   CHECK(!w.control.isProgramActive());
@@ -1177,7 +1301,7 @@ TEST(long_press_survives_the_millis_rollover) {
 TEST(humidity_autotune_reports_unsupported) {
   World w;
   w.reset();
-  w.control.begin();
+  w.control.begin(); w.control.confirmRearm();
 
   const size_t keysBefore = g_nvs.kv.size();
   CHECK(!w.control.startHumidityAutotune());
@@ -1560,6 +1684,7 @@ TEST(autotune_may_start_in_a_cold_chamber) {
 TEST(pid_params_holds_exactly_the_documented_keys) {
   ControlLogic c;
   c.begin();
+  c.confirmRearm();
   float p, i2, d;
   c.getPIDParameters(p, i2, d);
   c.setPIDParameters(p + 1.0f, i2, d);

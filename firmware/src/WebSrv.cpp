@@ -276,7 +276,8 @@ void WebServerManager::setupAPIEndpoints() {
       {"/api/autotune/humidity/abort",
        &APIHandler::handleHumidityAutotuneAbort},
       {"/api/program/stop", &APIHandler::handleStopProgram},
-      {"/api/safety/reset", &APIHandler::handleResetSafety}};
+      {"/api/safety/reset", &APIHandler::handleResetSafety},
+      {"/api/rearm", &APIHandler::handleRearm}};
 
   for (const auto &endpoint : actionEndpoints) {
     server.on(endpoint.path, HTTP_POST,
