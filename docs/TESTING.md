@@ -69,7 +69,11 @@ Checklist:
       possible (regression guard for the old blocking behaviour)
 - [ ] Task watchdog: block the loop artificially for > 30 s → the board resets
 - [ ] Sensor disconnected → actuators stop and stay off
-- [ ] OTA upload without the token is refused (401) and nothing is written
+- [ ] No network firmware-update path exists: `POST /api/ota` answers 404,
+      `ArduinoOTA` (UDP 8266) is gone, and the boot line says
+      `Update path: usb-only (no LAN ota)`
+- [ ] Signed device-pull update (download → verify → install → rollback) —
+      **pending, lands with Task 22**
 
 ## Tier 4 — Field (chamber in service)
 

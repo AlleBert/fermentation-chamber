@@ -38,9 +38,12 @@ No relational/cloud database.
 
 - Read: `/api/status`, `/api/...` GET endpoints (see `docs/API.md`).
 - Write: setpoints, mode, presets (`PUT /api/presets/*`, `DELETE /api/presets/*`), actions (`POST /api/autotune/*`, `/api/program/stop`). Evidence: `firmware/src/WebSrv.cpp:200-236`.
-- Firmware update: `POST /api/ota` (multipart upload via `Update`). Evidence: `firmware/src/WebSrv.cpp:238-270`.
+- Firmware update: **none over the network.** The browser-pushed `POST /api/ota`
+  upload and `ArduinoOTA` (UDP 8266) were removed; the only flash path is USB
+  (`pio run -e esp32dev -t upload`). A signed device-pull updater is planned.
+  An unknown `/api/...` URI now answers `404` in JSON instead of hanging.
 - WebSocket: `/ws`, broadcast every 1 s. Evidence: `firmware/src/WebSrv.cpp:292-298`.
-- **Authentication: none.** No `authenticate`/`Authorization` anywhere in `firmware/src|include` (grep, 2026-10-18).
+- **Authentication: `X-Api-Token` on all write endpoints** (`API_TOKEN`, fail-closed when unset). No network firmware-update endpoint exists.
 
 ### 5) MQTT Topics
 
@@ -53,19 +56,18 @@ No relational/cloud database.
 
 | Aspect | Current state | Evidence |
 |---|---|---|
-| Device HTTP API | unauthenticated | grep for auth → empty |
-| Device OTA | unauthenticated, no signature/version check | `WebSrv.cpp:238-270` |
-| Device secrets | committed in `Config.h` (WiFi + MQTT) | `Config.h:12-47` |
+| Device HTTP API | `X-Api-Token` required on writes; constant-time compare | `firmware/src/WebSrv.cpp` |
+| Device OTA | removed (USB-only until the signed device-pull updater lands) | `docs/DEPLOYMENT.md` OTA section |
+| Device secrets | git-ignored `secrets.h`, generated from `.env` | `tools/gen-secrets.js` |
 | Browser broker credentials | typed by the user, stored in `localStorage` | `ConnectionSettings.tsx:7-19`, `MqttContext.tsx:100` |
 | Broker hostname | hardcoded in the UI | `ConnectionSettings.tsx:7` |
-| OTA (ArduinoOTA) | enabled, no password set | `NetworkManager.cpp:78-112` |
 
 ### 7) Evidence
 
 - `firmware/include/Config.h`, `firmware/src/MqttManager.cpp`, `firmware/src/WebSrv.cpp`
 - `webapp/src/context/MqttContext.tsx`, `webapp/src/components/ConnectionSettings.tsx`
 - `shared/api-contract.json`
-- grep for auth (`firmware/src`, `firmware/include`) — no matches
+- grep for auth (`firmware/src`, `firmware/include`) — `X-Api-Token` on write routes, constant-time compare
 
 ## Extended Sections (Optional)
 

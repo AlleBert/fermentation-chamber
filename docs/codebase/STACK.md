@@ -33,7 +33,7 @@
 | recharts | ^2.10.3 | live charts | `webapp/package.json:20` |
 | lucide-react | ^0.561.0 | icons | `webapp/package.json:16` |
 
-Runtime present but not declared as a dependency: **AndroidOTA / Update** (Arduino core) — `firmware/src/NetworkManager.cpp:2`, `firmware/src/WebSrv.cpp:3`.
+Runtime present but not declared as a dependency: **Update** (Arduino core) — no longer used after the OTA removal; `ArduinoOTA` is gone.
 
 ### 3) Development Toolchain
 

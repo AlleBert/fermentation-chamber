@@ -37,7 +37,7 @@ Evidence: `ls` of the repo root; scan "DIRECTORY TREE" in `/tmp/opencode/codebas
 | Layer | Entry point | Evidence |
 |-------|-------------|----------|
 | Firmware | `setup()` / `loop()` | `firmware/src/main.cpp:37,118` |
-| Firmware HTTP routes | `WebServerManager::begin()` | `firmware/src/WebSrv.cpp` (route table + `/api/ota` at :238) |
+| Firmware HTTP routes | `WebServerManager::begin()` | `firmware/src/WebSrv.cpp` (route table; unknown `/api/...` → JSON 404) |
 | UI (production) | `webapp/public/boot.js` reads `/.vite/manifest.json` | `webapp/public/boot.js` |
 | UI (dev) | `webapp/src/index.tsx` via the `devEntry` Vite plugin | `webapp/vite.config.ts` |
 | UI (app root) | `App.tsx` | `webapp/src/App.tsx` |
@@ -53,10 +53,10 @@ Evidence: `ls` of the repo root; scan "DIRECTORY TREE" in `/tmp/opencode/codebas
 | `firmware/src/PIDAutotune.cpp` | autotune state machine | 682 |
 | `firmware/src/DisplayManager.cpp` | TFT rendering | 543 |
 | `firmware/src/MqttManager.cpp` | MQTT topics (remote path) | 534 |
-| `firmware/src/WebSrv.cpp` | HTTP server, WS broadcast, OTA upload | 308 |
+| `firmware/src/WebSrv.cpp` | HTTP server, WS broadcast | 308 |
 | `firmware/src/SafetyManager.cpp` | limits, runtimes, watchdog, emergency | 179 |
 | `firmware/src/HardwareManager.cpp` | I2C sensor + actuator pins | 233 |
-| `firmware/src/NetworkManager.cpp` | WiFi + ArduinoOTA | 115 |
+| `firmware/src/NetworkManager.cpp` | WiFi (no LAN firmware-update service) | 115 |
 | `firmware/include/Config.h` | pins, tuning, credentials (source of truth) | 156 |
 | `webapp/src/App.tsx` | routing, WS/REST wiring, MQTT gate | — |
 | `webapp/src/context/MqttContext.tsx` | MQTT topics + connection state | — |

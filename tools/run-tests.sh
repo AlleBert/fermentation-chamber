@@ -83,7 +83,7 @@ PROGRAM_LIVE='{"name":"suite","duration":7200,"remaining":3600,"temp":30.0,"hum"
 PROGRAM_EXPIRED='{"name":"suite-expired","duration":7200,"remaining":0,"temp":30.0,"hum":75.0}'
 
 CASES=(
-  "T01_boot_idle|plain|none|45000|ArduinoOTA"
+  "T01_boot_idle|plain|none|45000|OTA"
   "T02_control_failsafe_emergency|plain|$PROGRAM_LIVE|90000|"
   "T03_program_expired|plain|$PROGRAM_EXPIRED|45000|Restored program"
   "T06_hum_autotune_stub|fast|$PROGRAM_LIVE|60000|"

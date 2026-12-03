@@ -8,7 +8,7 @@
 
 | Severity | Concern | Evidence | Impact | Suggested action |
 |----------|---------|----------|--------|------------------|
-| high | Device HTTP API + `/api/ota` completely unauthenticated | grep for auth in `firmware/src|include` → no matches; `firmware/src/WebSrv.cpp:238-270` | anyone on the LAN can set setpoints, actuate a 230 V SSR, and replace the firmware | add auth on all writes + OTA (plan S2) |
+| ~~high~~ resolved | ~~Device HTTP API + `/api/ota` completely unauthenticated~~ — writes now require `X-Api-Token`; the `/api/ota` route and `ArduinoOTA` are deleted (USB-only until the signed updater lands) | `firmware/src/WebSrv.cpp`, `docs/DEPLOYMENT.md` | — | — |
 | high | Real WiFi and MQTT credentials committed to git | `firmware/include/Config.h:12-47` | credentials already in history/PRs → must be treated as compromised | rotate + move to gitignored `secrets.h` (plan S1) |
 | high | Safety below `TEMP_SAFETY_MIN` (10 °C) blocks heating | `firmware/src/SafetyManager.cpp:68-73`, `Config.h:118` | a cold chamber can never heat up; core use case fails | warn instead of block; split error counters (plan F2) |
 | high | Watchdog cannot fire | `firmware/src/main.cpp:120` feeds it unconditionally; `SafetyManager.cpp:173-175` | no protection against a hung loop; false security claim in README | real `esp_task_wdt` (plan F1) |
@@ -36,7 +36,7 @@
 | Risk | OWASP category | Evidence | Current mitigation | Gap |
 |------|----------------|----------|--------------------|-----|
 | Unauthenticated control endpoints on a device driving mains | A01 Broken Access Control | `firmware/src/WebSrv.cpp:200-236` | none | auth on writes |
-| Unauthenticated OTA firmware replacement | A08 Software/Data Integrity Failures | `firmware/src/WebSrv.cpp:238-270`; `NetworkManager.cpp:78-112` | none (no password, no signature, no version check) | auth + integrity check |
+| Unauthenticated OTA firmware replacement | A08 Software/Data Integrity Failures | **resolved**: `ArduinoOTA` and `POST /api/ota` deleted | USB-only until the signed device-pull updater lands | signed manifest + A/B slots (plan M5) |
 | Secrets in version control | A02 Cryptographic Failures / A05 Misconfiguration | `firmware/include/Config.h:12-47` | none | rotate + externalize |
 | Broker credentials in the browser | A01/A07 | `ConnectionSettings.tsx:7-19`, `MqttContext.tsx:100` | TLS to broker | move to server-side gateway / ACL |
 | No CORS policy decision (external hosting) | A05 | no CORS headers in `WebSrv.cpp` | implicit (no CORS = no cross-origin) | decide explicitly; today default-deny is safe |

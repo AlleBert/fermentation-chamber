@@ -154,7 +154,7 @@ upload_port = COM3  ; Change to your port
 
 ```bash
 cd firmware
-pio run --target uploadfs
+pio run -e esp32dev -t uploadfs
 ```
 
 **This uploads:**
@@ -175,7 +175,7 @@ Success!
 
 ```bash
 cd firmware
-pio run --target upload
+pio run -e esp32dev -t upload
 ```
 
 **This compiles and uploads:**
@@ -293,13 +293,13 @@ cd firmware
 pio run
 
 # Upload firmware only (skip filesystem)
-pio run --target upload
+pio run -e esp32dev -t upload
 
 # Monitor serial output
 pio device monitor
 ```
 
-**Tip**: Use `pio run -t upload && pio device monitor` to upload and monitor in one command.
+**Tip**: Use `pio run -e esp32dev -t upload && pio device monitor` to upload and monitor in one command.
 
 ---
 
@@ -333,8 +333,8 @@ node build-and-deploy.js
 
 ```bash
 cd firmware
-pio run --target uploadfs
-pio run --target upload
+pio run -e esp32dev -t uploadfs
+pio run -e esp32dev -t upload
 ```
 
 ### 4. Test in Production
@@ -364,7 +364,7 @@ pio run --target upload
 
 **Solutions:**
 - Ensure `firmware/data/` exists and contains files
-- Try `pio run --target erase` then upload again
+- Try `pio run -e esp32dev -t erase` then upload again
 - Check partition table in platformio.ini
 
 ### WiFi Connection Failed
@@ -382,7 +382,7 @@ pio run --target upload
 **Error**: `404 Not Found` or blank page
 
 **Solutions:**
-- Verify filesystem was uploaded (`pio run --target uploadfs`)
+- Verify filesystem was uploaded (`pio run -e esp32dev -t uploadfs`)
 - Check serial monitor for errors
 - Try accessing `/index.html` directly
 - Clear browser cache
@@ -459,12 +459,12 @@ change the firmware is over USB:
 
 ```bash
 cd firmware
-pio run -t upload
+pio run -e esp32dev -t upload
 ```
 
 The settings page no longer uploads anything. A page that still shows a
 firmware upload form is an old copy of the web UI: rebuild it and reflash the
-filesystem (`pio run -t uploadfs`).
+filesystem (`pio run -e esp32dev -t uploadfs`).
 
 ### Update Webapp Only
 
@@ -474,14 +474,14 @@ npm run build
 cd ../tools
 node build-and-deploy.js
 cd ../firmware
-pio run --target uploadfs
+pio run -e esp32dev -t uploadfs
 ```
 
 ### Update Firmware Only
 
 ```bash
 cd firmware
-pio run --target upload
+pio run -e esp32dev -t upload
 ```
 
 ### Full Update
@@ -490,8 +490,8 @@ pio run --target upload
 cd tools
 node build-and-deploy.js
 cd ../firmware
-pio run --target uploadfs
-pio run --target upload
+pio run -e esp32dev -t uploadfs
+pio run -e esp32dev -t upload
 ```
 
 ---

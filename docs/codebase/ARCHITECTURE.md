@@ -26,8 +26,8 @@ Evidence: `firmware/src/main.cpp:20-28`, `firmware/src/WebSrv.cpp`, `firmware/sr
 | Hardware I/O | `HardwareManager.cpp` | I2C sensor read (rate-limited), actuator pin state | `Config.h` pins |
 | Control | `ControlLogic.cpp`, `HumidityControl.cpp`, `PIDAutotune.cpp` | PID / ON-OFF, mode auto/manual, autotune | Hardware, Safety |
 | Safety | `SafetyManager.cpp` | temp limits, heater/humidifier runtime, watchdog, emergency latch | `Config.h` limits |
-| Network | `NetworkManager.cpp` | WiFi connection, ArduinoOTA | Config |
-| Web | `WebSrv.cpp` | HTTP routes, WS broadcast, firmware upload | APIHandler |
+| Network | `NetworkManager.cpp` | WiFi connection | Config |
+| Web | `WebSrv.cpp` | HTTP routes, WS broadcast | APIHandler |
 | API | `APIHandler.cpp` | REST handlers + JSON serialization | Hardware, Control, Safety |
 | Remote | `MqttManager.cpp` | publish status/logs, subscribe commands | APIHandler, Control |
 | Display | `DisplayManager.cpp`, `BootView.cpp` | on-device TFT UI | Hardware, Control |
@@ -36,13 +36,12 @@ Evidence: `firmware/src/main.cpp:20-28`, `firmware/src/WebSrv.cpp`, `firmware/sr
 
 `main.cpp:loop()` order:
 1. `safety.feedWatchdog()`
-2. `network.handleOTA()`
-3. `hardware.update()` → `hardware.readSensor(currentTemperature, currentHumidity)` (rate-limited by `SENSOR_READ_INTERVAL`, 5 s)
-4. if operational and sensor healthy: `safety.checkSafety(...)` → `autotune.update(...)` → `control.update(...)` → `hardware.setHeater/setHumidifier`; else actuators forced OFF
-5. `webServer.update()` (WS broadcast every `WS_BROADCAST_INTERVAL`, 1 s)
-6. `display.setData(...)` + `display.update()`
-7. `mqtt.update()` + `mqtt.publishStatus(...)` (every `MQTT_STATUS_INTERVAL`, 5 s)
-8. `delay(10)`
+2. `hardware.update()` → `hardware.readSensor(currentTemperature, currentHumidity)` (rate-limited by `SENSOR_READ_INTERVAL`, 5 s)
+3. if operational and sensor healthy: `safety.checkSafety(...)` → `autotune.update(...)` → `control.update(...)` → `hardware.setHeater/setHumidifier`; else actuators forced OFF
+4. `webServer.update()` (WS broadcast every `WS_BROADCAST_INTERVAL`, 1 s)
+5. `display.setData(...)` + `display.update()`
+6. `mqtt.update()` + `mqtt.publishStatus(...)` (every `MQTT_STATUS_INTERVAL`, 5 s)
+7. `delay(10)`
 
 Write path (REST): handler → mutates Control/Hardware → `api.onSyncRequired()` callback (`main.cpp:95-105`) → MQTT publish + `webServer.broadcastUpdate()`.
 

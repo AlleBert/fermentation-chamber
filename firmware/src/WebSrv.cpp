@@ -75,8 +75,13 @@ void WebServerManager::setupRoutes() {
 void WebServerManager::setupStaticFiles() {
   server.onNotFound([this](AsyncWebServerRequest *request) {
     String url = request->url();
-    if (url.startsWith("/api/"))
+    if (url.startsWith("/api/")) {
+      // Unknown API route, or a known one with the wrong method: answer
+      // instead of leaving the client waiting. A stale settings page may
+      // still post to a route that no longer exists.
+      sendJsonResponse(request, 404, false, "Endpoint non trovato");
       return;
+    }
 
     String path = url;
     if (path == "/")
