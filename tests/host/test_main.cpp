@@ -14,15 +14,19 @@
 #include "AuthToken.h"
 #include "ControlLogic.h"
 #include "HumidityControl.h"
+#include "MqttCommand.h"
 #include "PIDAutotune.h"
 #include "SafetyManager.h"
 #include "stub/Arduino.h"
 #include "stub/LittleFS.h"
 #include "stub/Preferences.h"
 
+#include <ArduinoJson.h>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 // PIDAutotune.cpp declares `extern ControlLogic control;`
@@ -601,6 +605,225 @@ TEST(lockout_window_is_millis_wrap_safe) {
 
   // 2000 ms later crosses the 32-bit boundary; the window must have elapsed.
   CHECK(lock.check("10.0.0.7", beforeWrap + 2000u) == LockoutVerdict::ALLOW);
+}
+
+// --------------------------------------------- MQTT command parsing (Task 3)
+// parseCommand() must never touch `out` unless a command is recognized, and
+// readNumber() must never accept a bool / string / null / array / NaN / Inf.
+namespace {
+Command sentinelCommand() {
+  Command c;
+  c.kind = CommandKind::STOP_PROGRAM;
+  c.mode = CommandMode::MANUAL;
+  c.temperature = 123.5f;
+  c.humidity = 45.25f;
+  c.hasTemperature = true;
+  c.hasHumidity = true;
+  c.durationMinutes = 4242u;
+  std::strncpy(c.programName, "SENTINEL", sizeof(c.programName) - 1);
+  c.programName[sizeof(c.programName) - 1] = '\0';
+  return c;
+}
+
+bool unchanged(const Command &a, const Command &b) {
+  return std::memcmp(&a, &b, sizeof(Command)) == 0;
+}
+
+CommandKind parseInto(const char *json, Command &out) {
+  return parseCommand(json, std::strlen(json), out);
+}
+} // namespace
+
+TEST(mqtt_command_is_trivially_copyable_and_fully_initialised) {
+  CHECK(std::is_trivially_copyable<Command>::value);
+  Command c;
+  CHECK(c.kind == CommandKind::NONE);
+  CHECK(!c.hasTemperature);
+  CHECK(!c.hasHumidity);
+  CHECK(c.temperature == 0.0f);
+  CHECK(c.humidity == 0.0f);
+  CHECK(c.durationMinutes == 0u);
+  CHECK(c.programName[0] == '\0');
+  // No stray bytes anywhere in the object: a default-constructed Command is
+  // byte-identical to an empty-brace one, i.e. fully initialised.
+  Command empty{};
+  CHECK(std::memcmp(&c, &empty, sizeof(Command)) == 0);
+}
+
+TEST(mqtt_mode_payload_of_wrong_type_is_ignored) {
+  const char *payloads[] = {"{\"mode\":1}", "{\"mode\":null}", "{\"mode\":\"boiling\"}"};
+  for (const char *p : payloads) {
+    Command out = sentinelCommand();
+    const Command before = out;
+    CommandKind k = parseInto(p, out);
+    CHECK(k == CommandKind::NONE);
+    CHECK(unchanged(out, before)); // no output mutation
+  }
+}
+
+TEST(mqtt_command_rejects_unparseable_and_empty_payloads_without_mutation) {
+  const char *payloads[] = {"{}", "not json", ""};
+  for (const char *p : payloads) {
+    Command out = sentinelCommand();
+    const Command before = out;
+    CommandKind k = parseCommand(p, std::strlen(p), out);
+    CHECK(k == CommandKind::NONE);
+    CHECK(unchanged(out, before));
+  }
+  // empty string / explicit length 0 / null pointer
+  {
+    Command out = sentinelCommand();
+    const Command before = out;
+    CHECK(parseCommand("", 0, out) == CommandKind::NONE);
+    CHECK(unchanged(out, before));
+  }
+  {
+    Command out = sentinelCommand();
+    const Command before = out;
+    CHECK(parseCommand(nullptr, 0, out) == CommandKind::NONE);
+    CHECK(unchanged(out, before));
+  }
+}
+
+TEST(mqtt_setpoint_fields_must_be_numeric) {
+  const char *json = "{\"temperature\":true,\"humidity\":\"x\"}";
+  {
+    Command out; // fresh, default-constructed
+    CommandKind k = parseInto(json, out);
+    CHECK(k == CommandKind::NONE);
+    CHECK(!out.hasTemperature); // no field set
+    CHECK(!out.hasHumidity);
+  }
+  {
+    Command out = sentinelCommand();
+    const Command before = out;
+    CommandKind k = parseInto(json, out);
+    CHECK(k == CommandKind::NONE);
+    CHECK(unchanged(out, before)); // no output mutation
+  }
+}
+
+TEST(mqtt_temperature_zero_is_a_valid_setpoint) {
+  const char *json = "{\"temperature\":0}";
+  Command out = sentinelCommand();
+  CommandKind k = parseInto(json, out);
+  CHECK(k == CommandKind::SET_SETPOINTS);
+  CHECK(out.hasTemperature); // absent distinguishable from 0.0
+  CHECK(out.temperature == 0.0f); // exactly 0; 0 C is a legitimate setpoint
+  CHECK(!out.hasHumidity);
+}
+
+TEST(mqtt_mode_auto_and_manual) {
+  Command out = sentinelCommand();
+  CHECK(parseInto("{\"mode\":\"auto\"}", out) == CommandKind::SET_MODE);
+  CHECK(out.mode == CommandMode::AUTO);
+  CHECK(parseInto("{\"mode\":\"manual\"}", out) == CommandKind::SET_MODE);
+  CHECK(out.mode == CommandMode::MANUAL);
+}
+
+TEST(mqtt_start_program_with_all_fields) {
+  const char *json = "{\"action\":\"start_program\",\"name\":\"Pane\",\"temperature\":26,\"humidity\":75,\"durationMinutes\":480}";
+  Command out = sentinelCommand();
+  CommandKind k = parseInto(json, out);
+  CHECK(k == CommandKind::START_PROGRAM);
+  CHECK(std::strcmp(out.programName, "Pane") == 0);
+  CHECK(out.temperature == 26.0f);
+  CHECK(out.humidity == 75.0f);
+  CHECK(out.hasTemperature);
+  CHECK(out.hasHumidity);
+  CHECK(out.durationMinutes == 480u);
+}
+
+TEST(mqtt_start_program_with_zero_duration_is_not_a_command) {
+  const char *json = "{\"action\":\"start_program\",\"durationMinutes\":0}";
+  Command out = sentinelCommand();
+  const Command before = out;
+  CommandKind k = parseInto(json, out);
+  CHECK(k == CommandKind::NONE); // a zero-length program is not a command
+  CHECK(unchanged(out, before));
+}
+
+TEST(mqtt_stop_program) {
+  Command out = sentinelCommand();
+  CommandKind k = parseInto("{\"action\":\"stop_program\"}", out);
+  CHECK(k == CommandKind::STOP_PROGRAM);
+}
+
+TEST(mqtt_program_name_truncated_to_buffer_with_nul_never_overflows) {
+  const std::string name200(200, 'A');
+  const std::string json = "{\"action\":\"start_program\",\"name\":\"" + name200 +
+                           "\",\"durationMinutes\":10}";
+  Command out = sentinelCommand();
+  CommandKind k = parseCommand(json.c_str(), json.size(), out);
+  CHECK(k == CommandKind::START_PROGRAM);
+  const size_t cap = sizeof(out.programName);
+  CHECK(cap == 48);
+  CHECK(std::strlen(out.programName) == cap - 1); // truncated to buffer, NUL-terminated
+  CHECK(out.programName[cap - 1] == '\0');
+  for (size_t i = 0; i < cap - 1; i++)
+    CHECK(out.programName[i] == 'A');
+  // fields after the array are intact: no overflow past programName[48]
+  CHECK(out.durationMinutes == 10u);
+}
+
+TEST(mqtt_read_number_accepts_int_and_float_rejects_bool_string_null_array) {
+  float v = -1.0f;
+  {
+    StaticJsonDocument<64> d;
+    d.set(5);
+    CHECK(readNumber(d.as<JsonVariantConst>(), v));
+    CHECK(v == 5.0f);
+  }
+  {
+    StaticJsonDocument<64> d;
+    d.set(5.5);
+    CHECK(readNumber(d.as<JsonVariantConst>(), v));
+    CHECK_NEAR(v, 5.5f, 1e-6);
+  }
+  {
+    StaticJsonDocument<64> d;
+    d.set(-3);
+    CHECK(readNumber(d.as<JsonVariantConst>(), v));
+    CHECK(v == -3.0f);
+  }
+  {
+    StaticJsonDocument<64> d;
+    d.set(true);
+    v = -1.0f;
+    CHECK(!readNumber(d.as<JsonVariantConst>(), v));
+    CHECK(v == -1.0f); // rejected values do not touch the output
+  }
+  {
+    StaticJsonDocument<64> d;
+    d.set("5");
+    CHECK(!readNumber(d.as<JsonVariantConst>(), v));
+  }
+  {
+    StaticJsonDocument<64> d;
+    d.set(nullptr);
+    CHECK(!readNumber(d.as<JsonVariantConst>(), v));
+  }
+  {
+    StaticJsonDocument<64> d;
+    JsonArray a = d.to<JsonArray>();
+    a.add(1);
+    CHECK(!readNumber(d.as<JsonVariantConst>(), v));
+  }
+  {
+    StaticJsonDocument<64> d;
+    d.to<JsonObject>();
+    CHECK(!readNumber(d.as<JsonVariantConst>(), v));
+  }
+  {
+    StaticJsonDocument<64> d;
+    d.set(std::nanf(""));
+    CHECK(!readNumber(d.as<JsonVariantConst>(), v));
+  }
+  {
+    StaticJsonDocument<64> d;
+    d.set(1.0f / 0.0f); // +Inf
+    CHECK(!readNumber(d.as<JsonVariantConst>(), v));
+  }
 }
 
 // -------------------------------------------------------------------- runner

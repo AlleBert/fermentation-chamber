@@ -1,6 +1,7 @@
 #include "MqttManager.h"
 #include "APIHandler.h"
 #include "DisplayManager.h"
+#include "MqttCommand.h"
 #include "PIDAutotune.h"
 
 extern PIDAutotune autotune;
@@ -170,13 +171,46 @@ boolean MqttManager::reconnect() {
   }
 }
 
+namespace {
+
+// Largest MQTT payload accepted on any subscribed topic. Anything larger is
+// dropped before a buffer is allocated (R4); no variable-length stack array.
+constexpr unsigned int kMaxMqttPayload = 2048;
+
+// Read an optional PID version counter through readNumber(); a present but
+// non-numeric "ver" is logged and treated as 0, never silently coerced.
+uint64_t readPidVersion(JsonVariantConst ver) {
+  if (ver.isNull())
+    return 0;
+  float v = 0.0f;
+  if (!readNumber(ver, v)) {
+    DEBUG_PRINTLN("[MQTT] PID 'ver' not numeric, using 0");
+    return 0;
+  }
+  if (v <= 0.0f)
+    return 0;
+  if (v >= 18446744073709551615.0f)
+    return 0xFFFFFFFFFFFFFFFFULL;
+  return static_cast<uint64_t>(v);
+}
+
+} // namespace
+
 void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
-  char jsonBuffer[length + 1];
+  // R4: reject oversized payloads BEFORE building any buffer.
+  if (length > kMaxMqttPayload) {
+    DEBUG_PRINTF("[MQTT] Dropped oversized payload on %s (length=%u, max=%u)\n",
+                 topic, length, kMaxMqttPayload);
+    return; // never log payload contents
+  }
+
+  // Fixed-size stack buffer; length is provably <= kMaxMqttPayload here.
+  char jsonBuffer[kMaxMqttPayload + 1];
   memcpy(jsonBuffer, payload, length);
   jsonBuffer[length] = '\0';
 
-  // Use DynamicJsonDocument for larger payloads and safer memory
-  DynamicJsonDocument doc(2048);
+  // Keep the existing deserializeJson error path.
+  DynamicJsonDocument doc(kMaxMqttPayload);
   DeserializationError error = deserializeJson(doc, jsonBuffer);
 
   if (error) {
@@ -190,6 +224,8 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
 
   // --- ROBUST ROUTING ---
   String base = String("chamber/") + DEVICE_ID;
+  // The device segment must equal DEVICE_ID; anything else falls through to
+  // the unmatched-topic drop below.
   bool isControlSet = (sTopic == base + "/set");
   bool isPresetSet = (sTopic == base + "/preset/set");
   bool isPidSet = (sTopic == base + "/pid/set");
@@ -210,38 +246,34 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
 
   // 1. CONTROL COMMANDS
   if (isControlSet) {
-    // Manual Setpoints
-    if (doc.containsKey("temperature")) {
-      float t = doc["temperature"];
-      _control->setTemperatureSetpoint(t);
-      DEBUG_PRINTF("[MQTT] Setpoint Temp -> %.1f\n", t);
-    }
-    if (doc.containsKey("humidity")) {
-      float h = doc["humidity"];
-      _control->setHumiditySetpoint(h);
-      DEBUG_PRINTF("[MQTT] Setpoint Hum -> %.1f\n", h);
-    }
+    // One hardened parser; no string read without a type check, no nullptr
+    // strcmp, no bool/string-to-number coercion. Unknown keys are ignored;
+    // malformed commands are dropped with kind == NONE.
+    Command cmd;
+    CommandKind kind = parseCommand(jsonBuffer, length, cmd);
 
-    // Mode & Actions
-    if (doc.containsKey("mode")) {
-      const char *mode = doc["mode"];
-      if (strcmp(mode, "auto") == 0)
-        _control->setMode(MODE_AUTO);
-      else if (strcmp(mode, "manual") == 0)
-        _control->setMode(MODE_MANUAL);
-    }
-
-    if (doc.containsKey("action")) {
-      String action = doc["action"].as<String>();
-      if (action == "start_program") {
-        String name = doc["name"] | "Programma";
-        float temp = doc["temperature"] | 0.0f;
-        float hum = doc["humidity"] | 0.0f;
-        uint32_t duration = doc["durationMinutes"] | 0;
-        if (duration > 0)
-          _control->startProgram(name, temp, hum, duration);
-      } else if (action == "stop_program") {
-        _control->stopProgram();
+    if (kind == CommandKind::START_PROGRAM) {
+      _control->startProgram(String(cmd.programName), cmd.temperature,
+                             cmd.humidity, cmd.durationMinutes);
+      DEBUG_PRINTF("[MQTT] Start program '%s' temp=%.1f hum=%.1f dur=%lu min\n",
+                   cmd.programName, cmd.temperature, cmd.humidity,
+                   (unsigned long)cmd.durationMinutes);
+    } else if (kind == CommandKind::STOP_PROGRAM) {
+      _control->stopProgram();
+    } else if (kind != CommandKind::NONE) {
+      // Manual setpoints (applied only when numeric; 0.0 counts).
+      if (cmd.hasTemperature) {
+        _control->setTemperatureSetpoint(cmd.temperature);
+        DEBUG_PRINTF("[MQTT] Setpoint Temp -> %.1f\n", cmd.temperature);
+      }
+      if (cmd.hasHumidity) {
+        _control->setHumiditySetpoint(cmd.humidity);
+        DEBUG_PRINTF("[MQTT] Setpoint Hum -> %.1f\n", cmd.humidity);
+      }
+      // Mode
+      if (kind == CommandKind::SET_MODE) {
+        _control->setMode(cmd.mode == CommandMode::MANUAL ? MODE_MANUAL
+                                                          : MODE_AUTO);
       }
     }
   }
@@ -279,7 +311,7 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
 
   // 3. PID PARAMETERS
   else if (isPidSet) {
-    uint64_t version = doc["ver"] | 0ULL;
+    uint64_t version = readPidVersion(doc["ver"]);
 
     if (doc.containsKey("reset") && doc["reset"] == true) {
       _control->setPIDParameters(PID_KP, PID_KI, PID_KD, version);
@@ -287,30 +319,38 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
                  "Parametri PID ripristinati ai valori di default");
     } else if (doc.containsKey("kp") && doc.containsKey("ki") &&
                doc.containsKey("kd")) {
-      float kp = doc["kp"];
-      float ki = doc["ki"];
-      float kd = doc["kd"];
-      _control->setPIDParameters(kp, ki, kd, version);
-      publishLog("success", "Control", "Parametri PID aggiornati via MQTT");
+      // Shared numeric reader; a non-numeric kp/ki/kd skips the update.
+      float kp = 0.0f, ki = 0.0f, kd = 0.0f;
+      if (readNumber(doc["kp"], kp) && readNumber(doc["ki"], ki) &&
+          readNumber(doc["kd"], kd)) {
+        _control->setPIDParameters(kp, ki, kd, version);
+        publishLog("success", "Control", "Parametri PID aggiornati via MQTT");
+      } else {
+        DEBUG_PRINTLN("[MQTT] PID update skipped: kp/ki/kd not numeric");
+      }
     }
     publishPIDStatus(version, "ram");
   }
 
   // 4. HUMIDITY PI PARAMETERS
   else if (isHumPidSet) {
-    uint64_t version = doc["ver"] | 0ULL;
+    uint64_t version = readPidVersion(doc["ver"]);
     if (doc.containsKey("reset") && doc["reset"] == true) {
       _control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI, version);
       _lastHKp = HUM_PI_KP;
       _lastHKi = HUM_PI_KI;
       publishLog("success", "Control", "Parametri PI Umidità ripristinati");
     } else if (doc.containsKey("kp") && doc.containsKey("ki")) {
-      float kp = doc["kp"];
-      float ki = doc["ki"];
-      _control->setHumidityPIParameters(kp, ki, version);
-      _lastHKp = kp;
-      _lastHKi = ki;
-      publishLog("success", "Control", "Parametri PI Umidità aggiornati");
+      // Shared numeric reader; a non-numeric kp/ki skips the update.
+      float kp = 0.0f, ki = 0.0f;
+      if (readNumber(doc["kp"], kp) && readNumber(doc["ki"], ki)) {
+        _control->setHumidityPIParameters(kp, ki, version);
+        _lastHKp = kp;
+        _lastHKi = ki;
+        publishLog("success", "Control", "Parametri PI Umidità aggiornati");
+      } else {
+        DEBUG_PRINTLN("[MQTT] Humidity PI update skipped: kp/ki not numeric");
+      }
     }
     publishPIDStatus(version, "status");
   }
@@ -346,6 +386,13 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
         publishLog("info", "Autotune", "Calibrazione Umidità interrotta");
       }
     }
+  }
+
+  // 6. UNMATCHED TOPIC: drop and log once. Never log payloads (may carry a
+  // token) and never log credentials.
+  else {
+    DEBUG_PRINTF("[MQTT] Dropped message on unmatched topic: %s\n",
+                 sTopic.c_str());
   }
 }
 
