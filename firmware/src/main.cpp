@@ -10,6 +10,15 @@
 #include "MqttManager.h"
 #include "NetworkManager.h"
 #include "DeviceIdentity.h"
+#include "FirmwareUpdateManager.h"
+#include "FirmwareUpdateTransport.h"
+#include "UpdateJournal.h"
+#include <time.h>
+
+#ifdef ARDUINO_ARCH_ESP32
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
+#endif
 #include "PIDAutotune.h"
 #include "TelemetryGuard.h"
 #include "SafetyManager.h"
@@ -40,6 +49,8 @@ bool fsMounted = false;
 bool fsFormatted = false;
 // Raised by the API sync callback (any task), consumed in loop().
 volatile bool syncRequested = false;
+UpdateJournal updateJournal;
+FirmwareUpdateManager updateManager;
 // Last safety verdict from safety.tick(); persists between loops (tick
 // self-throttles to 1 Hz and returns its last computed result when skipped).
 bool safetyOk = true;
@@ -143,6 +154,34 @@ void setup() {
   // flag and loop() performs the publish.
   api.onSyncRequired([&]() { syncRequested = true; });
 
+  // ---------------- update path ----------------
+  char manifestUrl[256];
+  snprintf(manifestUrl, sizeof(manifestUrl), UPDATE_MANIFEST_URL,
+           identity.deviceId());
+  updateManager.begin(&updateJournal, &control, &safety,
+                      createUpdateTransport(manifestUrl),
+                      verifyReleaseSignature, nullptr);
+  updateJournal.load();
+
+  // Coming back up inside CONFIRMING means the previous boot staged an image.
+  // Self-test first; on failure, roll the boot partition back and reboot.
+  if (updateJournal.state() == UpdateState::CONFIRMING) {
+#ifdef ARDUINO_ARCH_ESP32
+    if (!updateManager.resumeAfterReboot()) {
+      DEBUG_PRINTLN("[UPDATE] self-test failed - rolling back to the previous image");
+      const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
+      const esp_partition_t *running = esp_ota_get_running_partition();
+      if (next && esp_ota_set_boot_partition(next) == ESP_OK) {
+        (void)running;
+        delay(200);
+        ESP.restart();
+      }
+    }
+#else
+    updateManager.resumeAfterReboot();
+#endif
+  }
+
   // Activate the system
   systemOperational = true;
   DEBUG_PRINTLN("\n>>> SYSTEM STATUS: OPERATIONAL <<<");
@@ -209,6 +248,19 @@ void loop() {
     DEBUG_PRINTLN("[MAIN] Real-time sync triggered by API change");
   }
 
+  // 0c. Drive the update state machine.
+  updateManager.update(millis(), (uint32_t)time(nullptr));
+
+  // Maintenance gate: while an image is being fetched, staged or awaiting
+  // confirmation, the actuators are held off. Writing flash next to a 230 V load
+  // that is switching is not a combination to leave to chance.
+  const UpdateState ustate = updateManager.state();
+  const bool updating = ustate == UpdateState::DOWNLOADING ||
+                        ustate == UpdateState::VERIFYING ||
+                        ustate == UpdateState::STAGED ||
+                        ustate == UpdateState::REBOOTING ||
+                        ustate == UpdateState::CONFIRMING;
+
   // 1. Update Hardware Manager
   hardware.update();
 
@@ -223,7 +275,14 @@ void loop() {
   safetyOk = safety.tick(currentTemperature, currentHumidity,
                          hardware.isSensorHealthy(), millis());
 
-  if (systemOperational && safetyOk && !safety.isEmergencyShutdown()) {
+  if (updating) {
+    heaterOutput = false;
+    humidifierOutput = false;
+    hardware.setHeater(false);
+    hardware.setHumidifier(false);
+    safety.updateHeaterRuntime(false);
+    safety.updateHumidifierRuntime(false);
+  } else if (systemOperational && safetyOk && !safety.isEmergencyShutdown()) {
     // Update autotune
     autotune.update(currentTemperature);
 

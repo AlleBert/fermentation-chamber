@@ -2,6 +2,8 @@
 #include "APIHandler.h"
 #include "DisplayManager.h"
 #include "DeviceIdentity.h"
+#include "FirmwareUpdateManager.h"
+#include "FirmwareUpdateManager.h"
 #include "MqttCommand.h"
 #include "PIDAutotune.h"
 
@@ -186,11 +188,14 @@ boolean MqttManager::reconnect() {
     String humPidSetTopic =
         String("chamber/") + identity.deviceId() + "/pid/humidity/set";
     String autotuneSetTopic = String("chamber/") + identity.deviceId() + "/autotune/set";
+    String updateSetTopic =
+        String("chamber/") + identity.deviceId() + "/update/request";
     _mqttClient.subscribe(setTopic.c_str(), 1);
     _mqttClient.subscribe(presetSetTopic.c_str(), 1);
     _mqttClient.subscribe(pidSetTopic.c_str(), 1);
     _mqttClient.subscribe(humPidSetTopic.c_str(), 1);
     _mqttClient.subscribe(autotuneSetTopic.c_str(), 1);
+    _mqttClient.subscribe(updateSetTopic.c_str(), 1);
 
     publishLog("success", "MQTT", "Connesso al Broker");
     // Availability reflects the broker connection, not the sensor: the device
@@ -262,6 +267,7 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   bool isPidSet = (sTopic == base + "/pid/set");
   bool isHumPidSet = (sTopic == base + "/pid/humidity/set");
   bool isAutotuneSet = (sTopic == base + "/autotune/set");
+  bool isUpdateSet = (sTopic == base + "/update/request");
 
   // Diagnostics (visible in webapp)
   if (isControlSet)
@@ -437,6 +443,42 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   }
 
   // 5. AUTOTUNE CONTROL
+  else if (isUpdateSet) {
+    // Device-pull only: this topic can ask the chamber to fetch and install a
+    // signed manifest. It cannot carry firmware, and nothing is installed that
+    // the compiled public key does not verify.
+    StaticJsonDocument<256> req;
+    if (deserializeJson(req, jsonBuffer, length) != DeserializationError::Ok) {
+      publishLog("warn", "Update", "payload di richiesta non valido");
+      return;
+    }
+    const char *requestId = req["requestId"] | "";
+    const char *releaseId = req["releaseId"] | "";
+    if (requestId[0] == '\0' || releaseId[0] == '\0') {
+      publishLog("warn", "Update", "richiesta senza requestId o releaseId");
+      return;
+    }
+    const uint32_t nowEpoch = (uint32_t)time(nullptr);
+    const bool accepted =
+        updateManager.request(requestId, releaseId, nowEpoch, UPDATE_LEASE_SECONDS);
+
+    StaticJsonDocument<256> ack;
+    ack["requestId"] = requestId;
+    ack["releaseId"] = releaseId;
+    ack["accepted"] = accepted;
+    ack["reason"] =
+        accepted ? "lease granted"
+                 : "lease vivo di un'altra richiesta, o clock non sincronizzato";
+    String ackBuffer;
+    serializeJson(ack, ackBuffer);
+    String ackTopic = String("chamber/") + identity.deviceId() + "/update/ack";
+    _mqttClient.publish(ackTopic.c_str(), ackBuffer.c_str(), false);
+
+    publishLog(accepted ? "success" : "warn", "Update",
+               accepted ? "Aggiornamento richiesto"
+                        : "Richiesta aggiornamento rifiutata: lease attivo o clock assente");
+  }
+
   else if (isAutotuneSet) {
     String action = doc["action"] | "";
     String type = doc["type"] | "thermal";

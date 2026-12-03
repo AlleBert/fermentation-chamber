@@ -245,6 +245,20 @@
 #ifndef MQTT_RECONNECT_MAX_MS
 #define MQTT_RECONNECT_MAX_MS 300000 // backoff ceiling (5 min)
 #endif
+#ifndef UPDATE_MANIFEST_URL
+// %s is the device id. GitHub's /latest/download form keeps the URL stable while
+// the manifest carries the version, so a release does not need a device-side
+// config change.
+#define UPDATE_MANIFEST_URL                                                              \
+  "https://github.com/REPLACE-ME/fermentation-chamber/releases/latest/download/"         \
+  "manifest-%s.json"
+#endif
+#ifndef UPDATE_LEASE_SECONDS
+#define UPDATE_LEASE_SECONDS 1800 // s - how long a request stays honoured
+#endif
+#ifndef UPDATE_CHIP_ID
+#define UPDATE_CHIP_ID "esp32" // must match the manifest's chip field
+#endif
 #ifndef PRESET_MAX_COUNT
 #define PRESET_MAX_COUNT 12 // hard ceiling; the 4 KB document cannot hold more
 #endif

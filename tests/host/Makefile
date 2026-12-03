@@ -27,6 +27,8 @@ CXXFLAGS   := -std=gnu++17 -g -O0 -Wall -Wno-unused-parameter -Wno-reorder \
 SOURCES    := test_main.cpp stubs.cpp \
               $(FW)/src/AuthToken.cpp \
               $(FW)/src/ControlLogic.cpp \
+              $(FW)/src/FirmwareUpdateManager.cpp \
+              $(FW)/src/DeviceIdentity.cpp \
               $(FW)/src/HumidityControl.cpp \
               $(FW)/src/LoopController.cpp \
               $(FW)/src/MqttCommand.cpp \

@@ -1,0 +1,218 @@
+#include "FirmwareUpdateManager.h"
+
+#include "DeviceIdentity.h"
+
+#include <cstring>
+
+namespace {
+// How long a device waits between download polls, and how many consecutive
+// empty reads before the attempt is abandoned. Without a ceiling a dead link
+// leaves the journal in DOWNLOADING forever while the chamber sits idle.
+const unsigned long kPollIntervalMs = 1000;
+const uint16_t kMaxEmptyReads = 120; // ~2 minutes of silence
+} // namespace
+
+void FirmwareUpdateManager::begin(UpdateJournal *journal, ControlLogic *control,
+                                  SafetyManager *safety,
+                                  UpdateTransport *transport,
+                                  SignatureVerifier verify, void *verifyCtx) {
+  _verifySignature = verify;
+  _verifyCtx = verifyCtx;
+  _journal = journal;
+  _control = control;
+  _safety = safety;
+  _transport = transport;
+  if (_journal)
+    _journal->load();
+}
+
+bool FirmwareUpdateManager::request(const char *requestId,
+                                    const char *releaseId, uint32_t nowEpoch,
+                                    uint32_t ttlSeconds) {
+  if (!_journal)
+    return false;
+  return _journal->acquireLease(requestId, releaseId, nowEpoch, ttlSeconds);
+}
+
+const char *FirmwareUpdateManager::deferralReason(uint32_t nowEpoch) const {
+  if (!_journal || !_journal->leaseLive(nowEpoch))
+    return "";
+  if (_safety && _safety->isEmergencyShutdown())
+    return "safety latch is set";
+  if (_control && _control->isProgramActive())
+    return "a program is running";
+  // An autotune holds the heater open-loop: rebooting mid-tune would abandon it
+  // and lose a 45 minute measurement.
+  if (_control && _control->isAutotuneOverride())
+    return "an autotune is running";
+  return "";
+}
+
+void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
+  (void)nowMs;
+  if (!_journal || !_transport)
+    return;
+
+  const UpdateState s = _journal->state();
+  if (s != UpdateState::PENDING && s != UpdateState::DEFERRED)
+    return;
+
+  if (!_journal->leaseLive(nowEpoch)) {
+    // Expired before it could run: release without installing.
+    _journal->transition(UpdateState::CANCELLED, _journal->releaseId(),
+                         "lease expired before download");
+    _journal->releaseLease();
+    return;
+  }
+
+  const char *blocked = deferralReason(nowEpoch);
+  if (blocked[0] != '\0') {
+    _journal->transition(UpdateState::DEFERRED, _journal->releaseId(), blocked);
+    return; // keep the lease; retry on the next poll
+  }
+
+  if (s == UpdateState::DEFERRED)
+    _journal->transition(UpdateState::PENDING, _journal->releaseId(),
+                         "conditions clear");
+
+  stepPending(nowEpoch);
+}
+
+void FirmwareUpdateManager::stepPending(uint32_t nowEpoch) {
+  (void)nowEpoch;
+  char body[1600];
+  size_t len = 0;
+
+  _journal->transition(UpdateState::DOWNLOADING, _journal->releaseId(),
+                       "fetching manifest");
+  if (!_transport->fetchManifest(body, sizeof(body), len)) {
+    _journal->transition(UpdateState::FAILED, _journal->releaseId(),
+                         "manifest fetch failed");
+    return;
+  }
+
+  ManifestStatus st = validateReleaseManifest(
+      body, len, nowEpoch, identity.deviceId(), UPDATE_CHIP_ID, FIRMWARE_VERSION,
+      _manifest, _verifySignature, _verifyCtx);
+  if (st != ManifestStatus::OK) {
+    _journal->transition(UpdateState::FAILED, _journal->releaseId(),
+                         manifestStatusText(st));
+    return;
+  }
+
+  _haveManifest = true;
+  _journal->transition(UpdateState::VERIFYING, _manifest.releaseId,
+                       "manifest signed and addressed to this device");
+  stepDownloading();
+}
+
+void FirmwareUpdateManager::stepVerifying() {}
+
+void FirmwareUpdateManager::stepDownloading() {
+  if (!_haveManifest)
+    return;
+
+  if (!_transport->openImage(_manifest)) {
+    _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                         "image URL refused by the host");
+    return;
+  }
+
+  if (!_transport->beginImage(_manifest.size)) {
+    _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                         "cannot open the inactive slot");
+    return;
+  }
+
+  _journal->transition(UpdateState::DOWNLOADING, _manifest.releaseId,
+                       "streaming image");
+  uint16_t emptyReads = 0;
+
+  while (_transport->bytesWritten() < _manifest.size) {
+    const int n = _transport->readChunk(_chunk, sizeof(_chunk));
+    if (n < 0) {
+      _transport->abortImage();
+      _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                           "download interrupted");
+      return;
+    }
+    if (n == 0) {
+      if (++emptyReads > kMaxEmptyReads) {
+        _transport->abortImage();
+        _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                             "download stalled");
+        return;
+      }
+      continue;
+    }
+    emptyReads = 0;
+    if ((uint32_t)_transport->bytesWritten() + (uint32_t)n > _manifest.size) {
+      // More bytes than the manifest promised: the peer is lying or the link is
+      // corrupt. Never write past the declared length.
+      _transport->abortImage();
+      _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                           "image longer than the manifest declared");
+      return;
+    }
+    if (!_transport->writeChunk(_chunk, (size_t)n)) {
+      _transport->abortImage();
+      _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                           "flash write failed");
+      return;
+    }
+  }
+
+  // The declared length is a promise, not a suggestion. Reading once past the
+  // end costs nothing and catches a peer that is serving a different (or longer)
+  // asset than the manifest describes - which is exactly the case where the
+  // sha256 would still match the FIRST bytes.
+  {
+    const int extra = _transport->readChunk(_chunk, sizeof(_chunk));
+    if (extra > 0) {
+      _transport->abortImage();
+      _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                           "image longer than the manifest declared");
+      return;
+    }
+  }
+
+  if (!_transport->endImage()) {
+    _transport->abortImage();
+    _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                         "sha256 mismatch or end() failed");
+    return;
+  }
+
+  _journal->transition(UpdateState::STAGED, _manifest.releaseId,
+                       "slot written, reboot pending");
+}
+
+bool FirmwareUpdateManager::selfTest() {
+  if (!_control || !_safety)
+    return false;
+  // A latch after the reboot means the new image already did something wrong,
+  // or the chamber is genuinely unsafe; either way it is not a confirmed boot.
+  if (_safety->isEmergencyShutdown())
+    return false;
+  return true;
+}
+
+bool FirmwareUpdateManager::resumeAfterReboot() {
+  if (!_journal)
+    return false;
+  if (_journal->state() != UpdateState::CONFIRMING)
+    return false;
+
+  // One boot charged against this image before anything is trusted.
+  const bool budgetLeft = _journal->noteBootAttempt();
+
+  if (selfTest() && budgetLeft) {
+    _journal->markBootConfirmed();
+    return true;
+  }
+
+  _journal->transition(
+      UpdateState::ROLLED_BACK, _journal->releaseId(),
+      budgetLeft ? "self-test failed" : "boot attempts exhausted");
+  return false; // caller performs the rollback and reboot
+}

@@ -91,4 +91,9 @@ const char *manifestStatusText(ManifestStatus s);
 // Returns false when either side fails to parse.
 bool compareVersions(const char *a, const char *b, int &result);
 
+// Implemented in ReleaseSignature.cpp (mbedtls on the device, always false on
+// the host). Pass this to validateReleaseManifest() for a real check.
+bool verifyReleaseSignature(const uint8_t *digest, size_t digestLen,
+                            const char *signatureBase64, void *ctx);
+
 #endif // RELEASE_MANIFEST_H

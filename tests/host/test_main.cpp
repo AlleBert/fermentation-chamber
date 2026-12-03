@@ -19,6 +19,8 @@
 #include "RequestBody.h"
 #include "LoopController.h"
 #include "ReleaseManifest.h"
+#include "DeviceIdentity.h"
+#include "FirmwareUpdateManager.h"
 #include "UpdateJournal.h"
 #include "TemporalPwm.h"
 #include "MqttCommand.h"
@@ -2214,6 +2216,187 @@ TEST(expired_lease_releases_without_installing) {
   j.releaseLease();
   CHECK(!j.leaseLive(now + 63));
   CHECK(std::string(j.requestId()).empty());
+}
+
+// ----------------------------------------------- update manager (injected transport)
+namespace {
+class FakeTransport : public UpdateTransport {
+public:
+  bool fetchManifest(char *buf, size_t cap, size_t &len) override {
+    fetches++;
+    if (failManifest)
+      return false;
+    if (manifest.size() + 1 > cap)
+      return false;
+    memcpy(buf, manifest.data(), manifest.size());
+    buf[manifest.size()] = '\0';
+    len = manifest.size();
+    return true;
+  }
+  bool beginImage(uint32_t size) override {
+    began = true;
+    declared = size;
+    return !failBegin;
+  }
+  int readChunk(uint8_t *out, size_t cap) override {
+    if (stallAt != 0 && produced == stallAt)
+      return 0; // link went quiet at a known offset
+    if (failAt != 0 && produced >= failAt)
+      return -1;
+    if (!overflow && produced >= declared)
+      return -1; // clean end of stream
+    size_t n = cap < (declared - produced) ? cap : (size_t)(declared - produced);
+    if (overflow)
+      n = cap; // force the total past `declared`
+    memset(out, 0xA5, n);
+    produced += n; // read and written are counted separately: the manager's
+                   // over-length guard compares against what has been WRITTEN
+    return (int)n;
+  }
+  bool writeChunk(const uint8_t *, size_t len) override {
+    if (failWrite)
+      return false;
+    written += len;
+    return true;
+  }
+  bool endImage() override {
+    ended = true;
+    return !failEnd;
+  }
+  void abortImage() override { aborted = true; }
+  uint32_t bytesWritten() const override { return written; }
+
+  std::string manifest;
+  bool failManifest = false, failBegin = false, failWrite = false,
+       failEnd = false, overflow = false;
+  uint32_t stallAt = 0, failAt = 0, declared = 0, written = 0, produced = 0;
+  int fetches = 0;
+  bool began = false, ended = false, aborted = false;
+};
+
+struct Harness {
+  ControlLogic control;
+  SafetyManager safety;
+  UpdateJournal journal;
+  FirmwareUpdateManager mgr;
+  FakeTransport transport;
+  uint32_t now;
+  explicit Harness(uint32_t epoch) : now(epoch) {
+    identity.begin(); // no device_cfg in the stub, so the compiled id applies
+    safety.begin();
+    control.begin();
+    control.confirmRearm();
+    journal.load();
+    mgr.begin(&journal, &control, &safety, &transport, acceptAll, nullptr);
+  }
+};
+} // namespace
+
+TEST(update_is_deferred_while_a_program_runs) {
+  Harness h(1764300000u);
+  CHECK(h.control.startProgram("Pane", 26.0f, 75.0f, 480));
+  CHECK(h.mgr.request("req-1", "1.1.0", h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.journal.state() == UpdateState::DEFERRED);
+  CHECK(std::string(h.transport.manifest).empty()); // nothing fetched
+  CHECK(h.transport.fetches == 0);
+
+  // The lease survives the deferral and the retry runs once the program ends.
+  h.transport.manifest = manifestJson(goodManifest());
+  h.control.stopProgram();
+  h.mgr.update(2000, h.now);
+  CHECK(h.transport.fetches == 1);
+}
+
+TEST(update_is_deferred_while_latched) {
+  Harness h(1764300000u);
+  h.safety.emergencyShutdown();
+  CHECK(h.mgr.request("req-1", "1.1.0", h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.journal.state() == UpdateState::DEFERRED);
+  CHECK(h.transport.fetches == 0);
+  const char *why = h.mgr.deferralReason(h.now);
+  CHECK(why && std::string(why).find("latch") != std::string::npos);
+}
+
+TEST(update_is_cancelled_when_the_lease_expires) {
+  Harness h(1764300000u);
+  CHECK(h.mgr.request("req-1", "1.1.0", h.now, 60));
+  h.mgr.update(1000, h.now + 61);
+  CHECK(h.journal.state() == UpdateState::CANCELLED);
+  CHECK(!h.journal.leaseLive(h.now + 62));
+  CHECK(h.transport.fetches == 0);
+}
+
+TEST(update_fails_closed_on_a_bad_signature_or_policy) {
+  Harness h(1764300000u);
+  ReleaseManifest m = goodManifest();
+  std::strcpy(m.chip, "esp32c3");
+  h.transport.manifest = manifestJson(m);
+  CHECK(h.mgr.request("req-1", "1.1.0", h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.journal.state() == UpdateState::FAILED);
+  CHECK(!h.transport.began); // nothing was written before the policy check
+}
+
+TEST(update_stops_at_the_declared_length) {
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  h.transport.failAt = 4096; // link dies part way through
+  CHECK(h.mgr.request("req-1", "1.1.0", h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.journal.state() == UpdateState::FAILED);
+  CHECK(h.transport.aborted);
+  CHECK(!h.transport.ended); // never marked bootable on a partial image
+}
+
+TEST(update_refuses_an_image_longer_than_the_manifest) {
+  Harness h(1764300000u);
+  ReleaseManifest m = goodManifest();
+  m.size = 2048; // tiny declared size
+  h.transport.manifest = manifestJson(m);
+  h.transport.overflow = true;
+  CHECK(h.mgr.request("req-1", "1.1.0", h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.journal.state() == UpdateState::FAILED);
+  CHECK(h.transport.aborted);
+}
+
+TEST(update_stages_then_rolls_back_when_the_self_test_fails) {
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  CHECK(h.mgr.request("req-1", "1.1.0", h.now, 600));
+  h.mgr.update(1000, h.now);
+  OBSERVE("staged? state=%d reason=%s wrote=%u", (int)h.journal.state(),
+          h.journal.reason(), h.transport.written);
+  CHECK(h.transport.ended);
+  CHECK(h.journal.state() == UpdateState::STAGED);
+
+  // A boot that comes up in CONFIRMING and latches immediately is a bad image.
+  h.journal.transition(UpdateState::REBOOTING, "1.1.0", "reboot");
+  h.journal.transition(UpdateState::CONFIRMING, "1.1.0", "self test pending");
+  h.safety.emergencyShutdown();
+  CHECK(!h.mgr.resumeAfterReboot());
+  CHECK(h.journal.state() == UpdateState::ROLLED_BACK);
+}
+
+TEST(update_is_deferred_while_an_autotune_holds_the_heater) {
+  Harness h(1764300000u);
+  h.control.setAutotuneOverride(true, true);
+  CHECK(h.mgr.request("req-1", "1.1.0", h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.journal.state() == UpdateState::DEFERRED);
+  CHECK(h.transport.fetches == 0);
+  CHECK(std::string(h.mgr.deferralReason(h.now)).find("autotune") !=
+        std::string::npos);
+}
+
+TEST(update_confirms_a_good_boot_and_stops_counting) {
+  Harness h(1764300000u);
+  h.journal.transition(UpdateState::CONFIRMING, "1.1.0", "self test pending");
+  CHECK(h.mgr.resumeAfterReboot());
+  CHECK(h.journal.state() == UpdateState::SUCCEEDED);
+  CHECK(h.journal.bootAttempts() == 0);
 }
 
 // -------------------------------------------------------------------- runner

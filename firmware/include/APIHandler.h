@@ -46,6 +46,9 @@ public:
   bool handleHumidityAutotuneAbort(String &responseMsg);
   String getHumidityAutotuneResultsJson();
 
+  // Update progress for the dashboard: state, release, reason, boot attempts.
+  String getUpdateStatusJson();
+
   // Preset Management API
   String getPresetsJson();
   bool handleCreatePreset(uint8_t *data, size_t len, String &responseMsg);

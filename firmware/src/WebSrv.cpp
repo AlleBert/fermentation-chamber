@@ -170,6 +170,12 @@ void WebServerManager::setupAPIEndpoints() {
   });
 
   server.on(
+      "/api/update/status", HTTP_GET,
+      [this](AsyncWebServerRequest *request) {
+        request->send(200, "application/json", api->getUpdateStatusJson());
+      });
+
+  server.on(
       "/api/autotune/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
         request->send(200, "application/json", api->getAutotuneStatusJson());
       });

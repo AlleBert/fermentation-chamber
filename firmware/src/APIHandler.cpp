@@ -1,6 +1,7 @@
 #include "APIHandler.h"
 #include "HumidityControl.h" // autotuneReason()
 #include "PIDAutotune.h"
+#include "FirmwareUpdateManager.h"
 #include "MqttCommand.h" // readVersion: the REST path honours the same monotonic version as MQTT
 #include <LittleFS.h>
 
@@ -424,6 +425,20 @@ bool APIHandler::handleHumidityAutotuneStart(String &responseMsg) {
 bool APIHandler::handleHumidityAutotuneAbort(String &responseMsg) {
   responseMsg = HumidityControl::autotuneReason();
   return false;
+}
+
+String APIHandler::getUpdateStatusJson() {
+  StaticJsonDocument<320> doc;
+  doc["state"] = updateStateText(updateJournal.state());
+  doc["release_id"] = updateJournal.releaseId();
+  doc["request_id"] = updateJournal.requestId();
+  doc["reason"] = updateJournal.reason();
+  doc["boot_attempts"] = updateJournal.bootAttempts();
+  doc["lease_expires_at"] = updateJournal.leaseExpiresAt();
+
+  String response;
+  serializeJson(doc, response);
+  return response;
 }
 
 String APIHandler::getHumidityAutotuneResultsJson() {
