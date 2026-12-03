@@ -6,6 +6,24 @@ on:
   pull_request:
 
 jobs:
+  secrets:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Scans the working tree, not the git history: the old WiFi/MQTT
+      # passwords are still readable in earlier commits and their PR diffs, so
+      # a history scan would fail on every run forever while fixing nothing.
+      # They are treated as compromised; rotation (docs/DEPLOYMENT.md) is the
+      # only real remedy. What this job prevents is the *next* credential.
+      - name: Scan for committed credentials
+        run: |
+          curl -sSL -o gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz
+          tar xzf gitleaks.tar.gz gitleaks
+          ./gitleaks dir . --config .gitleaks.toml --redact --no-banner
+
   webapp:
     name: Webapp (tsc, vite, contract)
     runs-on: ubuntu-latest

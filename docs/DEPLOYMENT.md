@@ -552,9 +552,12 @@ If you encounter issues:
 too, and every macro is `#ifndef`-guarded so `-D` overrides still win — that is
 how the `wokwi` environment injects dummy credentials.
 
-`firmware/include/Config.h` keeps `REPLACE_ME` placeholders so a checkout with
-neither `.env` nor `secrets.h` still compiles (it emits a `#warning`). CI relies
-on exactly that.
+`firmware/include/Config.h` carries empty defaults for every secret. A real
+`esp32dev` build refuses to compile without an `API_TOKEN` (it stops on `#error`),
+so a checkout with neither `.env` nor `secrets.h` cannot produce flashable
+firmware. Only the `wokwi` environment compiles without secrets, because it
+injects a fixed public simulator token; CI builds exactly that environment and
+scans the tree with gitleaks (`.gitleaks.toml`).
 
 The generator refuses to write anything unless every required key is present, and
 it rejects a broker URL that still contains a scheme, a port or a path.
@@ -562,7 +565,11 @@ it rejects a broker URL that still contains a scheme, a port or a path.
 ### Rotation
 
 The WiFi and MQTT credentials were committed to this repository (and its PRs),
-so they must be treated as **compromised** and rotated:
+so they must be treated as **compromised** and rotated. **Rotate before you
+review or merge any diff that displays the old values**: a PR diff keeps them
+readable forever, in the branch, in review comments and in every clone that
+fetched it, so "merge now, rotate later" guarantees they stay live in public.
+The rotation order is:
 
 1. **HiveMQ Cloud**: create a new credential (ideally one per client, see the
    ACL note below) in the HiveMQ console. This is the step that actually
@@ -591,8 +598,9 @@ status) stay open.
   under `api_token`.
 - The token is **not** needed on the cloud path: MQTT commands are
   authenticated by the broker.
-- An empty `API_TOKEN` disables the check. That is only for local development
-  and simulation; the firmware logs a loud warning at boot when it is empty.
+- An empty `API_TOKEN` rejects **every** write (fail closed) and only a
+  `WOKWI_SIM` build can reach that state; the firmware says so at boot. An
+  `esp32dev` build without a >=32-character token does not compile at all.
 
 ### CORS is intentionally absent
 

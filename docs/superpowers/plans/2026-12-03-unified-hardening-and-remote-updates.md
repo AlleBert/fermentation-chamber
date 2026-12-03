@@ -143,7 +143,7 @@ Test files: `tests/host/test_main.cpp` grows a per-area split (`test_control.cpp
 - Modify: `docs/DEPLOYMENT.md` (rotation order)
 
 - [ ] **Step 1: Add a gitleaks job** to `ci.yml` running before the build jobs, with a rule matching `#[[:space:]]*define[[:space:]]+(WIFI_PASSWORD|MQTT_PASSWORD|API_TOKEN)[[:space:]]+"[^"]{4,}"` and any `s1\.eu\.hivemq\.cloud` host literal outside `Config.h` and `.env.example`.
-- [ ] **Step 2: Verify it fires** — add a throwaway file with a dummy `#define MQTT_PASSWORD "aaaa"` on a scratch commit; expect the job to fail; remove the file. Expected: FAIL then green.
+- [ ] **Step 2: Verify it fires** — create `firmware/include/scratch-secret.h` with a dummy `MQTT_PASSWORD` define (compose the line with `printf` so this plan does not itself contain a matching literal), run the scan and expect FAIL; delete the file and expect green.
 - [ ] **Step 3: Fix the documented rotation order** — in `docs/DEPLOYMENT.md` state that rotation must precede reviewing or merging any diff that displays the old values, because PR diffs keep them readable forever.
 - [ ] **Step 4: Commit** — `chore(ci): scan for committed credentials`
 
