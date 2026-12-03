@@ -87,6 +87,10 @@ void NetworkManager::update() {
 
 bool NetworkManager::isConnected() { return WiFi.status() == WL_CONNECTED; }
 
+int NetworkManager::getRSSI() {
+  return WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
+}
+
 String NetworkManager::getIPAddress() {
   if (isConnected()) {
     return WiFi.localIP().toString();

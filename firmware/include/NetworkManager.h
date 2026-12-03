@@ -24,6 +24,7 @@ public:
   // Status helpers
   bool isConnected();
   String getIPAddress();
+  int getRSSI();
 
 private:
   unsigned long lastReconnectAttempt;

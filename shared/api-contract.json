@@ -26,20 +26,62 @@
   },
   "endpoints": {
     "GET /api/status": {
-      "description": "Get current system status, readings, and setpoints",
+      "description": "Full system state. Every key here is emitted; every key the firmware emits is here (check-contract.js compares the payload field by field, not just the path).",
       "response": {
         "temperature": "number (°C)",
         "humidity": "number (%)",
         "setpoints": {
-          "temperature": "number (°C)",
-          "humidity": "number (%)"
+          "temperature": "number",
+          "humidity": "number"
         },
         "heater": "boolean",
         "humidifier": "boolean",
-        "fan": "boolean",
         "mode": "string (auto|manual)",
         "errors": "array of strings",
-        "uptime": "number (seconds)"
+        "uptime": "number (seconds)",
+        "device_id": "string",
+        "rssi": "number",
+        "pending_rearm": "boolean",
+        "pid": {
+          "kp": "number",
+          "ki": "number",
+          "kd": "number"
+        },
+        "humidity_pid": {
+          "kp": "number",
+          "ki": "number"
+        },
+        "pid_debug": {
+          "p": "number",
+          "i": "number",
+          "d": "number",
+          "output": "number"
+        },
+        "active_program": {
+          "active": "boolean",
+          "name": "string",
+          "remaining": "number"
+        },
+        "autotune": {
+          "running": "boolean",
+          "type": "string",
+          "progress": "number"
+        },
+        "limits": {
+          "tempMax": "number",
+          "tempMin": "number",
+          "heaterTimeout": "number"
+        },
+        "fs": {
+          "mounted": "boolean",
+          "formatted": "boolean"
+        },
+        "heater_power": "number",
+        "cycle_energy": "number",
+        "cycle_cost": "number",
+        "ip": "string",
+        "version": "string",
+        "sensor": "string"
       },
       "example": {
         "temperature": 25.5,
@@ -425,7 +467,10 @@
         "pid_debug": "object",
         "active_program": "object",
         "autotune": "object",
-        "sensor": "string"
+        "sensor": "string",
+        "setpoints": "object {temperature, humidity}",
+        "limits": "object",
+        "humidity_debug": "object"
       }
     },
     "chamber/<deviceId>/update/request": {

@@ -1,6 +1,7 @@
 #include "APIHandler.h"
 #include "HumidityControl.h" // autotuneReason()
 #include "PIDAutotune.h"
+#include "DeviceIdentity.h"
 #include "FirmwareUpdateManager.h"
 #include "MqttCommand.h" // readVersion: the REST path honours the same monotonic version as MQTT
 #include <LittleFS.h>
@@ -47,6 +48,28 @@ String APIHandler::getStatusJson(NetworkManager *network) {
   doc["humidifier"] = hardware->getHumidifierState();
   doc["mode"] = getModeString(control->getMode());
   doc["uptime"] = millis() / 1000;
+
+  // Everything the dashboard's SystemStatus type promises has to be here. The
+  // REST payload used to omit half of it, so the same component showed live
+  // numbers in cloud mode and blanks over the device's own Wi-Fi.
+  doc["device_id"] = identity.deviceId();
+  doc["rssi"] = network ? network->getRSSI() : 0;
+  {
+    float p, i, d, out;
+    control->getPIDDebug(p, i, d, out);
+    JsonObject dbg = doc.createNestedObject("pid_debug");
+    dbg["p"] = round(p * 100) / 100.0;
+    dbg["i"] = round(i * 100) / 100.0;
+    dbg["d"] = round(d * 100) / 100.0;
+    dbg["output"] = round(out * 100) / 100.0;
+  }
+  {
+    unsigned long heaterMs = safety->getHeaterOnTime();
+    const float cycleWh = (HEATER_TOTAL_POWER * heaterMs) / 3600000.0f;
+    doc["heater_power"] = HEATER_TOTAL_POWER;
+    doc["cycle_energy"] = cycleWh;
+    doc["cycle_cost"] = (cycleWh / 1000.0f) * ENERGY_COST_KWH;
+  }
 
   // Active Program Info
   // After a reboot the chamber holds its targets and refuses to drive anything

@@ -104,6 +104,13 @@ fi
 
 info "5. E2E gateway (optional: needs VS Code simulator + Private IoT Gateway)"
 if curl -sf -m 4 -o /tmp/verify-gw.json "http://localhost:8180/api/status"; then
+    # Golden fixture for the field-level contract check. Captured from a live
+    # device payload, never hand-written: a fixture somebody typed proves nothing
+    # about what the firmware emits.
+    repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+    mkdir -p "$repo_root/tests/fixtures"
+    cp /tmp/verify-gw.json "$repo_root/tests/fixtures/status.json"
+    echo "  wrote tests/fixtures/status.json from the running gateway"
   if [ -s /tmp/verify-gw.json ]; then
     pass "gateway http://localhost:8180/api/status reachable"
     temp="$(python3 -c "import json;print(json.load(open('/tmp/verify-gw.json'))['temperature'])" 2>/dev/null)"

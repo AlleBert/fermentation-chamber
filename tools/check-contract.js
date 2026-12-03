@@ -12,8 +12,8 @@
  *   - the contract documents a path the firmware does not expose
  *   - the firmware exposes a write path missing from the contract
  *
- * It is deliberately a path-level check (no field-level comparison yet), so it
- * is cheap to run in CI and has no false positives on payload shape.
+ * It compares paths, MQTT topics and the fields of the status payload across all
+ * three declarations, plus a captured live fixture when one exists.
  *
  * Usage: node tools/check-contract.js   (from the repository root)
  */
@@ -26,6 +26,8 @@ const PATHS = {
     contract: path.join(ROOT, 'shared', 'api-contract.json'),
     firmware: path.join(ROOT, 'firmware', 'src', 'WebSrv.cpp'),
     client: path.join(ROOT, 'webapp', 'src', 'api', 'client.ts'),
+    types: path.join(ROOT, 'shared', 'types.ts'),
+    apihandler: path.join(ROOT, 'firmware', 'src', 'APIHandler.cpp'),
     // MQTT topics are built here, not in WebSrv.cpp
     mqtt: path.join(ROOT, 'firmware', 'src', 'MqttManager.cpp'),
 };
@@ -74,6 +76,9 @@ for (const p of client) {
     }
 }
 
+const apiSource = read(PATHS.apihandler);
+const mqttSource = read(PATHS.mqtt);
+
 // ---------------------------------------------------------------- topics
 // Topics come from firmware/src/MqttManager.cpp and from the webapp's own
 // subscriptions and publishes.
@@ -90,7 +95,7 @@ const topicFromConcat = (src) => {
     return found;
 };
 
-const firmwareTopics = topicFromConcat(read(PATHS.mqtt));
+const firmwareTopics = topicFromConcat(mqttSource);
 const clientTopics = new Set(
     [...clientSource.matchAll(/[`'"]chamber\/\$\{[^}]+\}([A-Za-z0-9_\/-]+)[`'"]/g)]
         .map((m) => `chamber/<deviceId>${m[1]}`)
@@ -100,6 +105,88 @@ for (const m of clientSource.matchAll(/['"]chamber\/\+([A-Za-z0-9_\/-]+)['"]/g))
     clientTopics.add(`chamber/<deviceId>${m[1]}`);
 
 const contractTopics = new Set(Object.keys(contract.topics || {}));
+
+// ------------------------------------------------------- field-level status
+// Three declarations of the same payload: what the firmware writes, what the
+// client's types say exists, and what the contract documents. Comparing only the
+// paths left eleven field-level drifts invisible (a UI reading status.fan while no
+// firmware emits it, `rssi` flat in one place and under `wifi` in another).
+const topLevelKeys = (src, fnName) => {
+    const at = src.indexOf(fnName);
+    if (at < 0) return null;
+    // stop at the next top-level function definition
+    const rest = src.slice(at, at + 6000);
+    const keys = new Set();
+    for (const m of rest.matchAll(/(?:doc|statusDoc)\["([A-Za-z0-9_]+)"\]\s*=/g))
+        keys.add(m[1]);
+    for (const m of rest.matchAll(/createNestedObject\("([A-Za-z0-9_]+)"\)/g))
+        keys.add(m[1]);
+    return keys;
+};
+
+const nestedKeys = (src, fnName, parent) => {
+    const at = src.indexOf(fnName);
+    if (at < 0) return null;
+    const rest = src.slice(at, at + 6000);
+    const decl = new RegExp(`${parent}\[["']([A-Za-z0-9_]+)["']\]`);
+    const keys = new Set();
+    for (const m of rest.matchAll(new RegExp(`${parent}\["([A-Za-z0-9_]+)"\]`, "g")))
+        keys.add(m[1]);
+    void decl;
+    return keys;
+};
+
+// One function body, found by brace matching: a fixed slice would bleed into the
+// handlers below and report their keys as the status payload's.
+const bodyOf = (src, signature) => {
+    const at = src.indexOf(signature);
+    if (at < 0) return '';
+    const open = src.indexOf('{', at);
+    let depth = 0;
+    for (let i = open; i < src.length; i++) {
+        if (src[i] === '{') depth++;
+        else if (src[i] === '}') {
+            depth--;
+            if (depth === 0) return src.slice(at, i + 1);
+        }
+    }
+    return src.slice(at);
+};
+
+const apiStatusFn = bodyOf(apiSource, 'String APIHandler::getStatusJson');
+const mqttStatusFn = bodyOf(mqttSource, 'void MqttManager::publishStatus');
+
+const emittedRest = new Set();
+for (const m of apiStatusFn.matchAll(/doc\["([A-Za-z0-9_]+)"\]\s*=/g)) emittedRest.add(m[1]);
+for (const m of apiStatusFn.matchAll(/createNested(?:Object|Array)\("([A-Za-z0-9_]+)"\)/g)) emittedRest.add(m[1]);
+
+const emittedMqtt = new Set();
+for (const m of mqttStatusFn.matchAll(/doc\["([A-Za-z0-9_]+)"\]\s*=/g)) emittedMqtt.add(m[1]);
+for (const m of mqttStatusFn.matchAll(/createNested(?:Object|Array)\("([A-Za-z0-9_]+)"\)/g)) emittedMqtt.add(m[1]);
+
+const typesSrc = read(PATHS.types);
+const statusBlock = typesSrc.slice(typesSrc.indexOf('export interface SystemStatus'));
+const statusBody = statusBlock.slice(0, statusBlock.indexOf('\n}'));
+const typed = new Set();
+for (const m of statusBody.matchAll(/^\s{4}([A-Za-z_]+)\??:/gm)) typed.add(m[1]);
+
+const documentedFields = new Set(
+    Object.keys((contract.endpoints['GET /api/status'] || {}).response || {})
+);
+
+const docTopicFields = new Set(
+    Object.keys(((contract.topics || {})['chamber/<deviceId>/status'] || {}).schema || {})
+);
+
+const rel = (label, a, b, nameA, nameB) => {
+    for (const k of a) if (!b.has(k)) problems.push(`${label}: ${nameA} has \`${k}\` but ${nameB} does not`);
+};
+
+rel('status fields', typed, emittedRest, 'shared/types.ts SystemStatus', 'GET /api/status');
+rel('status fields', emittedRest, typed, 'GET /api/status', 'shared/types.ts SystemStatus');
+rel('status fields', documentedFields, emittedRest, 'api-contract GET /api/status', 'the firmware');
+rel('status fields', emittedRest, documentedFields, 'the firmware', 'api-contract GET /api/status');
+rel('mqtt status', emittedMqtt, docTopicFields, 'chamber/<id>/status', 'api-contract topics');
 
 for (const p of doc) {
     if (![...firmware].some((f) => p === f || p.startsWith(f + '/'))) {
@@ -133,6 +220,39 @@ for (const topic of clT)
 for (const topic of ctT)
     if (!fwT.has(topic) && !clT.has(topic))
         problems.push(`contract documents topic ${topic} that neither side uses`);
+
+// Golden fixture: a real GET /api/status body, captured by verify-wokwi.sh.
+// Absent is a loud skip, not a silent pass: without it the field check above only
+// compares three declarations of the schema and never the bytes a device sent.
+const fixtureFile = path.join(ROOT, 'tests', 'fixtures', 'status.json');
+if (fs.existsSync(fixtureFile)) {
+    let fixture;
+    try {
+        fixture = JSON.parse(read(fixtureFile));
+    } catch (e) {
+        problems.push(`tests/fixtures/status.json is not valid JSON: ${e.message}`);
+        fixture = null;
+    }
+    if (fixture && typeof fixture === 'object') {
+        for (const k of Object.keys(fixture)) {
+            if (!emittedRest.has(k))
+                problems.push(`fixture has \`${k}\` but getStatusJson() no longer emits it`);
+        }
+        for (const k of emittedRest) {
+            if (!(k in fixture))
+                problems.push(`getStatusJson() emits \`${k}\` but the captured fixture lacks it`);
+        }
+    }
+    console.error(
+        `check-contract: fixture ${path.relative(ROOT, fixtureFile)} compared ` +
+        `(${Object.keys(fixture || {}).length} keys)`
+    );
+} else {
+    console.error(
+        'check-contract: SKIP fixture comparison - tests/fixtures/status.json is ' +
+        'absent. Run `bash tools/verify-wokwi.sh` against a live gateway to capture it.'
+    );
+}
 
 if (problems.length) {
     console.error('Contract drift detected:\n' + problems.map((p) => `  - ${p}`).join('\n'));

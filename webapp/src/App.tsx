@@ -98,7 +98,8 @@ function App() {
             setStatus(prev => {
                 const base = prev || ({
                     setpoints: { temperature: 0, humidity: 0 },
-                    wifi: { rssi: -100, ip: '', ssid: '' },
+                    rssi: 0,
+                    ip: '',
                     active_program: { active: false, name: '', remaining: 0 }
                 } as SystemStatus);
 
@@ -106,11 +107,8 @@ function App() {
                     ...base,
                     ...telemetry,
                     mode: (telemetry.mode as 'auto' | 'manual') || base.mode || 'manual',
-                    wifi: telemetry.ip ? {
-                        rssi: telemetry.wifi?.rssi ?? base.wifi?.rssi ?? 0,
-                        ip: telemetry.ip,
-                        ssid: base.wifi?.ssid ?? ''
-                    } : base.wifi
+                    rssi: telemetry.rssi ?? base.rssi,
+                    ip: telemetry.ip ?? base.ip
                 } as SystemStatus;
             });
 
@@ -144,7 +142,8 @@ function App() {
             setStatus(prev => {
                 const base = prev || ({
                     setpoints: { temperature: 0, humidity: 0 },
-                    wifi: { rssi: -100, ip: '', ssid: '' },
+                    rssi: 0,
+                    ip: '',
                     active_program: { active: false, name: '', remaining: 0 }
                 } as SystemStatus);
 

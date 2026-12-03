@@ -21,15 +21,16 @@ export interface UpdateStatus {
 export interface SystemStatus {
     temperature: number;
     humidity: number;
-    device_id?: string;
     pending_rearm?: boolean;
+    fs?: { mounted: boolean; formatted: boolean };
     setpoints: {
         temperature: number;
         humidity: number;
     };
     heater: boolean;
     humidifier: boolean;
-    fan: boolean;
+    rssi?: number;
+    device_id?: string;
     heater_power?: number;
     cycle_energy?: number;
     cycle_cost?: number;
@@ -49,7 +50,7 @@ export interface SystemStatus {
         ki: number;
     };
     mode: 'auto' | 'manual';
-    errors: string[];
+    errors?: string[];
     uptime: number;
     // System Info (optional as they are static)
     ip?: string;
@@ -59,11 +60,6 @@ export interface SystemStatus {
         tempMax: number;
         tempMin: number;
         heaterTimeout: number;
-    };
-    wifi?: {
-        rssi: number;
-        ip: string;
-        ssid: string;
     };
     active_program?: {
         active: boolean;
