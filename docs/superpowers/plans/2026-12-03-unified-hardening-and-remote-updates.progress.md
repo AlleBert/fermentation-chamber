@@ -11,8 +11,8 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 | 1 | Eliminati i percorsi OTA non autenticati | M0 | **done** | 3f894f4, d9a670e, 3594fee, 6b39945 | approvato (3 round) |
 | 2 | Token mancante = build che fallisce | M0 | **done** | fbd4c5d, e298d41, 9119f27, 646830f | approvato + 4 minor chiusi |
 | 3 | Payload MQTT malformati rifiutati | M0 | **done** | e34f0b4, 7af9130 | approvato |
-| 4 | Mai pubblicare telemetria non inizializzata | M0 | **review** | f013366 | spec+quality |
-| 5 | Segreti fuori dal repo per sempre (gitleaks) | M0 | **review** | c3e5bf9 | spec+quality |
+| 4 | Mai pubblicare telemetria non inizializzata | M0 | **fix-review** | f013366, ac33080 | approvato + 3 important chiusi |
+| 5 | Segreti fuori dal repo per sempre (gitleaks) | M0 | **fix-review** | c3e5bf9, 9a42a2e | 2 important chiusi |
 | 6 | Supervisor a 1 Hz, log throttled, contatore 32 bit | M1 | todo | | |
 | 7 | Tutto ciò che esce sul filo è zero-inizializzato | M1 | todo | | |
 | 8 | Le rejectiones si vedono (setters → bool) | M1 | todo | | |
