@@ -8,8 +8,8 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 
 | # | Task | Milestone | Stato | Commit | Review |
 |---|---|---|---|---|---|
-| 1 | Eliminati i percorsi OTA non autenticati | M0 | **review** | 3f894f4, d9a670e | round 2 in corso |
-| 2 | Token mancante = build che fallisce | M0 | todo | | |
+| 1 | Eliminati i percorsi OTA non autenticati | M0 | **done** | 3f894f4, d9a670e, 3594fee, 6b39945 | approvato (3 round) |
+| 2 | Token mancante = build che fallisce | M0 | **doing** | | |
 | 3 | Payload MQTT malformati rifiutati | M0 | todo | | |
 | 4 | Mai pubblicare telemetria non inizializzata | M0 | todo | | |
 | 5 | Segreti fuori dal repo per sempre (gitleaks) | M0 | todo | | |
