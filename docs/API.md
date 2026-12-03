@@ -322,3 +322,13 @@ curl -X POST http://192.168.1.100/api/setpoints \
   -H "Content-Type: application/json" \
   -d '{"temperature": 26, "humidity": 70}'
 ```
+
+## Scrittura accettata ≠ applicata
+
+I `POST`/`PUT`/`DELETE` validano il payload sul task di rete e mettono la
+mutazione in coda (`firmware/include/ApiQueue.h`); è il `loop()` a scriverla in
+`ControlLogic`/NVS/LittleFS. Un `200` dice quindi "accettato, applicato al
+prossimo ciclo": lo stato definitivo si legge da `GET /api/status`, e un rifiuto
+dipendente dallo stato (autotune attivo, versione obsoleta, manual mode
+richiesto) arriva su `chamber/<id>/log` con livello `warn`. Gli errori di range e
+di forma restano `400` sincroni. Coda piena = `400` "Code API piena, riprovare".

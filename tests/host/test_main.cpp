@@ -15,6 +15,8 @@
 #include "ControlLogic.h"
 #include "HumidityControl.h"
 #include "LongPressReset.h"
+#include "ApiQueue.h"
+#include "RequestBody.h"
 #include "LoopController.h"
 #include "TemporalPwm.h"
 #include "MqttCommand.h"
@@ -1546,6 +1548,89 @@ TEST(pid_params_holds_exactly_the_documented_keys) {
   // The autotune used to write Kp/Ki/Kd (capitalised, unchecked) into this same
   // namespace on commit: keys nothing read, in the namespace that a CRC guards.
   CHECK(g_nvs.kv.count("pid_params|Kp") == 0);
+}
+
+// ------------------------------------------------------------ API mutation queue
+// The network task must not touch control state or the filesystem. It parses,
+// enqueues, and loop() applies. These pin the queue the two tasks share.
+TEST(api_queue_is_fifo_and_bounded) {
+  ApiQueue q;
+  CHECK(q.empty());
+
+  for (uint8_t i = 0; i < q.capacity(); i++) {
+    ApiOp op;
+    op.kind = ApiOp::SETPOINTS;
+    op.a = (float)i;
+    CHECK(q.push(op));
+  }
+  CHECK(q.size() == q.capacity());
+  CHECK(q.dropped() == 0);
+
+  // Full means refused, never overwritten.
+  ApiOp extra;
+  extra.kind = ApiOp::SAFETY_RESET;
+  extra.a = 999.0f;
+  CHECK(!q.push(extra));
+  CHECK(q.dropped() == 1);
+
+  ApiOp out;
+  for (uint8_t i = 0; i < q.capacity(); i++) {
+    CHECK(q.pop(out));
+    CHECK(out.kind == ApiOp::SETPOINTS);
+    CHECK(out.a == (float)i); // FIFO, and the rejected push changed nothing
+  }
+  CHECK(!q.pop(out));
+  CHECK(q.empty());
+
+  // Ring reuse after a drain.
+  ApiOp again;
+  again.kind = ApiOp::MODE;
+  again.flag = true;
+  CHECK(q.push(again));
+  CHECK(q.pop(out));
+  CHECK(out.kind == ApiOp::MODE && out.flag);
+}
+
+// ---------------------------------------------------- chunked request bodies
+TEST(request_body_reassembles_a_split_json_payload) {
+  RequestBody b;
+  const char *json = "{\"kp\":12.5,\"ki\":0.4,\"kd\":0.1,\"ver\":1728000000000}";
+  const size_t len = strlen(json);
+  const size_t first = 12; // split mid-object, as a slow link would
+
+  CHECK(!b.append((const uint8_t *)json, first, 0, len, RequestBody::capacity()));
+  CHECK(!b.rejected());
+  CHECK(b.append((const uint8_t *)(json + first), len - first, first, len,
+                 RequestBody::capacity()));
+  CHECK(b.length() == len);
+  CHECK(memcmp(b.data(), json, len) == 0);
+
+  DynamicJsonDocument doc(256);
+  CHECK(deserializeJson(doc, (const char *)b.data(), b.length()) ==
+        DeserializationError::Ok);
+  CHECK(doc["kp"].as<float>() == 12.5f);
+  CHECK(doc["ver"].as<uint64_t>() == 1728000000000ULL);
+
+  // A new request resets rather than appending to the previous one.
+  const char *second = "{\"a\":1}";
+  CHECK(b.append((const uint8_t *)second, strlen(second), 0, strlen(second),
+                 RequestBody::capacity()));
+  CHECK(b.length() == strlen(second));
+}
+
+TEST(request_body_refuses_an_oversized_or_reordered_payload) {
+  RequestBody b;
+  static uint8_t big[2048];
+  for (size_t i = 0; i < sizeof(big); i++)
+    big[i] = (uint8_t)'a';
+  CHECK(!b.append(big, sizeof(big), 0, sizeof(big), 1024));
+  CHECK(b.tooLarge());
+  CHECK(b.rejected());
+
+  RequestBody c;
+  // A chunk claiming to extend past the declared total is corrupt, not content.
+  CHECK(!c.append(big, 10, 0, 5, 1024));
+  CHECK(c.rejected());
 }
 
 // -------------------------------------------------------------------- runner

@@ -194,16 +194,49 @@ void WebServerManager::setupAPIEndpoints() {
       {"/api/presets", &APIHandler::handleCreatePreset},
       {"/api/program/start", &APIHandler::handleStartProgram}};
 
+  // The body callback fires once per TCP chunk. One assembler serves the whole
+  // server (all of these handlers run on the single AsyncTCP task), and a second
+  // connection starting a body while another is mid-flight is refused rather
+  // than silently merged into the wrong request.
+  static RequestBody body;
+  static int bodyOwner = -1;
+
   for (const auto &endpoint : dataEndpoints) {
     server.on(
         endpoint.path, HTTP_POST, [](AsyncWebServerRequest *request) {}, NULL,
-        [this, endpoint](AsyncWebServerRequest *request, uint8_t *data,
-                         size_t len, size_t index, size_t total) {
+        [this, endpoint, bodyPtr = &body, owner = &bodyOwner](
+            AsyncWebServerRequest *request, uint8_t *data, size_t len,
+            size_t index, size_t total) {
           if (!requireWriteAuth(request)) {
             return;
           }
+          const int serial = (int)(uintptr_t)request;
+          if (index == 0) {
+            bodyPtr->reset();
+            *owner = serial;
+          } else if (*owner != serial) {
+            sendJsonResponse(request, 400, false,
+                             "Corpo richiesta interrotto da un'altra "
+                             "connessione");
+            return;
+          }
+
+          if (!bodyPtr->append(data, len, index, total,
+                               RequestBody::capacity())) {
+            if (bodyPtr->rejected()) {
+              *owner = -1;
+              sendJsonResponse(request, 413, false,
+                               "Payload troppo grande o frammenti non in "
+                               "ordine");
+            }
+            return; // incomplete: wait for the rest, answer nothing yet
+          }
+
           String msg;
-          bool success = (api->*(endpoint.handler))(data, len, msg);
+          bool success =
+              (api->*(endpoint.handler))(const_cast<uint8_t *>(bodyPtr->data()),
+                                         bodyPtr->length(), msg);
+          *owner = -1;
           sendJsonResponse(request, success ? 200 : 400, success, msg);
         });
   }
@@ -242,10 +275,29 @@ void WebServerManager::setupAPIEndpoints() {
         if (!requireWriteAuth(request)) {
           return;
         }
+        const long serial = (long)(uintptr_t)request;
+        if (index == 0) {
+          putBody.reset();
+          putOwner = serial;
+        } else if (putOwner != serial) {
+          sendJsonResponse(request, 400, false,
+                           "Corpo richiesta interrotto da un'altra connessione");
+          return;
+        }
+        if (!putBody.append(data, len, index, total, RequestBody::capacity())) {
+          if (putBody.rejected()) {
+            putOwner = -1;
+            sendJsonResponse(request, 413, false,
+                             "Payload troppo grande o frammenti non in ordine");
+          }
+          return;
+        }
         String url = request->url();
         String id = url.substring(url.lastIndexOf('/') + 1);
         String msg;
-        bool success = api->handleUpdatePreset(id, data, len, msg);
+        bool success = api->handleUpdatePreset(
+            id, const_cast<uint8_t *>(putBody.data()), putBody.length(), msg);
+        putOwner = -1;
         sendJsonResponse(request, success ? 200 : 400, success, msg);
       });
 

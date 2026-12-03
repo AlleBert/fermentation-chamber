@@ -14,6 +14,8 @@
 #include <LittleFS.h>
 #include <functional>
 
+#include "RequestBody.h"
+
 class WebServerManager {
 public:
   WebServerManager(NetworkManager *network, APIHandler *api);
@@ -33,6 +35,10 @@ private:
   // Web server and WebSocket
   AsyncWebServer server;
   AsyncWebSocket ws;
+
+  // Chunk reassembly for the PUT /api/presets/{id} body (see RequestBody.h).
+  RequestBody putBody;
+  long putOwner = -1;
 
   // Timing
   unsigned long lastWSBroadcast;

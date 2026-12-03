@@ -129,16 +129,17 @@ bool APIHandler::handleSetSetpoints(uint8_t *data, size_t len,
     return false;
   }
 
-  // Update setpoints. Both can be refused by the autotune security gate; that
-  // used to answer 200 "Setpoints updated" while nothing had changed.
-  if (!control->setTemperatureSetpoint(temp) ||
-      !control->setHumiditySetpoint(humidity)) {
-    responseMsg = "Rifiutato: autotune in corso";
+  // Validated here, applied in loop(). This handler runs on the AsyncTCP task;
+  // writing control state from it raced every read the control loop made.
+  ApiOp op;
+  op.kind = ApiOp::SETPOINTS;
+  op.a = temp;
+  op.b = humidity;
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
     return false;
   }
-
-  responseMsg = "Setpoints updated";
-  triggerSync();
+  responseMsg = queuedMessage();
   return true;
 }
 
@@ -152,16 +153,17 @@ bool APIHandler::handleSetHeater(uint8_t *data, size_t len,
     return false;
   }
 
-  bool state = doc["state"];
-
-  if (control->setManualHeater(state)) {
-    responseMsg = state ? "Heater ON" : "Heater OFF";
-    triggerSync();
-    return true;
-  } else {
-    responseMsg = "Not in manual mode";
+  ApiOp op;
+  op.kind = ApiOp::HEATER;
+  op.flag = doc["state"];
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
     return false;
   }
+  // Whether manual mode is actually active is decided in loop(); a refusal
+  // surfaces on /log and in the next /api/status rather than as a 400 here.
+  responseMsg = queuedMessage();
+  return true;
 }
 
 bool APIHandler::handleSetHumidifier(uint8_t *data, size_t len,
@@ -174,16 +176,15 @@ bool APIHandler::handleSetHumidifier(uint8_t *data, size_t len,
     return false;
   }
 
-  bool state = doc["state"];
-
-  if (control->setManualHumidifier(state)) {
-    responseMsg = state ? "Humidifier ON" : "Humidifier OFF";
-    triggerSync();
-    return true;
-  } else {
-    responseMsg = "Not in manual mode";
+  ApiOp op;
+  op.kind = ApiOp::HUMIDIFIER;
+  op.flag = doc["state"];
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
     return false;
   }
+  responseMsg = queuedMessage();
+  return true;
 }
 
 bool APIHandler::handleSetMode(uint8_t *data, size_t len, String &responseMsg) {
@@ -198,13 +199,14 @@ bool APIHandler::handleSetMode(uint8_t *data, size_t len, String &responseMsg) {
   String modeStr = doc["mode"].as<String>();
 
   if (modeStr == "auto" || modeStr == "manual") {
-    if (!control->setMode(modeStr == "auto" ? MODE_AUTO : MODE_MANUAL)) {
-      responseMsg = "Rifiutato: autotune in corso";
+    ApiOp op;
+    op.kind = ApiOp::MODE;
+    op.flag = (modeStr == "manual");
+    if (!_queue.push(op)) {
+      responseMsg = "Code API piena, riprovare";
       return false;
     }
-    responseMsg = modeStr == "auto" ? "Switched to AUTO mode"
-                                    : "Switched to MANUAL mode";
-    triggerSync();
+    responseMsg = queuedMessage();
     return true;
   } else {
     responseMsg = "Invalid mode";
@@ -224,12 +226,16 @@ bool APIHandler::handleSetPID(uint8_t *data, size_t len, String &responseMsg) {
   // Same "reset" action the MQTT path supports, so the device-served UI has
   // one code path to restore the compile-time defaults.
   if (doc.containsKey("reset") && doc["reset"] == true) {
-    if (!control->setPIDParameters(PID_KP, PID_KI, PID_KD)) {
-      responseMsg = "Rifiutato: autotune in corso o guadagno non valido";
+    ApiOp op;
+    op.kind = ApiOp::PID;
+    op.a = PID_KP;
+    op.b = PID_KI;
+    op.c = PID_KD;
+    if (!_queue.push(op)) {
+      responseMsg = "Code API piena, riprovare";
       return false;
     }
-    responseMsg = "Parametri PID ripristinati ai valori di default";
-    triggerSync();
+    responseMsg = queuedMessage();
     return true;
   }
 
@@ -258,15 +264,24 @@ bool APIHandler::handleSetPID(uint8_t *data, size_t len, String &responseMsg) {
   float ki = doc["ki"];
   float kd = doc["kd"];
 
-  // A rejected gain or an obsolete version used to be answered with 200 and a
-  // success message; the caller only learned the truth by re-reading the status.
-  if (!control->setPIDParameters(kp, ki, kd, version)) {
-    responseMsg = "PID rifiutato: guadagno fuori range (0-100), versione "
-                  "obsoleta o autotune attivo";
+  // Range and shape are validated here (pure); the write itself happens in
+  // loop(). Out-of-range gains are refused synchronously so a client cannot
+  // queue a value the device would reject anyway.
+  if (!validatePIDShape(kp, ki, kd)) {
+    responseMsg = "PID rifiutato: guadagno fuori range (0-100)";
     return false;
   }
-  responseMsg = "PID parameters updated";
-  triggerSync();
+  ApiOp op;
+  op.kind = ApiOp::PID;
+  op.a = kp;
+  op.b = ki;
+  op.c = kd;
+  op.version = version;
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
+    return false;
+  }
+  responseMsg = queuedMessage();
   return true;
 }
 
@@ -281,12 +296,15 @@ bool APIHandler::handleSetHumidityPID(uint8_t *data, size_t len,
   }
 
   if (doc.containsKey("reset") && doc["reset"] == true) {
-    if (!control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI)) {
-      responseMsg = "Rifiutato: guadagno PI non valido";
+    ApiOp op;
+    op.kind = ApiOp::HUM_PID;
+    op.a = HUM_PI_KP;
+    op.b = HUM_PI_KI;
+    if (!_queue.push(op)) {
+      responseMsg = "Code API piena, riprovare";
       return false;
     }
-    responseMsg = "Parametri PI umidità ripristinati";
-    triggerSync();
+    responseMsg = queuedMessage();
     return true;
   }
 
@@ -304,12 +322,21 @@ bool APIHandler::handleSetHumidityPID(uint8_t *data, size_t len,
   float kp = doc["kp"];
   float ki = doc["ki"];
 
-  if (!control->setHumidityPIParameters(kp, ki, version)) {
+  if (isnan(kp) || isnan(ki) || kp < 0.0f || ki < 0.0f || kp > 1000.0f ||
+      ki > 1000.0f) {
     responseMsg = "PI umidità rifiutato: fuori range 0..1000";
     return false;
   }
-  responseMsg = "Humidity PI parameters updated";
-  triggerSync();
+  ApiOp op;
+  op.kind = ApiOp::HUM_PID;
+  op.a = kp;
+  op.b = ki;
+  op.version = version;
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
+    return false;
+  }
+  responseMsg = queuedMessage();
   return true;
 }
 
@@ -341,28 +368,24 @@ String APIHandler::getAutotuneStatusJson() {
 }
 
 bool APIHandler::handleAutotuneStart(String &responseMsg) {
-  if (autotune.isRunning()) {
-    responseMsg = "Autotune already running";
+  ApiOp op;
+  op.kind = ApiOp::AUTOTUNE_START;
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
     return false;
   }
-
-  if (autotune.startAutotune()) {
-    responseMsg = "Autotune started successfully";
-    return true;
-  } else {
-    responseMsg = "Failed to start autotune";
-    return false;
-  }
+  responseMsg = queuedMessage();
+  return true;
 }
 
 bool APIHandler::handleAutotuneAbort(String &responseMsg) {
-  if (!autotune.isRunning()) {
-    responseMsg = "Autotune not running";
+  ApiOp op;
+  op.kind = ApiOp::AUTOTUNE_ABORT;
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
     return false;
   }
-
-  autotune.abort();
-  responseMsg = "Autotune aborted";
+  responseMsg = queuedMessage();
   return true;
 }
 
@@ -500,8 +523,54 @@ String APIHandler::getPresetsJson() {
   return response;
 }
 
+// ------------------------------------------------------- queue plumbing
 bool APIHandler::handleCreatePreset(uint8_t *data, size_t len,
                                     String &responseMsg) {
+  ApiOp op;
+  op.kind = ApiOp::PRESET_CREATE;
+  if (!copyPresetBody(op, data, len)) {
+    responseMsg = "Payload preset troppo grande (max 255 byte)";
+    return false;
+  }
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
+    return false;
+  }
+  responseMsg = queuedMessage();
+  return true;
+}
+
+bool APIHandler::handleUpdatePreset(const String &id, uint8_t *data, size_t len,
+                                    String &responseMsg) {
+  ApiOp op;
+  op.kind = ApiOp::PRESET_UPDATE;
+  copyInto(op.id, sizeof(op.id), id.c_str());
+  if (!copyPresetBody(op, data, len)) {
+    responseMsg = "Payload preset troppo grande (max 255 byte)";
+    return false;
+  }
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
+    return false;
+  }
+  responseMsg = queuedMessage();
+  return true;
+}
+
+bool APIHandler::handleDeletePreset(const String &id, String &responseMsg) {
+  ApiOp op;
+  op.kind = ApiOp::PRESET_DELETE;
+  copyInto(op.id, sizeof(op.id), id.c_str());
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
+    return false;
+  }
+  responseMsg = queuedMessage();
+  return true;
+}
+
+bool APIHandler::applyCreatePreset(const uint8_t *data, size_t len,
+                                   String &responseMsg) {
   DynamicJsonDocument presets(4096);
 
   if (!loadPresets(presets)) {
@@ -550,8 +619,9 @@ bool APIHandler::handleCreatePreset(uint8_t *data, size_t len,
   return true;
 }
 
-bool APIHandler::handleUpdatePreset(const String &id, uint8_t *data, size_t len,
-                                    String &responseMsg) {
+bool APIHandler::applyUpdatePreset(const char *id, uint8_t *data, size_t len,
+                                   String &responseMsg) {
+  const String idStr(id);
   DynamicJsonDocument presets(4096);
 
   if (!loadPresets(presets)) {
@@ -573,7 +643,7 @@ bool APIHandler::handleUpdatePreset(const String &id, uint8_t *data, size_t len,
   bool found = false;
 
   for (JsonObject preset : arr) {
-    if (preset["id"] == id) {
+    if (preset["id"] == idStr) {
       found = true;
 
       if (updatedPreset.containsKey("name")) {
@@ -612,7 +682,8 @@ bool APIHandler::handleUpdatePreset(const String &id, uint8_t *data, size_t len,
   return true;
 }
 
-bool APIHandler::handleDeletePreset(const String &id, String &responseMsg) {
+bool APIHandler::applyDeletePreset(const char *id, String &responseMsg) {
+  const String idStr(id);
   DynamicJsonDocument presets(4096);
 
   if (!loadPresets(presets)) {
@@ -625,7 +696,7 @@ bool APIHandler::handleDeletePreset(const String &id, String &responseMsg) {
   int indexToRemove = -1;
 
   for (size_t i = 0; i < arr.size(); i++) {
-    if (arr[i]["id"] == id) {
+    if (arr[i]["id"] == idStr) {
       indexToRemove = i;
       break;
     }
@@ -680,12 +751,17 @@ bool APIHandler::handleStartProgram(uint8_t *data, size_t len,
   }
   uint32_t duration = (uint32_t)durationRaw;
 
-  if (!control->startProgram(name, temp, hum, duration)) {
-    responseMsg = "Programma rifiutato: autotune attivo o durata non valida";
+  ApiOp op;
+  op.kind = ApiOp::PROGRAM_START;
+  op.a = temp;
+  op.b = hum;
+  op.durationMinutes = duration;
+  copyInto(op.name, sizeof(op.name), name.c_str());
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
     return false;
   }
-  responseMsg = "Program '" + name + "' started";
-  triggerSync();
+  responseMsg = queuedMessage();
   return true;
 }
 
@@ -695,10 +771,13 @@ bool APIHandler::handleStopProgram(String &responseMsg) {
     return false;
   }
 
-  String name = control->getProgramName();
-  control->stopProgram();
-  responseMsg = "Program '" + name + "' stopped";
-  triggerSync();
+  ApiOp op;
+  op.kind = ApiOp::PROGRAM_STOP;
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
+    return false;
+  }
+  responseMsg = queuedMessage();
   return true;
 }
 
@@ -709,9 +788,118 @@ bool APIHandler::handleResetSafety(String &responseMsg) {
   }
   // Same rule as the panel gesture: drop the wound-up integrators before
   // control resumes, and require the operator to re-issue the command.
-  control->resetControlState();
-  safety->resetEmergency();
-  responseMsg = "Emergenza azzerata";
-  triggerSync();
+  // Clearing a 230 V latch is exactly the mutation that must not happen on the
+  // network task while the control loop is reading the same flags.
+  ApiOp op;
+  op.kind = ApiOp::SAFETY_RESET;
+  if (!_queue.push(op)) {
+    responseMsg = "Code API piena, riprovare";
+    return false;
+  }
+  responseMsg = queuedMessage();
   return true;
+}
+
+// ------------------------------------------------------- deferred application
+void APIHandler::copyInto(char *dst, size_t cap, const char *src) {
+  if (!src || cap == 0) {
+    if (cap)
+      dst[0] = '\0';
+    return;
+  }
+  strncpy(dst, src, cap - 1);
+  dst[cap - 1] = '\0';
+}
+
+bool APIHandler::copyPresetBody(ApiOp &op, const uint8_t *data, size_t len) {
+  if (len == 0 || len >= sizeof(op.body))
+    return false;
+  memcpy(op.body, data, len);
+  op.body[len] = '\0';
+  op.bodyLen = (uint16_t)len;
+  return true;
+}
+
+bool APIHandler::validatePIDShape(float kp, float ki, float kd) {
+  return !isnan(kp) && !isnan(ki) && !isnan(kd) &&
+         kp >= 0.0f && kp <= 100.0f && ki >= 0.0f && ki <= 100.0f &&
+         kd >= 0.0f && kd <= 100.0f;
+}
+
+unsigned int APIHandler::drainQueue() {
+  unsigned int applied = 0;
+  ApiOp op;
+  bool touched = false;
+  _lastRejection = "";
+
+  while (_queue.pop(op)) {
+    touched = true;
+    switch (op.kind) {
+    case ApiOp::SETPOINTS:
+      if (!control->setTemperatureSetpoint(op.a) ||
+          !control->setHumiditySetpoint(op.b))
+        _lastRejection = "Setpoint rifiutato: autotune in corso";
+      break;
+    case ApiOp::HEATER:
+      if (!control->setManualHeater(op.flag))
+        _lastRejection = "Comando heater rifiutato: non in manual mode";
+      break;
+    case ApiOp::HUMIDIFIER:
+      if (!control->setManualHumidifier(op.flag))
+        _lastRejection = "Comando humidifier rifiutato: non in manual mode";
+      break;
+    case ApiOp::MODE:
+      if (!control->setMode(op.flag ? MODE_MANUAL : MODE_AUTO))
+        _lastRejection = "Cambio modalita' rifiutato: autotune in corso";
+      break;
+    case ApiOp::PID:
+      if (!control->setPIDParameters(op.a, op.b, op.c, op.version))
+        _lastRejection = "PID rifiutato: versione obsoleta o autotune attivo";
+      break;
+    case ApiOp::HUM_PID:
+      if (!control->setHumidityPIParameters(op.a, op.b, op.version))
+        _lastRejection = "PI umidita' rifiutato: versione obsoleta";
+      break;
+    case ApiOp::PROGRAM_START:
+      if (!control->startProgram(String(op.name), op.a, op.b,
+                                 op.durationMinutes))
+        _lastRejection = "Programma rifiutato: autotune attivo o durata invalida";
+      break;
+    case ApiOp::PROGRAM_STOP:
+      control->stopProgram();
+      break;
+    case ApiOp::SAFETY_RESET:
+      if (safety->isEmergencyShutdown()) {
+        control->resetControlState();
+        safety->resetEmergency();
+      } else {
+        _lastRejection = "Nessuna emergenza attiva";
+      }
+      break;
+    case ApiOp::AUTOTUNE_START:
+      if (!autotune.startAutotune())
+        _lastRejection = "Autotune non avviata (condizioni non valide)";
+      break;
+    case ApiOp::AUTOTUNE_ABORT:
+      autotune.abort();
+      break;
+    case ApiOp::PRESET_CREATE:
+      (void)applyCreatePreset(reinterpret_cast<const uint8_t *>(op.body),
+                              op.bodyLen, _scratch);
+      break;
+    case ApiOp::PRESET_UPDATE:
+      (void)applyUpdatePreset(op.id,
+                              reinterpret_cast<uint8_t *>(op.body), op.bodyLen,
+                              _scratch);
+      break;
+    case ApiOp::PRESET_DELETE:
+      (void)applyDeletePreset(op.id, _scratch);
+      break;
+    }
+    applied++;
+  }
+
+  if (touched)
+    triggerSync();
+  return applied;
 }

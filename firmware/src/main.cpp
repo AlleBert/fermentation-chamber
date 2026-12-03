@@ -35,6 +35,8 @@ float currentHumidity = 0.0f;
 bool heaterOutput = false;
 bool humidifierOutput = false;
 bool systemOperational = false;
+// Raised by the API sync callback (any task), consumed in loop().
+volatile bool syncRequested = false;
 // Last safety verdict from safety.tick(); persists between loops (tick
 // self-throttles to 1 Hz and returns its last computed result when skipped).
 bool safetyOk = true;
@@ -110,28 +112,11 @@ void setup() {
   delay(500); // Mostra il 100% per un istante
 
   // Connect API trigger to MQTT and WebSocket broadcasts for real-time sync
-  api.onSyncRequired([&]() {
-    mqtt.publishPIDParameters();
-    // Also trigger immediate status publish for setpoints, mode, etc.
-    //
-    // Read the CACHE, never a fresh sample: readSensor() is rate-limited and
-    // would leave the locals untouched, which used to publish whatever was on
-    // the stack. The /status topic is retained, so one placeholder value would
-    // greet every later subscriber until the next publish.
-    const float t = hardware.getLastTemperature();
-    const float h = hardware.getLastHumidity();
-    if (telemetryIsPublishable(hardware.isSensorHealthy(), t, h)) {
-      mqtt.publishStatus(t, h, hardware.getHeaterState(),
-                         hardware.getHumidifierState(),
-                         control.getMode() == MODE_AUTO ? "auto" : "manual");
-    } else {
-      DEBUG_PRINTLN("[MAIN] Sync: no valid measurement yet, status not "
-                    "published");
-    }
-    // Arguments are ignored: the frame is built from api->getStatusJson().
-    webServer.broadcastUpdate(t, h);
-    DEBUG_PRINTLN("[MAIN] Real-time sync triggered by API change");
-  });
+  // The callback runs on whichever task changed a value: the AsyncTCP network
+  // task via drainQueue(), or the MQTT client task from callback(). Doing I2C,
+  // MQTT and WebSocket work there races the control loop, so it only raises a
+  // flag and loop() performs the publish.
+  api.onSyncRequired([&]() { syncRequested = true; });
 
   // Activate the system
   systemOperational = true;
@@ -171,6 +156,33 @@ void loop() {
 #if ENABLE_TASK_WATCHDOG
   esp_task_wdt_reset();
 #endif
+
+  // 0. Apply HTTP mutations. The AsyncTCP task only parses and queues; control
+  // state, NVS and LittleFS are touched here, on the loop task.
+  if (api.drainQueue() > 0) {
+    const String &rejection = api.lastRejection();
+    if (rejection.length() > 0)
+      mqtt.publishLog("warn", "API", rejection.c_str());
+  }
+
+  // 0b. Perform the real-time sync that a write requested.
+  if (syncRequested) {
+    syncRequested = false;
+    mqtt.publishPIDParameters();
+    const float t = hardware.getLastTemperature();
+    const float h = hardware.getLastHumidity();
+    if (telemetryIsPublishable(hardware.isSensorHealthy(), t, h)) {
+      mqtt.publishStatus(t, h, hardware.getHeaterState(),
+                         hardware.getHumidifierState(),
+                         control.getMode() == MODE_AUTO ? "auto" : "manual");
+    } else {
+      DEBUG_PRINTLN("[MAIN] Sync: no valid measurement yet, status not "
+                    "published");
+    }
+    // Arguments are ignored: the frame is built from api->getStatusJson().
+    webServer.broadcastUpdate(t, h);
+    DEBUG_PRINTLN("[MAIN] Real-time sync triggered by API change");
+  }
 
   // 1. Update Hardware Manager
   hardware.update();

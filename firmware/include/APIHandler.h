@@ -1,6 +1,7 @@
 #ifndef API_HANDLER_H
 #define API_HANDLER_H
 
+#include "ApiQueue.h"
 #include "ControlLogic.h"
 #include "HardwareManager.h"
 #include "NetworkManager.h"
@@ -53,10 +54,28 @@ public:
   // Safety
   bool handleResetSafety(String &responseMsg);
 
+  // Applies everything the network task queued. Must be called from the Arduino
+  // loop task: this is where ControlLogic, HardwareManager, SafetyManager and
+  // LittleFS are touched. Returns the number of operations applied.
+  unsigned int drainQueue();
+
+  // Why the last drained operation was refused, empty if none was. main.cpp
+  // forwards it to the MQTT log so a deferred rejection is still visible.
+  const String &lastRejection() const { return _lastRejection; }
+  unsigned int queuedOperations() const { return _queue.size(); }
+  uint32_t droppedOperations() const { return _queue.dropped(); }
+
   typedef std::function<void()> SyncCallback;
   void onSyncRequired(SyncCallback cb) { syncCb = cb; }
 
 private:
+  ApiQueue _queue;
+
+  // The reply a caller gets for a queued mutation. Validation failures are still
+  // answered synchronously with 400; this only says the request was accepted,
+  // not that the state changed - see docs/API.md.
+  static const char *queuedMessage() { return "Accettato: applicato al prossimo ciclo"; }
+
   SyncCallback syncCb = nullptr;
   void triggerSync() {
     if (syncCb)
@@ -70,6 +89,17 @@ private:
 
   // Preset helpers
   bool loadPresets(JsonDocument &doc);
+
+  // Mutations moved off the network task (see ApiQueue.h).
+  bool applyCreatePreset(const uint8_t *data, size_t len, String &responseMsg);
+  bool applyUpdatePreset(const char *id, uint8_t *data, size_t len,
+                         String &responseMsg);
+  bool applyDeletePreset(const char *id, String &responseMsg);
+  static bool copyPresetBody(ApiOp &op, const uint8_t *data, size_t len);
+  static bool validatePIDShape(float kp, float ki, float kd);
+  static void copyInto(char *dst, size_t cap, const char *src);
+  String _lastRejection;
+  String _scratch;
   bool savePresets(const JsonDocument &doc);
 };
 
