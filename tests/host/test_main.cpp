@@ -10,6 +10,7 @@
 // Wokwi cannot do this (every simulated minute costs quota) and cannot do the
 // NVS reboot round-trip at all (simulated flash resets per run).
 
+#include "AuthToken.h"
 #include "ControlLogic.h"
 #include "HumidityControl.h"
 #include "PIDAutotune.h"
@@ -503,6 +504,41 @@ TEST(safety_error_counter_wraps_and_log_floods) {
   clockSet(200000);
   w.safety.checkSafety(8.0f, 60.0f, true);
   CHECK(serialHas("Temperature too low"));
+}
+
+// ------------------------------------------------- constant-time token compare
+// tokenMatches() lives in its own translation unit (firmware/src/AuthToken.cpp)
+// with no AsyncWebServer/Arduino dependency. The configured secret is API_TOKEN;
+// the test does not need to know its value, only that it is non-empty.
+TEST(token_compare_rejects_prefix_and_length) {
+  const std::string token = API_TOKEN;
+  CHECK(!token.empty());
+
+  // equal strings accepted
+  CHECK(tokenMatches(token.c_str()));
+
+  // a correct prefix of the token is rejected
+  CHECK(!tokenMatches(token.substr(0, token.size() - 1).c_str()));
+  CHECK(!tokenMatches(token.substr(0, token.size() / 2).c_str()));
+
+  // a longer string (correct token + suffix) is rejected
+  const std::string longer = token + "x";
+  CHECK(!tokenMatches(longer.c_str()));
+  const std::string longer2 = token + token;
+  CHECK(!tokenMatches(longer2.c_str()));
+
+  // one differing byte in the middle is rejected
+  std::string middle = token;
+  const size_t mid = middle.size() / 2;
+  middle[mid] = (middle[mid] == 'A') ? 'B' : 'A';
+  CHECK(!tokenMatches(middle.c_str()));
+
+  // empty candidate is rejected
+  CHECK(!tokenMatches(""));
+
+  // a 200-character candidate is rejected with no out-of-bounds read
+  const std::string huge(200, 'x');
+  CHECK(!tokenMatches(huge.c_str()));
 }
 
 // -------------------------------------------------------------------- runner

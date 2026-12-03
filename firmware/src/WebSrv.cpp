@@ -1,4 +1,5 @@
 #include "WebSrv.h"
+#include "AuthToken.h"
 #include <LittleFS.h>
 
 WebServerManager::WebServerManager(NetworkManager *network, APIHandler *api)
@@ -269,17 +270,115 @@ void WebServerManager::sendJsonResponse(AsyncWebServerRequest *request,
 }
 
 bool WebServerManager::isAuthorized(AsyncWebServerRequest *request) {
-  if (strlen(API_TOKEN) == 0) {
-    return true; // No token configured: development/simulation only.
+  // Fail closed: an empty API_TOKEN can never authorize a write, in ANY
+  // build. (A real esp32dev build cannot even be compiled without a >=32-char
+  // token; this is defence in depth, e.g. for WOKWI_SIM.)
+  if (API_TOKEN[0] == '\0') {
+    return false;
   }
-  return request->hasHeader("X-Api-Token") &&
-         request->header("X-Api-Token") == API_TOKEN;
+  if (!request->hasHeader("X-Api-Token")) {
+    return false;
+  }
+  const String supplied = request->header("X-Api-Token");
+  // Constant-time compare; no early exit, no timing leak on partial match.
+  return tokenMatches(supplied.c_str());
+}
+
+int WebServerManager::authLockoutFind(const char *ip) const {
+  for (uint8_t i = 0; i < kAuthLockoutSize; ++i) {
+    if (authLockout[i].inUse && strcmp(authLockout[i].ip, ip) == 0)
+      return i;
+  }
+  return -1;
+}
+
+void WebServerManager::authLockoutClear(int slot) {
+  if (slot < 0 || slot >= kAuthLockoutSize)
+    return;
+  authLockout[slot].inUse = false;
+  authLockout[slot].ip[0] = '\0';
+  authLockout[slot].consecutiveFails = 0;
+  authLockout[slot].lastFailureMs = 0;
+}
+
+int WebServerManager::authLockoutRecordFailure(const char *ip,
+                                               uint32_t nowMs) {
+  int slot = authLockoutFind(ip);
+  if (slot < 0) {
+    // Reuse a free slot; if the tiny table is full, evict the entry with the
+    // oldest last-failure.
+    slot = -1;
+    uint32_t oldestMs = 0;
+    int oldestSlot = 0;
+    for (uint8_t i = 0; i < kAuthLockoutSize; ++i) {
+      if (!authLockout[i].inUse) {
+        slot = i;
+        break;
+      }
+      if (i == 0 || authLockout[i].lastFailureMs < oldestMs) {
+        oldestMs = authLockout[i].lastFailureMs;
+        oldestSlot = i;
+      }
+    }
+    if (slot < 0)
+      slot = oldestSlot; // table full: evict oldest last-failure
+    authLockout[slot].inUse = true;
+    snprintf(authLockout[slot].ip, sizeof(authLockout[slot].ip), "%s", ip);
+    authLockout[slot].consecutiveFails = 0;
+    authLockout[slot].lastFailureMs = nowMs;
+  }
+  if (authLockout[slot].consecutiveFails < UINT16_MAX)
+    ++authLockout[slot].consecutiveFails;
+  authLockout[slot].lastFailureMs = nowMs;
+  return slot;
 }
 
 bool WebServerManager::requireWriteAuth(AsyncWebServerRequest *request) {
+  const uint32_t now = millis();
+
+  // Identify the peer for per-IP lockout. A null client() must never crash
+  // auth; such a request simply can't participate in lockout accounting.
+  String ipKey;
+  bool haveKey = false;
+  AsyncClient *client = request->client();
+  if (client != nullptr) {
+    ipKey = client->remoteIP().toString();
+    haveKey = ipKey.length() > 0;
+  }
+
+  int slot = -1;
+  if (haveKey) {
+    slot = authLockoutFind(ipKey.c_str());
+    if (slot >= 0 &&
+        (uint32_t)(now - authLockout[slot].lastFailureMs) >=
+            (uint32_t)AUTH_LOCKOUT_MS) {
+      // Window elapsed: forget this IP's consecutive-failure history.
+      authLockoutClear(slot);
+      slot = -1;
+    }
+    // Brute-force lockout: too many consecutive 401s inside the window ->
+    // refuse with 429 (not 401) so the cause is distinguishable. A locked-out
+    // request does NOT extend the lockout and does not count as another 401.
+    if (slot >= 0 && authLockout[slot].consecutiveFails >= AUTH_MAX_FAILS) {
+      DEBUG_PRINTF("[AUTH] 429 locked out %s %s (ip=%s, fails=%u)\n",
+                   request->methodToString(), request->url().c_str(),
+                   ipKey.c_str(), (unsigned)authLockout[slot].consecutiveFails);
+      request->send(429, "application/json",
+                    "{\"success\":false,\"message\":\"Troppi tentativi; "
+                    "riprova piu' tardi\"}");
+      return false;
+    }
+  }
+
   if (isAuthorized(request)) {
+    if (haveKey && slot >= 0)
+      authLockoutClear(slot); // a successful auth resets this IP's counter
     return true;
   }
+
+  if (haveKey)
+    authLockoutRecordFailure(ipKey.c_str(), now); // count one consecutive 401
+
   DEBUG_PRINTF("[AUTH] rejected %s %s\n", request->methodToString(),
                request->url().c_str());
   request->send(401, "application/json",

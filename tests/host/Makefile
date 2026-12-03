@@ -19,6 +19,7 @@ CXXFLAGS   := -std=gnu++17 -g -O0 -Wall -Wno-unused-parameter -Wno-reorder \
               -I stub -I $(FW)/include -I $(ARDUINOJSON) -I $(ARDUINOJSON)/src
 
 SOURCES    := test_main.cpp stubs.cpp \
+              $(FW)/src/AuthToken.cpp \
               $(FW)/src/ControlLogic.cpp \
               $(FW)/src/HumidityControl.cpp \
               $(FW)/src/PIDAutotune.cpp \

@@ -55,9 +55,26 @@ private:
                         const String &message);
 
   // Write protection: every write endpoint requires the shared token
-  // (X-Api-Token header) when API_TOKEN is configured. See secrets.h.
+  // (X-Api-Token header). Fails closed when API_TOKEN is empty; compared in
+  // constant time. See AuthToken.h / secrets.h.
   bool isAuthorized(AsyncWebServerRequest *request);
   bool requireWriteAuth(AsyncWebServerRequest *request);
+
+  // Per-IP brute-force lockout: a tiny fixed-size table counting consecutive
+  // 401s. After AUTH_MAX_FAILS within AUTH_LOCKOUT_MS an IP gets 429; a
+  // successful auth resets its counter; a full table evicts the entry with
+  // the oldest last-failure. See Config.h.
+  struct AuthLockoutEntry {
+    bool inUse;
+    char ip[16]; // dotted-quad IPv4 + NUL
+    uint32_t lastFailureMs;
+    uint16_t consecutiveFails;
+  };
+  static constexpr uint8_t kAuthLockoutSize = 4;
+  AuthLockoutEntry authLockout[kAuthLockoutSize] = {};
+  int authLockoutFind(const char *ip) const;
+  void authLockoutClear(int slot);
+  int authLockoutRecordFailure(const char *ip, uint32_t nowMs);
 };
 
 #endif // WEB_SERVER_H

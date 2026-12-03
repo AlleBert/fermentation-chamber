@@ -235,10 +235,39 @@
 // ============================================
 // API authentication
 // ============================================
-// Shared secret required by every write endpoint (X-Api-Token header). Empty
-// string disables the check (development/simulation only).
+// Shared secret required by EVERY write endpoint (X-Api-Token header). It
+// normally lives in include/secrets.h (git-ignored, generated from .env by
+// tools/gen-secrets.js: `npm run secrets`) or is passed as a -DAPI_TOKEN
+// build flag.
+//
+// FAIL CLOSED: a real build refuses to compile unless API_TOKEN is defined
+// and at least 32 characters long. There is deliberately no escape macro -
+// an accidentally missing secret must never silently expose writes on a LAN.
+// [env:wokwi] injects a fixed public simulator constant; a WOKWI_SIM build
+// without any token still compiles, but then every write is rejected at
+// runtime and a loud boot warning is printed. tokenMatches() never matches an
+// empty token and isAuthorized() returns false whenever API_TOKEN is empty.
+#if !defined(WOKWI_SIM) && !defined(API_TOKEN)
+#error "API_TOKEN must be a >=32-char secret (run: npm run secrets)"
+#endif
+#if !defined(WOKWI_SIM) && defined(API_TOKEN)
+static_assert(sizeof(API_TOKEN) >= 32,
+              "API_TOKEN must be a >=32-char secret (run: npm run secrets)");
+#endif
 #ifndef API_TOKEN
+// Reached only in WOKWI_SIM builds without a token; then every write is
+// rejected at runtime (isAuthorized()==false) and the boot warning prints.
 #define API_TOKEN ""
+#endif
+
+// Per-IP brute-force lockout on write auth. After AUTH_MAX_FAILS consecutive
+// 401s from one IP the IP is refused with 429 for AUTH_LOCKOUT_MS ms; a
+// successful auth resets that IP's counter. Table size is fixed in WebSrv.
+#ifndef AUTH_MAX_FAILS
+#define AUTH_MAX_FAILS 10
+#endif
+#ifndef AUTH_LOCKOUT_MS
+#define AUTH_LOCKOUT_MS 60000
 #endif
 
 // ============================================
