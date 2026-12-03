@@ -19,6 +19,7 @@
 #include "RequestBody.h"
 #include "LoopController.h"
 #include "ReleaseManifest.h"
+#include "UpdateJournal.h"
 #include "TemporalPwm.h"
 #include "MqttCommand.h"
 #include "PIDAutotune.h"
@@ -2113,6 +2114,106 @@ TEST(version_comparison_handles_double_digit_components) {
   CHECK(compareVersions("1.2", "1.2.1", r) && r < 0);
   CHECK(!compareVersions("garbage", "1.0.0", r));
   CHECK(!compareVersions("1.0.0-beta", "1.0.1", r));
+}
+
+// ------------------------------------------------------- update journal
+TEST(journal_records_every_state_transition) {
+  g_nvs.reset();
+  UpdateJournal j;
+  j.load();
+  CHECK(j.state() == UpdateState::IDLE);
+
+  CHECK(j.transition(UpdateState::DOWNLOADING, "1.1.0", "fetch started"));
+  CHECK(j.transition(UpdateState::VERIFYING, "1.1.0", "hash check"));
+  CHECK(j.transition(UpdateState::STAGED, "1.1.0", "written to ota_1"));
+  CHECK(j.state() == UpdateState::STAGED);
+  CHECK(std::string(j.releaseId()) == "1.1.0");
+
+  UpdateJournal reloaded;
+  CHECK(reloaded.load());
+  CHECK(reloaded.state() == UpdateState::STAGED);
+  CHECK(std::string(reloaded.releaseId()) == "1.1.0");
+  CHECK(std::string(reloaded.reason()) == "written to ota_1");
+}
+
+TEST(journal_bounds_boot_attempts) {
+  g_nvs.reset();
+  UpdateJournal j;
+  j.load();
+  j.transition(UpdateState::REBOOTING, "1.1.0", "reboot to new slot");
+  j.transition(UpdateState::CONFIRMING, "1.1.0", "self test pending");
+
+  // Boot 1 and 2 may retry; the third unconfirmed boot must not invite a fourth.
+  CHECK(j.noteBootAttempt());
+  CHECK(j.bootAttempts() == 1);
+  CHECK(j.noteBootAttempt());
+  CHECK(j.bootAttempts() == 2);
+  CHECK(j.noteBootAttempt());
+  CHECK(j.bootAttempts() == 3);
+
+  UpdateJournal after;
+  CHECK(after.load());
+  CHECK(after.bootAttempts() == 3); // survives the reboot it was written for
+  // The fourth boot finds the budget gone and must be answered by a rollback.
+  CHECK(!j.noteBootAttempt());
+
+  // Confirming clears the budget for the image that worked.
+  UpdateJournal k;
+  k.load();
+  CHECK(k.markBootConfirmed());
+  CHECK(k.state() == UpdateState::SUCCEEDED);
+  CHECK(k.bootAttempts() == 0);
+}
+
+TEST(journal_recovers_after_reboot_mid_update) {
+  g_nvs.reset();
+  {
+    UpdateJournal j;
+    j.load();
+    j.transition(UpdateState::STAGED, "1.1.0", "written");
+    j.transition(UpdateState::REBOOTING, "1.1.0", "reboot");
+    j.transition(UpdateState::CONFIRMING, "1.1.0", "self test pending");
+  }
+
+  // Power cut between STAGED and the confirmation: the new firmware comes up
+  // reading CONFIRMING, with one attempt spent.
+  UpdateJournal booted;
+  CHECK(booted.load());
+  CHECK(booted.state() == UpdateState::CONFIRMING);
+  CHECK(booted.noteBootAttempt());
+  CHECK(booted.bootAttempts() == 1);
+}
+
+TEST(duplicate_request_is_refused_while_lease_is_live) {
+  g_nvs.reset();
+  UpdateJournal j;
+  j.load();
+  const uint32_t now = 1764000000u;
+
+  CHECK(j.acquireLease("req-1", "1.1.0", now, 600));
+  CHECK(j.leaseLive(now + 599));
+  // Another operator asks while req-1 is live: refused, not queued.
+  CHECK(!j.acquireLease("req-2", "1.2.0", now + 10, 600));
+  CHECK(std::string(j.releaseId()) == "1.1.0");
+  // The same request repeating is idempotent (a client that lost its response).
+  CHECK(j.acquireLease("req-1", "1.1.0", now + 20, 600));
+  // No clock, no lease: an untimed promise is not one the device may keep.
+  CHECK(!j.acquireLease("req-3", "1.3.0", 0, 600));
+}
+
+TEST(expired_lease_releases_without_installing) {
+  g_nvs.reset();
+  UpdateJournal j;
+  j.load();
+  const uint32_t now = 1764000000u;
+  CHECK(j.acquireLease("req-1", "1.1.0", now, 60));
+  CHECK(!j.leaseLive(now + 61));
+  // Once expired, a new request wins and the old image is not installed.
+  CHECK(j.acquireLease("req-2", "1.2.0", now + 62, 60));
+  CHECK(std::string(j.releaseId()) == "1.2.0");
+  j.releaseLease();
+  CHECK(!j.leaseLive(now + 63));
+  CHECK(std::string(j.requestId()).empty());
 }
 
 // -------------------------------------------------------------------- runner

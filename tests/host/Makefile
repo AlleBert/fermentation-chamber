@@ -33,7 +33,8 @@ SOURCES    := test_main.cpp stubs.cpp \
               $(FW)/src/PIDAutotune.cpp \
               $(FW)/src/ReleaseManifest.cpp \
               $(FW)/src/SafetyManager.cpp \
-              $(FW)/src/TemporalPwm.cpp
+              $(FW)/src/TemporalPwm.cpp \
+              $(FW)/src/UpdateJournal.cpp
 
 BUILD      := build
 BIN        := $(BUILD)/run

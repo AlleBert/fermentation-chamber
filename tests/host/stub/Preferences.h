@@ -44,6 +44,10 @@ public:
   uint8_t putULong64(const char *key, unsigned long long v);
   uint8_t putBool(const char *key, bool v);
   uint8_t putUChar(const char *key, uint8_t v);
+  uint8_t putString(const char *key, const char *v);
+  uint8_t putString(const char *key, const String &v);
+  String getString(const char *key, const char *def = "");
+  String getString(const char *key, const String &def);
 
   float getFloat(const char *key, float def = 0.0f);
   uint32_t getUInt(const char *key, uint32_t def = 0);

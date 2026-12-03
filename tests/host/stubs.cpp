@@ -106,6 +106,32 @@ PUT(bool, putBool)
 GET(bool, getBool, false)
 PUT(int, putInt)
 GET(int, getInt, 0)
+uint8_t Preferences::putString(const char *key, const char *v) {
+  if (!open_)
+    return 0;
+  const std::string s(v ? v : "");
+  g_nvs.kv[ns_ + "|" + key] = s;
+  return (uint8_t)s.size();
+}
+
+uint8_t Preferences::putString(const char *key, const String &v) {
+  return putString(key, v.c_str());
+}
+
+String Preferences::getString(const char *key, const char *def) {
+  if (!open_)
+    return String(def);
+  auto it = g_nvs.kv.find(ns_ + "|" + key);
+  return it == g_nvs.kv.end() ? String(def) : String(it->second.c_str());
+}
+
+String Preferences::getString(const char *key, const String &def) {
+  if (!open_)
+    return def;
+  auto it = g_nvs.kv.find(ns_ + "|" + key);
+  return it == g_nvs.kv.end() ? def : String(it->second.c_str());
+}
+
 PUT(uint8_t, putUChar)
 GET(uint8_t, getUChar, 0)
 

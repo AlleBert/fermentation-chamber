@@ -1,0 +1,84 @@
+// Durable journal of update attempts.
+//
+// A device that reboots in the middle of an update has to answer three questions
+// with no memory except flash: what was I doing, was this image ever proven to
+// boot, and who asked for it. This struct is the answer, and it is the only
+// reason a failed update ends on the previous image instead of on a bricked one.
+//
+// NVS namespace `upd`, one key per field, written only on a state change: this is
+// a record, not telemetry, and flash writes are the expensive part.
+//
+// The lease
+// ---------
+// A remote request carries an id and an expiry. While a lease is live, a second
+// request with a different id is refused. That is what stops an operator clicking
+// "update" at 22:00, the device being offline, and the image installing itself at
+// 04:00 because the command was still queued. An expired lease releases itself on
+// the next poll without installing anything.
+
+#ifndef UPDATE_JOURNAL_H
+#define UPDATE_JOURNAL_H
+
+#include <Arduino.h>
+#include <cstdint>
+
+enum class UpdateState : uint8_t {
+  IDLE = 0,
+  PENDING,
+  DEFERRED,
+  DOWNLOADING,
+  VERIFYING,
+  STAGED,
+  REBOOTING,
+  CONFIRMING,
+  SUCCEEDED,
+  FAILED,
+  CANCELLED,
+  ROLLED_BACK,
+};
+
+class UpdateJournal {
+public:
+  static const size_t kIdLen = 32;
+  static const size_t kReasonLen = 64;
+
+  bool load();
+  bool save();
+
+  UpdateState state() const { return _state; }
+  const char *releaseId() const { return _releaseId; }
+  const char *requestId() const { return _requestId; }
+  const char *reason() const { return _reason; }
+  uint8_t bootAttempts() const { return _bootAttempts; }
+  uint32_t leaseExpiresAt() const { return _leaseExpiresAt; }
+
+  bool transition(UpdateState to, const char *releaseId, const char *reason);
+
+  // A boot that came up in CONFIRMING is one more unproven attempt at this
+  // image. Returns false once the ceiling is reached: the caller must roll back.
+  bool noteBootAttempt();
+  bool markBootConfirmed();
+
+  // False when another request holds a live lease. nowEpoch is wall-clock
+  // seconds (time(nullptr) after NTP; 0 means "clock unknown" and is refused).
+  bool acquireLease(const char *requestId, const char *releaseId,
+                    uint32_t nowEpoch, uint32_t ttlSeconds);
+  void releaseLease();
+  bool leaseLive(uint32_t nowEpoch) const;
+
+  // Clears state back to IDLE without touching the boot-attempt counter of the
+  // image being abandoned.
+  void reset();
+
+private:
+  UpdateState _state = UpdateState::IDLE;
+  char _releaseId[kIdLen] = {0};
+  char _requestId[kIdLen] = {0};
+  char _reason[kReasonLen] = {0};
+  uint8_t _bootAttempts = 0;
+  uint32_t _leaseExpiresAt = 0;
+};
+
+extern const char *updateStateText(UpdateState s);
+
+#endif // UPDATE_JOURNAL_H
