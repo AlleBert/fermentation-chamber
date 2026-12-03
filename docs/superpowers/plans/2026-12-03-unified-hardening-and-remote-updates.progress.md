@@ -25,8 +25,8 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 | 14 | Gli handler non mutano dallo task async | M3 | **done** | 5592285 | host 55/439; race = Tier 3 |
 | 15 | Retry MQTT limitati, WS autenticata, cache header | M3 | **done** | 40c9f6b | host 56/453; gate WS su dati, non handshake |
 | 16 | Setpoint persistiti dietro riarmo esplicito | M4 | **done** | d0208c3 | host 59/532 |
-| 17 | "0 = OFF" uguale su REST e MQTT | M4 | **doing** | | |
-| 18 | Preset/program/FS senza perdite silenziose | M4 | todo | | |
+| 17 | "0 = OFF" uguale su REST e MQTT | M4 | **done** | (vedi git) | host 60/554 |
+| 18 | Preset/program/FS senza perdite silenziose | M4 | **doing** | | |
 | 19 | Release firmate da CI | M5 | todo | | |
 | 20 | Manifest firmato validato senza I/O | M5 | todo | | |
 | 21 | Journal degli tentativi con lease | M5 | todo | | |
