@@ -284,100 +284,47 @@ bool WebServerManager::isAuthorized(AsyncWebServerRequest *request) {
   return tokenMatches(supplied.c_str());
 }
 
-int WebServerManager::authLockoutFind(const char *ip) const {
-  for (uint8_t i = 0; i < kAuthLockoutSize; ++i) {
-    if (authLockout[i].inUse && strcmp(authLockout[i].ip, ip) == 0)
-      return i;
-  }
-  return -1;
-}
-
-void WebServerManager::authLockoutClear(int slot) {
-  if (slot < 0 || slot >= kAuthLockoutSize)
-    return;
-  authLockout[slot].inUse = false;
-  authLockout[slot].ip[0] = '\0';
-  authLockout[slot].consecutiveFails = 0;
-  authLockout[slot].lastFailureMs = 0;
-}
-
-int WebServerManager::authLockoutRecordFailure(const char *ip,
-                                               uint32_t nowMs) {
-  int slot = authLockoutFind(ip);
-  if (slot < 0) {
-    // Reuse a free slot; if the tiny table is full, evict the entry with the
-    // oldest last-failure.
-    slot = -1;
-    uint32_t oldestMs = 0;
-    int oldestSlot = 0;
-    for (uint8_t i = 0; i < kAuthLockoutSize; ++i) {
-      if (!authLockout[i].inUse) {
-        slot = i;
-        break;
-      }
-      if (i == 0 || authLockout[i].lastFailureMs < oldestMs) {
-        oldestMs = authLockout[i].lastFailureMs;
-        oldestSlot = i;
-      }
-    }
-    if (slot < 0)
-      slot = oldestSlot; // table full: evict oldest last-failure
-    authLockout[slot].inUse = true;
-    snprintf(authLockout[slot].ip, sizeof(authLockout[slot].ip), "%s", ip);
-    authLockout[slot].consecutiveFails = 0;
-    authLockout[slot].lastFailureMs = nowMs;
-  }
-  if (authLockout[slot].consecutiveFails < UINT16_MAX)
-    ++authLockout[slot].consecutiveFails;
-  authLockout[slot].lastFailureMs = nowMs;
-  return slot;
-}
-
 bool WebServerManager::requireWriteAuth(AsyncWebServerRequest *request) {
   const uint32_t now = millis();
 
-  // Identify the peer for per-IP lockout. A null client() must never crash
-  // auth; such a request simply can't participate in lockout accounting.
+  // Identify the peer for the per-IP lockout. A null client() cannot be keyed;
+  // such a request still has to pass the token check, and it simply does not
+  // participate in failure accounting.
   String ipKey;
-  bool haveKey = false;
   AsyncClient *client = request->client();
   if (client != nullptr) {
     ipKey = client->remoteIP().toString();
-    haveKey = ipKey.length() > 0;
   }
 
-  int slot = -1;
-  if (haveKey) {
-    slot = authLockoutFind(ipKey.c_str());
-    if (slot >= 0 &&
-        (uint32_t)(now - authLockout[slot].lastFailureMs) >=
-            (uint32_t)AUTH_LOCKOUT_MS) {
-      // Window elapsed: forget this IP's consecutive-failure history.
-      authLockoutClear(slot);
-      slot = -1;
-    }
-    // Brute-force lockout: too many consecutive 401s inside the window ->
-    // refuse with 429 (not 401) so the cause is distinguishable. A locked-out
-    // request does NOT extend the lockout and does not count as another 401.
-    if (slot >= 0 && authLockout[slot].consecutiveFails >= AUTH_MAX_FAILS) {
-      DEBUG_PRINTF("[AUTH] 429 locked out %s %s (ip=%s, fails=%u)\n",
-                   request->methodToString(), request->url().c_str(),
-                   ipKey.c_str(), (unsigned)authLockout[slot].consecutiveFails);
-      request->send(429, "application/json",
-                    "{\"success\":false,\"message\":\"Troppi tentativi; "
-                    "riprova piu' tardi\"}");
-      return false;
-    }
+  if (ipKey.length() > 0 &&
+      authLockout.check(ipKey.c_str(), now) == LockoutVerdict::LOCKED) {
+    // Refuse before reading the token: a locked client gets no oracle on
+    // token validity, and a locked request neither counts nor extends.
+    DEBUG_PRINTF("[AUTH] 429 locked out %s %s (ip=%s)\n",
+                 request->methodToString(), request->url().c_str(),
+                 ipKey.c_str());
+    request->send(429, "application/json",
+                  "{\"success\":false,\"message\":\"Troppi tentativi; "
+                  "riprova piu' tardi\"}");
+    return false;
   }
 
   if (isAuthorized(request)) {
-    if (haveKey && slot >= 0)
-      authLockoutClear(slot); // a successful auth resets this IP's counter
+    if (ipKey.length() > 0)
+      authLockout.reset(ipKey.c_str()); // success forgets this IP
     return true;
   }
 
-  if (haveKey)
-    authLockoutRecordFailure(ipKey.c_str(), now); // count one consecutive 401
+  // Count the failure. If the table is saturated with live counters the
+  // attempt cannot be accounted for, so refuse it as locked rather than let a
+  // rotating set of addresses defeat the brake.
+  if (ipKey.length() > 0 && !authLockout.recordFailure(ipKey.c_str(), now)) {
+    DEBUG_PRINTF("[AUTH] 429 lockout table saturated (%s)\n", ipKey.c_str());
+    request->send(429, "application/json",
+                  "{\"success\":false,\"message\":\"Troppi tentativi; "
+                  "riprova piu' tardi\"}");
+    return false;
+  }
 
   DEBUG_PRINTF("[AUTH] rejected %s %s\n", request->methodToString(),
                request->url().c_str());

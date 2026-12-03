@@ -5,6 +5,7 @@
 #define WEB_SERVER_H
 
 #include "APIHandler.h"
+#include "AuthLockout.h"
 #include "Config.h"
 #include "NetworkManager.h"
 #include <Arduino.h>
@@ -60,21 +61,11 @@ private:
   bool isAuthorized(AsyncWebServerRequest *request);
   bool requireWriteAuth(AsyncWebServerRequest *request);
 
-  // Per-IP brute-force lockout: a tiny fixed-size table counting consecutive
-  // 401s. After AUTH_MAX_FAILS within AUTH_LOCKOUT_MS an IP gets 429; a
-  // successful auth resets its counter; a full table evicts the entry with
-  // the oldest last-failure. See Config.h.
-  struct AuthLockoutEntry {
-    bool inUse;
-    char ip[16]; // dotted-quad IPv4 + NUL
-    uint32_t lastFailureMs;
-    uint16_t consecutiveFails;
-  };
-  static constexpr uint8_t kAuthLockoutSize = 4;
-  AuthLockoutEntry authLockout[kAuthLockoutSize] = {};
-  int authLockoutFind(const char *ip) const;
-  void authLockoutClear(int slot);
-  int authLockoutRecordFailure(const char *ip, uint32_t nowMs);
+  // Per-IP brute-force lockout. The policy lives in AuthLockout.h so the host
+  // suite can prove it; this member is only the state. A saturated table fails
+  // closed (429) rather than evicting a live counter, otherwise a few rotating
+  // addresses would reset each other and the lockout would never fire.
+  AuthLockout authLockout{AUTH_MAX_FAILS, AUTH_LOCKOUT_MS};
 };
 
 #endif // WEB_SERVER_H

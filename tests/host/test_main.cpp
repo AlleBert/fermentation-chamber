@@ -10,6 +10,7 @@
 // Wokwi cannot do this (every simulated minute costs quota) and cannot do the
 // NVS reboot round-trip at all (simulated flash resets per run).
 
+#include "AuthLockout.h"
 #include "AuthToken.h"
 #include "ControlLogic.h"
 #include "HumidityControl.h"
@@ -539,6 +540,67 @@ TEST(token_compare_rejects_prefix_and_length) {
   // a 200-character candidate is rejected with no out-of-bounds read
   const std::string huge(200, 'x');
   CHECK(!tokenMatches(huge.c_str()));
+}
+
+// ------------------------------------------------------- brute-force lockout
+// The old eviction rule ("replace the oldest last-failure") let five rotating
+// source addresses reset each other, so no address ever reached the threshold
+// and the lockout never fired. These tests pin the corrected rule: a live
+// counter is never evicted, a saturated table refuses new failures, and only an
+// expired window frees a slot.
+TEST(lockout_survives_rotating_source_addresses) {
+  AuthLockout lock(3, 60000);
+  const uint32_t now = 1000;
+
+  CHECK(lock.recordFailure("10.0.0.1", now));
+  CHECK(lock.recordFailure("10.0.0.2", now));
+  CHECK(lock.recordFailure("10.0.0.3", now));
+  CHECK(lock.recordFailure("10.0.0.4", now));
+  CHECK(lock.liveEntries() == 4);
+
+  // A fifth address cannot be accounted without discarding a live counter.
+  CHECK(!lock.recordFailure("10.0.0.5", now));
+  CHECK(lock.failures("10.0.0.1") == 1);
+  CHECK(lock.failures("10.0.0.5") == 0);
+
+  // The tracked address still reaches its threshold and locks.
+  lock.recordFailure("10.0.0.1", now);
+  lock.recordFailure("10.0.0.1", now);
+  CHECK(lock.check("10.0.0.1", now) == LockoutVerdict::LOCKED);
+  CHECK(lock.check("10.0.0.2", now) == LockoutVerdict::ALLOW);
+
+  // A successful authentication forgets it.
+  lock.reset("10.0.0.1");
+  CHECK(lock.check("10.0.0.1", now) == LockoutVerdict::ALLOW);
+  CHECK(lock.failures("10.0.0.1") == 0);
+}
+
+TEST(lockout_reuses_only_expired_slots) {
+  AuthLockout lock(10, 1000); // threshold high enough that nothing locks
+  const uint32_t t0 = 5000;
+
+  CHECK(lock.recordFailure("10.0.0.1", t0));
+  CHECK(lock.recordFailure("10.0.0.2", t0));
+  CHECK(lock.recordFailure("10.0.0.3", t0));
+  CHECK(lock.recordFailure("10.0.0.4", t0));
+  CHECK(!lock.recordFailure("10.0.0.5", t0)); // all four still live
+
+  // One window later every slot may be reused; the newest address is tracked.
+  CHECK(lock.recordFailure("10.0.0.5", t0 + 1000));
+  CHECK(lock.failures("10.0.0.5") == 1);
+  CHECK(lock.liveEntries() == 4);
+}
+
+TEST(lockout_window_is_millis_wrap_safe) {
+  AuthLockout lock(2, 1000);
+  const uint32_t beforeWrap = 0xFFFFFF00u;
+
+  lock.recordFailure("10.0.0.7", beforeWrap);
+  lock.recordFailure("10.0.0.7", beforeWrap);
+  CHECK(lock.check("10.0.0.7", beforeWrap) == LockoutVerdict::LOCKED);
+
+  // 2000 ms later crosses the 32-bit boundary; the window must have elapsed.
+  CHECK(lock.check("10.0.0.7", beforeWrap + 2000u) == LockoutVerdict::ALLOW);
 }
 
 // -------------------------------------------------------------------- runner
