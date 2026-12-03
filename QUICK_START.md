@@ -13,12 +13,18 @@ fermentation-chamber/
 
 ## 🚀 Quick Start
 
-### 1. Configura WiFi
-```cpp
-// firmware/include/Config.h
-#define WIFI_SSID "TuoWiFi"
-#define WIFI_PASSWORD "TuaPassword"
+### 1. Configura WiFi e broker
+I valori non vanno nel repository. Riempi `.env` e genera l'header del firmware:
+
+```bash
+cp .env.example .env        # Wi-Fi, broker MQTT, token di scrittura
+cd webapp && npm run secrets
 ```
+
+Senza `.env` compilato le credenziali restano stringhe vuote e il dispositivo
+non tenta alcuna connessione: `pio run --target upload` funziona comunque, ma
+resta offline. Mantieni privati `.env`, `firmware/include/secrets.h` e ogni
+binario compilato con quei valori.
 
 ### 2. Build & Deploy
 ```bash

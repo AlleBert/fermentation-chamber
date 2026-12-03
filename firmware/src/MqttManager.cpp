@@ -71,6 +71,10 @@ void MqttManager::begin() {
 void MqttManager::setupTls() { _wifiClient.setCACert(root_ca); }
 
 void MqttManager::update() {
+  if (MQTT_BROKER_URL[0] == '\0') {
+    return;
+  }
+
   if (!_mqttClient.connected()) {
     long now = millis();
     // CRITICAL FIX: Only attempt MQTT reconnect if WiFi is actually connected

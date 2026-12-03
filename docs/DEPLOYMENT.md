@@ -54,6 +54,10 @@ $EDITOR .env                # WiFi, broker, API token
 cd webapp && npm run secrets
 ```
 
+Keep `.env`, the generated `firmware/include/secrets.h`, **and every binary built
+with them private**: the values are compiled into the image, so a shared `.bin`
+leaks them as surely as a commit does.
+
 `npm run deploy` runs the generator automatically before building. Leaving
 `API_TOKEN` empty makes the generator create one and write it back into `.env`.
 
@@ -483,9 +487,13 @@ pio run --target upload
 
 ### Backup Configuration
 
-Save your customized files:
-- `firmware/include/Config.h`
+Save your customized files (all of them contain credentials — keep them private):
+- `.env` at the repository root (the only place values are typed)
+- `firmware/include/secrets.h` (generated from `.env`; reproducible with `npm run secrets`)
 - `webapp/vite.config.ts` (if modified)
+
+Do **not** back up `firmware/include/Config.h` as a secrets file: it holds pins
+and tuning only.
 
 ---
 

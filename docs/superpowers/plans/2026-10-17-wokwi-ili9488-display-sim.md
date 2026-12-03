@@ -96,8 +96,8 @@ In `firmware/include/Config.h`, sostituire il blocco WiFi:
 // ============================================
 // WiFi Configuration
 // ============================================
-#define WIFI_SSID "DOMOTICA"      // Change this
-#define WIFI_PASSWORD "123456789" // Change this
+#define WIFI_SSID ""      // Change this
+#define WIFI_PASSWORD "" // Change this
 #define WIFI_HOSTNAME "fermentation-chamber"
 #define WIFI_TIMEOUT_MS 15000
 ```
@@ -107,10 +107,10 @@ con:
 // WiFi Configuration
 // ============================================
 #ifndef WIFI_SSID
-#define WIFI_SSID "DOMOTICA" // Change this
+#define WIFI_SSID "" // Change this
 #endif
 #ifndef WIFI_PASSWORD
-#define WIFI_PASSWORD "123456789" // Change this
+#define WIFI_PASSWORD "" // Change this
 #endif
 #ifndef WIFI_HOSTNAME
 #define WIFI_HOSTNAME "fermentation-chamber"
@@ -124,26 +124,26 @@ con:
 
 Sostituire il blocco MQTT:
 ```cpp
-#define MQTT_BROKER_URL "1ff99c1e2dad44d6b696efa58e7cec5f.s1.eu.hivemq.cloud"
+#define MQTT_BROKER_URL ""
 #define MQTT_BROKER_PORT 8883
-#define MQTT_USERNAME "Elena"
-#define MQTT_PASSWORD "Elena290703"
+#define MQTT_USERNAME ""
+#define MQTT_PASSWORD ""
 #define DEVICE_ID "chamber-001"
 #define MQTT_STATUS_INTERVAL 5000 // ms - Synced with SENSOR_READ_INTERVAL
 ```
 con (guardie solo su URL/porta/credenziali):
 ```cpp
 #ifndef MQTT_BROKER_URL
-#define MQTT_BROKER_URL "1ff99c1e2dad44d6b696efa58e7cec5f.s1.eu.hivemq.cloud"
+#define MQTT_BROKER_URL ""
 #endif
 #ifndef MQTT_BROKER_PORT
 #define MQTT_BROKER_PORT 8883
 #endif
 #ifndef MQTT_USERNAME
-#define MQTT_USERNAME "Elena"
+#define MQTT_USERNAME ""
 #endif
 #ifndef MQTT_PASSWORD
-#define MQTT_PASSWORD "Elena290703"
+#define MQTT_PASSWORD ""
 #endif
 #define DEVICE_ID "chamber-001"
 #define MQTT_STATUS_INTERVAL 5000 // ms - Synced with SENSOR_READ_INTERVAL

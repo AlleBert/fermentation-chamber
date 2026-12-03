@@ -11,12 +11,12 @@
 // ============================================
 // Real WiFi/MQTT credentials and the API token live in include/secrets.h,
 // which is git-ignored and generated from .env by tools/gen-secrets.js
-// (cp .env.example .env && npm run secrets). The placeholders below only keep
-// the build working when neither secrets.h nor .env exists.
+// (cp .env.example .env && npm run secrets). Without it every credential below
+// defaults to the empty string and the firmware stays deliberately offline.
 #if __has_include("secrets.h")
 #include "secrets.h"
 #else
-#warning "firmware/include/secrets.h not found - using placeholder credentials (run: npm run secrets)"
+#warning "firmware/include/secrets.h not found - the device will not connect (run: npm run secrets)"
 #endif
 
 // Test overrides (git-ignored, written by tools/run-tests.sh). Included before
@@ -29,11 +29,17 @@
 // ============================================
 // WiFi Configuration
 // ============================================
+// Every default is EMPTY on purpose: an unset credential must be provably
+// inert, not a half-configured attempt. NetworkManager::connect() refuses to
+// start the radio when WIFI_SSID is empty and MqttManager::update() returns
+// early when MQTT_BROKER_URL is empty, so a build that forgot
+// `npm run secrets` boots into a documented offline state instead of
+// retrying a network named REPLACE_ME.
 #ifndef WIFI_SSID
-#define WIFI_SSID "REPLACE_ME"
+#define WIFI_SSID ""
 #endif
 #ifndef WIFI_PASSWORD
-#define WIFI_PASSWORD "REPLACE_ME"
+#define WIFI_PASSWORD ""
 #endif
 #ifndef WIFI_HOSTNAME
 #define WIFI_HOSTNAME "fermentation-chamber"
@@ -54,16 +60,16 @@
 // MQTT Configuration (HiveMQ Cloud)
 // ============================================
 #ifndef MQTT_BROKER_URL
-#define MQTT_BROKER_URL "REPLACE_ME.s1.eu.hivemq.cloud"
+#define MQTT_BROKER_URL ""
 #endif
 #ifndef MQTT_BROKER_PORT
 #define MQTT_BROKER_PORT 8883
 #endif
 #ifndef MQTT_USERNAME
-#define MQTT_USERNAME "REPLACE_ME"
+#define MQTT_USERNAME ""
 #endif
 #ifndef MQTT_PASSWORD
-#define MQTT_PASSWORD "REPLACE_ME"
+#define MQTT_PASSWORD ""
 #endif
 #define DEVICE_ID "chamber-001"
 #define MQTT_STATUS_INTERVAL 5000 // ms - Synced with SENSOR_READ_INTERVAL
