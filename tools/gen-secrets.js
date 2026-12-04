@@ -88,7 +88,9 @@ function writeKeyBack(envPath, key, value) {
 
 const args = parseArgs(process.argv);
 
-if (!fs.existsSync(args.env)) {
+// --ephemeral does not read .env at all, so a clean checkout (CI) must not be
+// required to have one. Every other mode needs the file.
+if (!args.ephemeral && !fs.existsSync(args.env)) {
     console.error(
         `gen-secrets: ${path.relative(ROOT, args.env)} not found.\n` +
         `  cp .env.example .env   then fill in the values.`
