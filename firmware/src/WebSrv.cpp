@@ -2,7 +2,7 @@
 #include "AuthToken.h"
 #include <LittleFS.h>
 
-WebServerManager::WebServerManager(NetworkManager *network, APIHandler *api)
+WebServerManager::WebServerManager(NetworkLink *network, APIHandler *api)
     : network(network), api(api), server(WEB_SERVER_PORT), ws("/ws"),
       lastWSBroadcast(0) {}
 

@@ -4,7 +4,7 @@
 #include "ApiQueue.h"
 #include "ControlLogic.h"
 #include "HardwareManager.h"
-#include "NetworkManager.h"
+#include "NetworkLink.h"
 #include "SafetyManager.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -15,7 +15,7 @@ public:
   APIHandler(HardwareManager *hw, ControlLogic *ctrl, SafetyManager *safety);
 
   // Status API
-  String getStatusJson(NetworkManager *network);
+  String getStatusJson(NetworkLink *network);
 
   // Boot-time filesystem outcome, surfaced rather than left in the serial log.
   void setFsStatus(bool mounted, bool formatted) {

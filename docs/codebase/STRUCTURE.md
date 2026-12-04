@@ -56,7 +56,7 @@ Evidence: `ls` of the repo root; scan "DIRECTORY TREE" in `/tmp/opencode/codebas
 | `firmware/src/WebSrv.cpp` | HTTP server, WS broadcast | 324 |
 | `firmware/src/SafetyManager.cpp` | limits, runtimes, watchdog, emergency | 179 |
 | `firmware/src/HardwareManager.cpp` | I2C sensor + actuator pins | 233 |
-| `firmware/src/NetworkManager.cpp` | WiFi (no LAN firmware-update service) | 80 |
+| `firmware/src/NetworkLink.cpp` | WiFi (no LAN firmware-update service) | 80 |
 | `firmware/include/Config.h` | pins, tuning, credentials (source of truth) | 156 |
 | `webapp/src/App.tsx` | routing, WS/REST wiring, MQTT gate | — |
 | `webapp/src/context/MqttContext.tsx` | MQTT topics + connection state | — |

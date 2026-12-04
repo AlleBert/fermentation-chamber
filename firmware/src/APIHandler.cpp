@@ -13,7 +13,7 @@ APIHandler::APIHandler(HardwareManager *hw, ControlLogic *ctrl,
                        SafetyManager *safety)
     : hardware(hw), control(ctrl), safety(safety) {}
 
-String APIHandler::getStatusJson(NetworkManager *network) {
+String APIHandler::getStatusJson(NetworkLink *network) {
   DynamicJsonDocument doc(2048); // Increased size and moved to heap
 
   // Use the last successful reading cached by the loop. Calling readSensor

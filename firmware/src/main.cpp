@@ -8,7 +8,7 @@
 #include "DisplayManager.h"
 #include "HardwareManager.h"
 #include "MqttManager.h"
-#include "NetworkManager.h"
+#include "NetworkLink.h"
 #include "DeviceIdentity.h"
 #include "FirmwareUpdateManager.h"
 #include "FirmwareUpdateTransport.h"
@@ -32,7 +32,7 @@
 HardwareManager hardware;
 ControlLogic control;
 SafetyManager safety;
-NetworkManager network;
+NetworkLink network;
 APIHandler api(&hardware, &control, &safety);
 WebServerManager webServer(&network, &api);
 MqttManager mqtt(&control, &hardware, &api, &safety);

@@ -7,7 +7,7 @@
 #include "APIHandler.h"
 #include "AuthLockout.h"
 #include "Config.h"
-#include "NetworkManager.h"
+#include "NetworkLink.h"
 #include <Arduino.h>
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
@@ -18,7 +18,7 @@
 
 class WebServerManager {
 public:
-  WebServerManager(NetworkManager *network, APIHandler *api);
+  WebServerManager(NetworkLink *network, APIHandler *api);
 
   // Initialization
   bool begin();
@@ -29,7 +29,7 @@ public:
 
 private:
   // Component references
-  NetworkManager *network;
+  NetworkLink *network;
   APIHandler *api;
 
   // Web server and WebSocket

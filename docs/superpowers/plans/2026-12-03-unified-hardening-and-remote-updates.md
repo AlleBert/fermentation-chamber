@@ -26,7 +26,7 @@
 
 The codebase has three update paths today and none of them is a designed mechanism:
 
-1. `ArduinoOTA` on UDP 8266, started with no password (`firmware/src/NetworkManager.cpp`) — unauthenticated reflashing from anywhere on the LAN, bypassing every token check.
+1. `ArduinoOTA` on UDP 8266, started with no password (`firmware/src/NetworkLink.cpp`) — unauthenticated reflashing from anywhere on the LAN, bypassing every token check.
 2. `POST /api/ota`, a multipart upload pushed from the browser — reports `{"success":true}` and reboots even when zero bytes were written, leaves `Update` stuck in "already running" after an interrupted upload, and checks the token only on the first chunk.
 3. The `Settings.tsx` upload control, which in cloud mode POSTs to the Vercel origin and gets a 404 that the UI swallows.
 
@@ -63,7 +63,7 @@ New production files:
 - `.github/workflows/firmware-release.yml`, `.gitleaks.toml`, `tools/sign-release.js`, `webapp/src/lib/ranges.ts`.
 - `docs/superpowers/specs/` is not used; this plan and the update spec live together in `docs/superpowers/plans/`.
 
-Modified production files: `Config.h`, `ControlLogic.{h,cpp}`, `HumidityControl.{h,cpp}`, `PIDAutotune.cpp`, `SafetyManager.{h,cpp}`, `WebSrv.cpp`, `APIHandler.{h,cpp}`, `MqttManager.{h,cpp}`, `NetworkManager.{h,cpp}`, `DisplayManager.cpp`, `main.cpp`, `platformio.ini`, `shared/api-contract.json`, `shared/types.ts`, `webapp/src/**` as named per task.
+Modified production files: `Config.h`, `ControlLogic.{h,cpp}`, `HumidityControl.{h,cpp}`, `PIDAutotune.cpp`, `SafetyManager.{h,cpp}`, `WebSrv.cpp`, `APIHandler.{h,cpp}`, `MqttManager.{h,cpp}`, `NetworkLink.{h,cpp}`, `DisplayManager.cpp`, `main.cpp`, `platformio.ini`, `shared/api-contract.json`, `shared/types.ts`, `webapp/src/**` as named per task.
 
 Test files: `tests/host/test_main.cpp` grows a per-area split (`test_control.cpp`, `test_safety.cpp`, `test_persistence.cpp`, `test_update.cpp`) driven by one `main()`; `tests/wokwi/*.yaml` grows as named per task.
 
@@ -74,17 +74,17 @@ Test files: `tests/host/test_main.cpp` grows a per-area split (`test_control.cpp
 ### Task 1: Delete the unauthenticated OTA paths
 
 **Files:**
-- Modify: `firmware/src/NetworkManager.cpp` (remove `setupOTA()` body and its call in `begin()`), `firmware/include/NetworkManager.h`, `firmware/src/main.cpp:148` (`network.handleOTA()`), `firmware/src/WebSrv.cpp:258-299` (delete the `/api/ota` handler), `firmware/include/WebSrv.h`
+- Modify: `firmware/src/NetworkLink.cpp` (remove `setupOTA()` body and its call in `begin()`), `firmware/include/NetworkLink.h`, `firmware/src/main.cpp:148` (`network.handleOTA()`), `firmware/src/WebSrv.cpp:258-299` (delete the `/api/ota` handler), `firmware/include/WebSrv.h`
 - Modify: `shared/api-contract.json`, `shared/types.ts`, `docs/API.md`, `docs/DEPLOYMENT.md`, `webapp/src/components/Settings.tsx`, `webapp/src/api/client.ts`
 - Test: `tools/check-contract.js` (path-level), `tests/wokwi/T01_boot_idle.yaml`
 
 **Interfaces:**
 - Consumes: nothing new.
-- Produces: `NetworkManager` has no OTA surface. `bool NetworkManager::begin()` and `void NetworkManager::update()` keep their signatures. No `/api/ota` route exists.
+- Produces: `NetworkLink` has no OTA surface. `bool NetworkLink::begin()` and `void NetworkLink::update()` keep their signatures. No `/api/ota` route exists.
 
 - [ ] **Step 1: Assert the endpoint is gone before removing it** — add to `tests/wokwi/T01_boot_idle.yaml` a final `wait-serial` on a new boot line `Update path: usb-only (no LAN ota)` and add `OTA`/`ArduinoOTA` to the runner's `forbid` list for T01.
 - [ ] **Step 2: Run `bash tools/run-tests.sh T01`** — Expected: FAIL (line absent).
-- [ ] **Step 3: Remove `ArduinoOTA`** — delete the `#include <ArduinoOTA.h>`, `setupOTA()`, `handleOTA()` and the `loop()` call. Print the new boot line once in `NetworkManager::begin()`.
+- [ ] **Step 3: Remove `ArduinoOTA`** — delete the `#include <ArduinoOTA.h>`, `setupOTA()`, `handleOTA()` and the `loop()` call. Print the new boot line once in `NetworkLink::begin()`.
 - [ ] **Step 4: Remove `/api/ota`** — delete the route registration and handler; delete `uploadFirmware` from `client.ts`; delete the upload UI block and its section text in `Settings.tsx`; delete the `/api/ota` entry and any OTA wording from `api-contract.json` and `docs/API.md`; state plainly in `docs/DEPLOYMENT.md` that between Task 1 and Task 16 the only way to change firmware is USB.
 - [ ] **Step 5: Verify** — `grep -rn "ArduinoOTA\|api/ota" firmware/ webapp/ shared/ docs/` returns only historical mentions inside `docs/superpowers/plans/`; `pio run -e esp32dev` and `pio run -e wokwi` SUCCESS; `node tools/check-contract.js` green; `bash tools/run-tests.sh T01` PASS.
 - [ ] **Step 6: Commit** — `fix(firmware)!: remove unauthenticated OTA transports`
@@ -348,12 +348,12 @@ Runs after Task 11: the host tests prove the arithmetic, this proves the loop cl
 ### Task 15: Bound the network stalls and authenticate the socket
 
 **Files:**
-- Modify: `firmware/src/MqttManager.cpp:74-84, 129-167`, `firmware/src/NetworkManager.cpp:37-66`, `firmware/src/WebSrv.cpp:140-174, 330-339`, `firmware/include/WebSrv.h`, `firmware/include/Config.h`
+- Modify: `firmware/src/MqttManager.cpp:74-84, 129-167`, `firmware/src/NetworkLink.cpp:37-66`, `firmware/src/WebSrv.cpp:140-174, 330-339`, `firmware/include/WebSrv.h`, `firmware/include/Config.h`
 - Test: `tests/wokwi/T07_ws_requires_token.yaml`, `tests/wokwi/T08_wifi_recovery_services.yaml`
 
 - [ ] **Step 1: Write the failing scenarios** — `T07`: a WebSocket client that connects without the token receives no `update` frame (assert by the absence of the broadcast log line the current code emits). `T08`: not simulable headlessly; instead assert in `docs/TESTING.md` Tier 2 the checklist item "after the AP comes back up, `fermentation-chamber.local` resolves and `getApiTime()` is not 1970".
 - [ ] **Step 2: Confirm `T07` fails** — today `/ws` streams to anyone on the LAN.
-- [ ] **Step 3: Implement** — `_mqttClient.setSocketTimeout(2)`; reconnect backoff `10 → 20 → 40 … 300 s` with ±20 % jitter, reset on success; subscribe at QoS 1 with a non-clean session and publish an ack on `chamber/<id>/set/ack` carrying the command's `msgId`. Factor mDNS/NTP init into `NetworkManager::onConnected()` called on the disconnected→connected edge in `update()`. Add a `server.addMiddleware` that rejects `RCT_WS` upgrades lacking the token and enforce `WS_MAX_CLIENTS`.
+- [ ] **Step 3: Implement** — `_mqttClient.setSocketTimeout(2)`; reconnect backoff `10 → 20 → 40 … 300 s` with ±20 % jitter, reset on success; subscribe at QoS 1 with a non-clean session and publish an ack on `chamber/<id>/set/ack` carrying the command's `msgId`. Factor mDNS/NTP init into `NetworkLink::onConnected()` called on the disconnected→connected edge in `update()`. Add a `server.addMiddleware` that rejects `RCT_WS` upgrades lacking the token and enforce `WS_MAX_CLIENTS`.
 - [ ] **Step 4: Headers and truthfulness** — gate the `.gz` path on `Accept-Encoding: gzip`; send `Cache-Control: no-cache` for `index.html` and `boot.js`, long max-age only for content-hashed assets; report `active:false` in the status payload once a program expires (the loop already calls `update()` every second).
 - [ ] **Step 5: `bash tools/run-tests.sh T07 && pio run -e esp32dev && pio run -e wokwi`** — Expected: PASS.
 - [ ] **Step 6: Commit** — `fix(firmware): bounded mqtt retries, authenticated websocket, correct cache headers`

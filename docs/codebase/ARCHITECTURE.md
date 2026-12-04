@@ -26,7 +26,7 @@ Evidence: `firmware/src/main.cpp:20-28`, `firmware/src/WebSrv.cpp`, `firmware/sr
 | Hardware I/O | `HardwareManager.cpp` | I2C sensor read (rate-limited), actuator pin state | `Config.h` pins |
 | Control | `ControlLogic.cpp`, `HumidityControl.cpp`, `PIDAutotune.cpp` | PID / ON-OFF, mode auto/manual, autotune | Hardware, Safety |
 | Safety | `SafetyManager.cpp` | temp limits, heater/humidifier runtime, watchdog, emergency latch | `Config.h` limits |
-| Network | `NetworkManager.cpp` | WiFi connection | Config |
+| Network | `NetworkLink.cpp` | WiFi connection | Config |
 | Web | `WebSrv.cpp` | HTTP routes, WS broadcast | APIHandler |
 | API | `APIHandler.cpp` | REST handlers + JSON serialization | Hardware, Control, Safety |
 | Remote | `MqttManager.cpp` | publish status/logs, subscribe commands | APIHandler, Control |

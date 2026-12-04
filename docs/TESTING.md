@@ -120,7 +120,7 @@ Con il firmware corrente (Task 15) verificare sul banco:
 
 1. Spegnere l'AP, attendere 60 s, riaccenderlo.
 2. `ping fermentation-chamber.local` deve risolvere di nuovo (mDNS riparte
-   sull'edge disconnected→connected, `NetworkManager::onConnected`).
+   sull'edge disconnected→connected, `NetworkLink::onConnected`).
 3. `curl -s http://<ip>/api/status | jq .uptime` e poi, dal browser,
    `getApiTime()` non deve dare 1970: l'NTP viene riavviato sullo stesso edge.
 4. Il MQTT deve riconnettersi con backoff 10→20→40…300 s (osservabile dal

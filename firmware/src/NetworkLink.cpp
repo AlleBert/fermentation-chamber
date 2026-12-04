@@ -1,9 +1,9 @@
-#include "NetworkManager.h"
+#include "NetworkLink.h"
 #include <ESPmDNS.h>
 
-NetworkManager::NetworkManager() : lastReconnectAttempt(0) {}
+NetworkLink::NetworkLink() : lastReconnectAttempt(0) {}
 
-bool NetworkManager::begin() {
+bool NetworkLink::begin() {
   DEBUG_PRINTLN("Initializing Network Manager...");
   // Deliberately no network update listener: until a signed update path
   // exists, firmware can only be flashed over USB.
@@ -11,7 +11,7 @@ bool NetworkManager::begin() {
   return connect();
 }
 
-bool NetworkManager::connect() {
+bool NetworkLink::connect() {
   if (WIFI_SSID[0] == '\0') {
     DEBUG_PRINTLN("WiFi is not configured.");
     return false;
@@ -46,7 +46,7 @@ bool NetworkManager::connect() {
   return true;
 }
 
-void NetworkManager::onConnected() {
+void NetworkLink::onConnected() {
   // NTP and mDNS were started once, inside the initial connect. After the AP
   // comes back up the interface has a new (or re-asserted) address and the
   // responder is gone, so fermentation-chamber.local stops resolving and the
@@ -66,7 +66,7 @@ void NetworkManager::onConnected() {
   }
 }
 
-void NetworkManager::update() {
+void NetworkLink::update() {
   const bool up = (WiFi.status() == WL_CONNECTED);
 
   // Edge-triggered service (re)start.
@@ -85,13 +85,13 @@ void NetworkManager::update() {
   }
 }
 
-bool NetworkManager::isConnected() { return WiFi.status() == WL_CONNECTED; }
+bool NetworkLink::isConnected() { return WiFi.status() == WL_CONNECTED; }
 
-int NetworkManager::getRSSI() {
+int NetworkLink::getRSSI() {
   return WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
 }
 
-String NetworkManager::getIPAddress() {
+String NetworkLink::getIPAddress() {
   if (isConnected()) {
     return WiFi.localIP().toString();
   }

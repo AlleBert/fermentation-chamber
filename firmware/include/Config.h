@@ -30,7 +30,7 @@
 // WiFi Configuration
 // ============================================
 // Every default is EMPTY on purpose: an unset credential must be provably
-// inert, not a half-configured attempt. NetworkManager::connect() refuses to
+// inert, not a half-configured attempt. NetworkLink::connect() refuses to
 // start the radio when WIFI_SSID is empty and MqttManager::update() returns
 // early when MQTT_BROKER_URL is empty, so a build that forgot
 // `npm run secrets` boots into a documented offline state instead of

@@ -73,7 +73,7 @@
 ### 7) Evidence
 
 - scan: "CODE METRICS", "CI/CD PIPELINES", "SECURITY & COMPLIANCE", "HIGH-CHURN FILES", "PERFORMANCE & TESTING" (`/tmp/opencode/codebase-scan.txt`)
-- `firmware/include/Config.h`, `firmware/src/SafetyManager.cpp`, `firmware/src/WebSrv.cpp`, `firmware/src/main.cpp`, `firmware/src/NetworkManager.cpp`
+- `firmware/include/Config.h`, `firmware/src/SafetyManager.cpp`, `firmware/src/WebSrv.cpp`, `firmware/src/main.cpp`, `firmware/src/NetworkLink.cpp`
 - `webapp/src/App.tsx`, `webapp/src/components/Dashboard.tsx`, `webapp/src/components/ConnectionSettings.tsx`, `webapp/src/context/MqttContext.tsx`, `webapp/src/api/websocket.ts`
 - `shared/api-contract.json`, `shared/types.ts`
 - `git log`, `AGENTS.md`
