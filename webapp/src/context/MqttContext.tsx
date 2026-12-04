@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useRef, ReactNode } from 'react';
 import mqtt, { MqttClient } from 'mqtt';
 import { logger } from '../utils/logger';
-import { SystemStatus, UpdateStatus } from '../../../shared/types';
+import { RearmAck, SystemStatus, UpdateStatus } from '../../../shared/types';
 
 // Use SystemStatus directly instead of redefining TelemetryData
 // but alias it for compatibility if needed, or just replace usages.
@@ -20,6 +20,8 @@ interface MqttContextType {
     disconnect: () => void;
     publish: (topic: string, message: string) => boolean;
     updateStatus: UpdateStatus | null;
+    rearmAck: RearmAck | null;
+    requestRearm: (requestId: string) => boolean;
     clearLogs: () => void;
     isConfigured: boolean;
 }
@@ -32,6 +34,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const [deviceAvailability, setDeviceAvailability] = useState<'online' | 'offline' | 'unknown'>('unknown');
     const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
     const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+    const [rearmAck, setRearmAck] = useState<RearmAck | null>(null);
     const [pidParams, setPidParams] = useState<any | null>(null);
     const [presets, setPresets] = useState<any[]>([]);
     const [isConfigured, setIsConfigured] = useState(false);
@@ -114,7 +117,8 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 'chamber/+/availability',
                 'chamber/+/preset/list',
                 'chamber/+/pid/status',
-                'chamber/+/update/status'
+                'chamber/+/update/status',
+                'chamber/+/rearm/ack'
             ]);
         });
 
@@ -147,6 +151,14 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     }
                 } catch (e) {
                     logger.mqtt.error('Failed to parse PID status', e);
+                }
+            } else if (topic.endsWith('/rearm/ack')) {
+                try {
+                    const ack = JSON.parse(payloadStr);
+                    logger.state('MQTT', `Rearm ack: applied=${ack.applied} pending=${ack.pending_rearm} ${ack.reason ?? ''}`);
+                    setRearmAck(ack);
+                } catch (e) {
+                    logger.mqtt.error('Failed to parse rearm ack', e);
                 }
             } else if (topic.endsWith('/update/status')) {
                 // Must be tested before the plain /status branch: the same
@@ -219,6 +231,15 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         }
     };
 
+    // Remote re-arm. The device only accepts {"confirm":true}: nothing here can
+    // accidentally close the heater, and the broker credential is what
+    // authorises it (no inbound port on the device is involved).
+    const requestRearm = (requestId: string): boolean =>
+        publish(
+            `chamber/${telemetry?.device_id ?? ''}/rearm/request`,
+            JSON.stringify({ confirm: true, requestId }),
+        );
+
     const publish = (topic: string, message: string) => {
         if (client && client.connected) {
             let finalMessage = message;
@@ -266,7 +287,7 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         <MqttContext.Provider value={{
             client, connectionStatus, deviceAvailability, telemetry, pidParams,
             presets, logs, connect, disconnect, publish, clearLogs, isConfigured,
-            updateStatus
+            updateStatus, rearmAck, requestRearm
         }}>
             {children}
         </MqttContext.Provider>

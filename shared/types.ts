@@ -18,6 +18,13 @@ export interface UpdateStatus {
     installed_version?: string;
 }
 
+export interface RearmAck {
+    requestId?: string;
+    applied: boolean;
+    reason?: string;
+    pending_rearm?: boolean;
+}
+
 export interface SystemStatus {
     temperature: number;
     humidity: number;

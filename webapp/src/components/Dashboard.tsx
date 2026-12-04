@@ -34,7 +34,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     const [humEnabled, setHumEnabled] = useState((status?.setpoints.humidity ?? 0) > 0);
 
     const [loading, setLoading] = useState(false);
-    const { publish, disconnect, telemetry } = useMqtt();
+    const { publish, disconnect, telemetry, requestRearm, rearmAck} = useMqtt();
     const deviceId = telemetry?.device_id || 'chamber-001';
 
     // Track if we've just interacted to ignore external sync briefly
@@ -238,13 +238,27 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                     <button
                         className="btn btn-sm btn-primary"
                         onClick={() => {
-                            void apiClient
-                                .rearm()
-                                .then(() => setTimeout(onUpdate, 400));
+                            // From the Vercel page the device's HTTP port is
+                            // unreachable by design, so the re-arm goes through
+                            // the broker instead. Same deliberate action, same
+                            // effect: nothing moves until a human confirms.
+                            if (isDeviceHosted) {
+                                void apiClient.rearm().then(() => setTimeout(onUpdate, 400));
+                            } else {
+                                requestRearm(`web-${Date.now()}`);
+                                setTimeout(onUpdate, 1200);
+                            }
                         }}
                     >
                         Riattiva
                     </button>
+                    {!isDeviceHosted && rearmAck && (
+                        <span style={{ fontSize: 12, opacity: 0.75 }}>
+                            {rearmAck.applied
+                                ? 'riarmo applicato dal dispositivo'
+                                : `riarmo non applicato: ${rearmAck.reason ?? 'motivo sconosciuto'}`}
+                        </span>
+                    )}
                 </div>
             )}
             {/* Header */}

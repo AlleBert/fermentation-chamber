@@ -72,7 +72,10 @@ SSID, or association fails for `SETUP_AP_AFTER_MS`, the device opens
 `CHAMBER-SETUP-<last4>` (passphrase = `API_TOKEN`) and serves `GET /setup`;
 `POST /api/config` writes the block (never `GET` a password back — the read view
 reports booleans). Re-arm after a reboot: 3 s on the panel, `Riattiva` in the
-device UI, or `{"confirm":true}` on `chamber/<id>/rearm/request`.
+device UI, or `{"confirm":true}` on `chamber/<id>/rearm/request`. From the
+Vercel page the button in `Dashboard.tsx` uses the MQTT path (the device's HTTP
+port is unreachable there by design) and reports the ack from
+`chamber/<id>/rearm/ack`.
 
 Signing key: `node tools/init-signing.js` (idempotent; never regenerates the pair).
 `check-contract.js` fails if `keys/release.pub.pem` and
