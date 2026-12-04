@@ -651,16 +651,19 @@ readable forever, in the branch, in review comments and in every clone that
 fetched it, so "merge now, rotate later" guarantees they stay live in public.
 The rotation order is:
 
-1. **HiveMQ Cloud**: create a new credential (ideally one per client, see the
-   ACL note below) in the HiveMQ console. This is the step that actually
-   rotates the secret — it happens in the console, not in this repository.
+1. **EMQX Cloud** (the broker since 2026-12-04; the project was retired from
+   HiveMQ Cloud, whose leaked credentials died with it): create a new user in
+   the deployment console under Access Control → Authentication → Built-in
+   database. Ideally one per client, see the ACL note below. This is the step
+   that actually rotates the secret — it happens in the console, not in this
+   repository.
 2. Put the new values in `.env` (keep the hostname unchanged unless the cluster
    changed), then `cd webapp && npm run secrets`.
 3. **WiFi**: change the passphrase on the access point and update `.env`.
 4. Reflash (`pio run -e esp32dev -t upload`), then verify with
    `pio device monitor` that the device connects and prints
    `API token protection enabled`.
-5. Delete the old HiveMQ credential once the device is confirmed connected.
+5. Delete the old EMQX user once the device is confirmed connected.
 6. Never paste the new values into an issue, a commit message, or a chat.
 
 ### The API token
@@ -695,7 +698,7 @@ to be on the home network.
 | UI served by | Transport | Requirement |
 |---|---|---|
 | the device itself (`http://<device-ip>/`) | REST + WebSocket, same origin | `API_TOKEN` for commands |
-| anywhere else (Vercel, HTTPS) | MQTT over WSS (`:8884/mqtt`) | broker credentials |
+| anywhere else (Vercel, HTTPS) | MQTT over WSS (`:8084/mqtt`, EMQX Cloud secure listener) | broker credentials |
 
 The choice is made from the page origin, not from whether MQTT is configured,
 so the dashboard is never hidden behind a login when the UI is served locally.
@@ -703,8 +706,9 @@ so the dashboard is never hidden behind a login when the UI is served locally.
 ### Broker ACL for the browser credentials
 
 The browser credentials are visible to anyone who can load the page (they are
-entered in the UI and kept in `localStorage`). Create a dedicated HiveMQ
-credential whose permissions are limited to this device's topics:
+entered in the UI and kept in `localStorage`). Create a dedicated EMQX
+built-in-database user whose permissions (Access Control → Authorization) are
+limited to this device's topics:
 
 - publish: `chamber/chamber-001/set`, `chamber/chamber-001/preset/set`,
   `chamber/chamber-001/pid/set`, `chamber/chamber-001/pid/humidity/set`,

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useRef, ReactNod
 import mqtt, { MqttClient } from 'mqtt';
 import { logger } from '../utils/logger';
 import { RearmAck, SystemStatus, UpdateStatus } from '../../../shared/types';
+import { BROKER_HOST } from '../api/mqttEndpoint';
 
 // Use SystemStatus directly instead of redefining TelemetryData
 // but alias it for compatibility if needed, or just replace usages.
@@ -54,7 +55,15 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const savedConfig = localStorage.getItem('mqtt_config');
         if (savedConfig) {
             const config = JSON.parse(savedConfig);
-            connect(config.brokerUrl, config.options);
+            // A saved config for any host other than the current broker points
+            // at a retired endpoint (this is exactly the HiveMQ->EMQX case):
+            // restoring it would silently reconnect to a dead server on every
+            // page load and the dashboard would look connected-but-empty.
+            if (config.brokerUrl === BROKER_HOST) {
+                connect(config.brokerUrl, config.options);
+            } else {
+                localStorage.removeItem('mqtt_config');
+            }
         }
     }, []);
 
@@ -90,16 +99,18 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const connect = (brokerUrl: string, options: any) => {
         setConnectionStatus('Connecting');
 
-        // Ensure wss protocol for browser
-        // Helper to clean and format HiveMQ Cloud URL
+        // Ensure wss protocol for browser. The old broker (HiveMQ Cloud) put
+        // secure WebSockets on 8884; EMQX Cloud uses the standard 8084 with
+        // path /mqtt. Hardcoding the transport here is deliberate: the browser
+        // can only speak WSS, so whatever host is passed, the URL is ours to
+        // build.
         let hostname = brokerUrl.trim();
         // Remove protocols
         hostname = hostname.replace(/^wss?:\/\//, '').replace(/^tls:\/\//, '').replace(/\/$/, '');
-        // Remove port if present to avoid duplication (we force 8884)
+        // Remove port if present to avoid duplication (we force 8084)
         hostname = hostname.replace(/:\d+$/, '');
 
-        // Force WSS on port 8884 with /mqtt path (standard for HiveMQ Cloud WebSockets)
-        const url = `wss://${hostname}:8884/mqtt`;
+        const url = `wss://${hostname}:8084/mqtt`;
 
         const newClient = mqtt.connect(url, options);
 

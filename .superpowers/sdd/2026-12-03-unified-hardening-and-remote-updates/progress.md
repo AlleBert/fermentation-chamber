@@ -466,3 +466,15 @@ Follow-up (2026-12-04, pre-flash): the GitHub update path was broken three ways 
   Also established: the repo is PRIVATE, and device downloads carry no credential -> the repo
   must go public (after HiveMQ rotation) or remote updates can never work. No remote reboot
   endpoint exists: a power cycle is required after POST /api/config for broker credentials.
+
+Follow-up (2026-12-04): broker migration HiveMQ Cloud -> EMQX Cloud serverless
+  (o18a6127.aka.eu-central-1.emqxsl.com), driven by the user's infrastructure change, before
+  any board was flashed with the new code. Chain verified live: leaf <- Encryption Everywhere
+  DV G2 <- DigiCert Global Root G2, so the CA bundle grew DigiCert G2 (today's anchor) plus
+  G4 and both G5 roots (rollover insurance; free in a bundle). The webapp hardcoded HiveMQ's
+  8884 WSS port in two places and auto-restored it from localStorage - a browser left pointed
+  at a dead broker silently. Now: webapp/src/api/mqttEndpoint.ts is the single host constant,
+  MqttContext builds wss://host:8084/mqtt (EMQX standard secure listener), and a saved config
+  for any other host is dropped instead of restored. DEPLOYMENT.md rotation order, transport
+  table and ACL section rewritten for EMQX. HiveMQ itself is abandoned, which retires the
+  leaked Elena credential without a rotation step. 92/747, esp32dev 82,2%, wokwi OK, gitleaks 0.
