@@ -107,6 +107,32 @@ function writeKeyBack(envPath, key, value) {
 
 const args = parseArgs(process.argv);
 
+/** The anti-poison rules for a generated header, as a function so --self-test
+ * can pin them. Backslashes are never legitimate here. Pasting is what poisons:
+ * a comment introduced by whitespace, or a value opening with `//`. A `#` or `/`
+ * mid-value is NOT poison -- WPA2-PSK and SSIDs allow printable ASCII, and the
+ * first version of this rule rejected a real router key for containing `#`,
+ * which teaches people to stop trusting the checker. */
+function headerPoison(src) {
+    const bad = [];
+    for (const key of ['WIFI_SSID', 'WIFI_PASSWORD', 'MQTT_BROKER_URL', 'MQTT_USERNAME', 'MQTT_PASSWORD', 'API_TOKEN']) {
+        const m = src.match(new RegExp(`#define\\s+${key}\\s+"([^"]*)"`, 'm'));
+        if (!m) { bad.push(`${key}: nessuna definizione trovata`); continue; }
+        const raw = m[1];
+        if (raw.includes('\\'))
+            bad.push(`${key}: macro avvelenata (backslash) -> ${JSON.stringify(raw.slice(0, 40))}`);
+        if (/\s\/\/|\s#|^\/\//.test(raw))
+            bad.push(`${key}: commento incollato sopravvissuto -> ${JSON.stringify(raw.slice(0, 40))}`);
+        if (raw.startsWith('"') || raw.endsWith('"'))
+            bad.push(`${key}: virgolette annidate -> ${JSON.stringify(raw.slice(0, 40))}`);
+    }
+    const port = src.match(/#define\s+MQTT_BROKER_PORT\s+(\S+)/);
+    if (!port || !/^\d+$/.test(port[1])) bad.push('MQTT_BROKER_PORT non numerico');
+    const url = src.match(/#define\s+MQTT_BROKER_URL\s+"([^"]*)"/);
+    if (url && url[1] && /:\/\/|\/|:/.test(url[1])) bad.push('MQTT_BROKER_URL contiene scheme/path/porta');
+    return bad;
+}
+
 if (args.verify) {
     // Reads the header a device was actually built from and proves it is not
     // poisoned. The field incident came from a header containing
@@ -117,20 +143,7 @@ if (args.verify) {
         process.exit(1);
     }
     const src = fs.readFileSync(args.out, 'utf8');
-    const bad = [];
-    for (const key of ['WIFI_SSID', 'WIFI_PASSWORD', 'MQTT_BROKER_URL', 'MQTT_USERNAME', 'MQTT_PASSWORD', 'API_TOKEN']) {
-        const m = src.match(new RegExp(`#define\\s+${key}\\s+"([^"]*)"`, 'm'));
-        if (!m) { bad.push(`${key}: nessuna definizione trovata`); continue; }
-        const raw = m[1];
-        if (raw.includes('\\') || raw.includes('//') || raw.includes('#'))
-            bad.push(`${key}: macro avvelenata -> ${JSON.stringify(raw.slice(0, 40))}`);
-        if (raw.startsWith('"') || raw.endsWith('"'))
-            bad.push(`${key}: virgolette annidate -> ${JSON.stringify(raw.slice(0, 40))}`);
-    }
-    const port = src.match(/#define\s+MQTT_BROKER_PORT\s+(\S+)/);
-    if (!port || !/^\d+$/.test(port[1])) bad.push('MQTT_BROKER_PORT non numerico');
-    const url = src.match(/#define\s+MQTT_BROKER_URL\s+"([^"]*)"/);
-    if (url && url[1] && /:\/\/|\/|:/.test(url[1])) bad.push('MQTT_BROKER_URL contiene scheme/path/porta');
+    const bad = headerPoison(src);
     if (bad.length) {
         console.error('gen-secrets: header NON verificato:');
         for (const b of bad) console.error(`  - ${b}`);
@@ -167,6 +180,19 @@ if (args.selfTest) {
         bad++;
     }
     if (cString('X', 'a\"b', []) !== '""') { console.error('FAIL: quote inside value must be rejected'); bad++; }
+    // '#' and '/' mid-value are legitimate WPA2 characters. Pin both halves: the
+    // parser keeps them, and headerPoison must not cry wolf (the over-strict
+    // first version flagged a real router key and made people distrust --verify).
+    const hashErrs = [];
+    const kept = parseEnv('WIFI_PASSWORD=p#ss/1234', hashErrs);
+    if (kept.WIFI_PASSWORD !== 'p#ss/1234') { console.error('FAIL: mid-value # must survive parsing'); bad++; }
+    const cleanHeader = ['WIFI_SSID', 'WIFI_PASSWORD', 'MQTT_USERNAME', 'MQTT_PASSWORD', 'API_TOKEN']
+        .map(k => `#define ${k} "p#ss/1"`).join('\n')
+        + '\n#define MQTT_BROKER_URL "broker.example"'
+        + '\n#define MQTT_BROKER_PORT 8883';
+    if (headerPoison(cleanHeader).length) { console.error('FAIL: legit # flagged as poison'); bad++; }
+    const pastedHeader = cleanHeader.replace('#define WIFI_SSID "p#ss/1"', '#define WIFI_SSID "p#ss/1 // Change this"');
+    if (!headerPoison(pastedHeader).length) { console.error('FAIL: pasted comment not flagged'); bad++; }
     process.exit(bad === 0 ? (console.log('gen-secrets self-test OK'), 0) : 1);
 }
 
