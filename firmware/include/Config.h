@@ -255,9 +255,11 @@
 #ifndef UPDATE_MANIFEST_URL
 // %s is the device id. GitHub's /latest/download form keeps the URL stable while
 // the manifest carries the version, so a release does not need a device-side
-// config change.
+// config change. The release must be anonymously downloadable: the device has no
+// GitHub credential, so a PRIVATE repository makes this whole path dead (404).
+// The asset in the release MUST be named manifest-<deviceId>.json to match.
 #define UPDATE_MANIFEST_URL                                                              \
-  "https://github.com/REPLACE-ME/fermentation-chamber/releases/latest/download/"         \
+  "https://github.com/AlleBert/fermentation-chamber/releases/latest/download/"           \
   "manifest-%s.json"
 #endif
 #ifndef UPDATE_LEASE_SECONDS
