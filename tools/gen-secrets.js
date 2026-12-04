@@ -35,10 +35,11 @@ function parseArgs(argv) {
         if (a === '--check') args.check = true;
         else if (a === '--ephemeral') args.ephemeral = true;
         else if (a === '--self-test') args.selfTest = true;
+        else if (a === '--verify') args.verify = true;
         else if (a === '--env') args.env = path.resolve(argv[++i]);
         else if (a === '--out') args.out = path.resolve(argv[++i]);
         else if (a === '--help' || a === '-h') {
-            console.log('usage: node tools/gen-secrets.js [--check] [--ephemeral] [--self-test] [--env <file>] [--out <file>]');
+            console.log('usage: node tools/gen-secrets.js [--check|--verify|--ephemeral|--self-test] [--env <file>] [--out <file>]');
             process.exit(0);
         } else {
             console.error(`gen-secrets: unknown argument ${a}`);
@@ -105,6 +106,39 @@ function writeKeyBack(envPath, key, value) {
 }
 
 const args = parseArgs(process.argv);
+
+if (args.verify) {
+    // Reads the header a device was actually built from and proves it is not
+    // poisoned. The field incident came from a header containing
+    // `\"DOMOTICA\" // Change this`: valid C, an unusable network name, and a
+    // build that passed every other check.
+    if (!fs.existsSync(args.out)) {
+        console.error(`gen-secrets: ${path.relative(ROOT, args.out)} non esiste`);
+        process.exit(1);
+    }
+    const src = fs.readFileSync(args.out, 'utf8');
+    const bad = [];
+    for (const key of ['WIFI_SSID', 'WIFI_PASSWORD', 'MQTT_BROKER_URL', 'MQTT_USERNAME', 'MQTT_PASSWORD', 'API_TOKEN']) {
+        const m = src.match(new RegExp(`#define\\s+${key}\\s+"([^"]*)"`, 'm'));
+        if (!m) { bad.push(`${key}: nessuna definizione trovata`); continue; }
+        const raw = m[1];
+        if (raw.includes('\\') || raw.includes('//') || raw.includes('#'))
+            bad.push(`${key}: macro avvelenata -> ${JSON.stringify(raw.slice(0, 40))}`);
+        if (raw.startsWith('"') || raw.endsWith('"'))
+            bad.push(`${key}: virgolette annidate -> ${JSON.stringify(raw.slice(0, 40))}`);
+    }
+    const port = src.match(/#define\s+MQTT_BROKER_PORT\s+(\S+)/);
+    if (!port || !/^\d+$/.test(port[1])) bad.push('MQTT_BROKER_PORT non numerico');
+    const url = src.match(/#define\s+MQTT_BROKER_URL\s+"([^"]*)"/);
+    if (url && url[1] && /:\/\/|\/|:/.test(url[1])) bad.push('MQTT_BROKER_URL contiene scheme/path/porta');
+    if (bad.length) {
+        console.error('gen-secrets: header NON verificato:');
+        for (const b of bad) console.error(`  - ${b}`);
+        process.exit(1);
+    }
+    console.log('gen-secrets: header verificato, nessun valore avvelenato');
+    process.exit(0);
+}
 
 if (args.selfTest) {
     // Pinned regressions. The bug that motivated this: a .env line copied from the

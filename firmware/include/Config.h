@@ -57,7 +57,11 @@
 #define NTP_SERVER "pool.ntp.org"
 #define TZ_INFO "CET-1CEST,M3.5.0,M10.5.0/3" // Italy Timezone
 
-#define FIRMWARE_VERSION "1.0.4"
+// Bumped for the hardened build. The previous value stayed 1.0.4 across the
+// whole hardening branch, so a flashed device reported the same version before
+// and after an update: there was no way to tell from the status payload whether
+// a flash had actually taken.
+#define FIRMWARE_VERSION "1.0.5"
 
 // ============================================
 // MQTT Configuration (HiveMQ Cloud)
