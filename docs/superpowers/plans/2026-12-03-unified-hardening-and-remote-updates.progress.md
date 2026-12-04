@@ -3,6 +3,8 @@
 Piano: `2026-12-03-unified-hardening-and-remote-updates.md`
 Esecuzione: **inline** dal Task 6 (scelta dell'utente: nessun subagent, modello della sessione). Review finale sul ramo a fine piano.
 
+Stato 2026-12-04: **26/27 task chiusi**; 25 sospeso su decisione dell'utente; 27 bloccato su hardware/console/quota Wokwi. Push e PR in corso.
+
 Ordinamento modificato dalle ruling del pre-flight: **13 prima di 11**, **25 prima di 23**.
 8d04504 contiene i task 19+20 insieme (stesso sottomodulo). Stato: **26/27 task chiusi**, 27 bloccato su hardware/console.
 Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked`
@@ -32,7 +34,7 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 | 20 | Manifest firmato validato senza I/O | M5 | **done** | 8d04504* | host: 7 test status |
 | 21 | Journal dei tentativi con lease | M5 | **done** | 905c024 | host 5 test |
 | 22 | Install e rollback sul device | M5 | **done**(hw) | 04d4fe8 | state machine host; download = Tier 3 |
-| 25 | Bugie silenziose della webapp fissate | M6 | **partial** | b3a37c8, 034e8ce, 522bf03 |vedi ledger: storage credenziali, store unico, a11y, Playwright |
+| 25 | Bugie silenziose della webapp fissate | M6 | **suspended** | b3a37c8, 034e8ce, 522bf03 | decisione utente: il resto (store unico, freschezza, a11y, Playwright, storage credenziali) resta aperto |
 | 23 | Richiedere l'aggiornamento dalla dashboard | M6 | **done**(parz.) | e74b587 | prova 2 ruoli = console HiveMQ |
 | 24 | Deriva di campo catturata dal contract check | M6 | **done** | b3a37c8 | 11 derive risolte; fixture = gateway |
 | 26 | Docs e avanzi di codice veritieri | M6 | **done** | 034e8ce | AGENTS.md committato |
