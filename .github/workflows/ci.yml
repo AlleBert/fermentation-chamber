@@ -84,17 +84,19 @@ jobs:
       - name: Build (wokwi env)
         run: pio run -e wokwi
 
+      # This job runs with working-directory: firmware, so the repository-root
+      # scripts and the reported paths are one level up.
       - name: Manifest canonicalization self-test
-        run: node tools/sign-release.js --self-test
+        run: node ../tools/sign-release.js --self-test
 
       - name: Build (esp32dev, ephemeral secrets)
         run: |
-          node tools/gen-secrets.js --ephemeral
+          node ../tools/gen-secrets.js --ephemeral
           pio run -e esp32dev
-          size=$(stat -c %s firmware/.pio/build/esp32dev/firmware.bin)
+          size=$(stat -c %s .pio/build/esp32dev/firmware.bin)
           echo "firmware.bin = $size bytes"
           if [ "$size" -gt 1400000 ]; then
             echo "::error::image is $size bytes, over the 1400000 OTA budget"
             exit 1
           fi
-          rm -f firmware/include/secrets.h
+          rm -f include/secrets.h
