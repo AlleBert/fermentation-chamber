@@ -1,6 +1,6 @@
 #include "FirmwareUpdateManager.h"
 
-#include "DeviceIdentity.h"
+#include "RuntimeConfig.h"
 
 #include <cstring>
 
@@ -24,7 +24,7 @@ bool FirmwareUpdateManager::checkAvailability(uint32_t nowEpoch) {
     return false;
   }
   const ManifestStatus st = validateReleaseManifest(
-      body, len, nowEpoch, identity.deviceId(), UPDATE_CHIP_ID, FIRMWARE_VERSION,
+      body, len, nowEpoch, netconf.deviceId(), UPDATE_CHIP_ID, FIRMWARE_VERSION,
       candidate, _verifySignature, _verifyCtx);
   if (st != ManifestStatus::OK) {
     strncpy(_availabilityReason, manifestStatusText(st),
@@ -129,7 +129,7 @@ void FirmwareUpdateManager::stepPending(uint32_t nowEpoch) {
   }
 
   ManifestStatus st = validateReleaseManifest(
-      body, len, nowEpoch, identity.deviceId(), UPDATE_CHIP_ID, FIRMWARE_VERSION,
+      body, len, nowEpoch, netconf.deviceId(), UPDATE_CHIP_ID, FIRMWARE_VERSION,
       _manifest, _verifySignature, _verifyCtx);
   if (st != ManifestStatus::OK) {
     _journal->transition(UpdateState::FAILED, _journal->releaseId(),

@@ -3,6 +3,8 @@ webapp/node_modules/
 webapp/dist/
 
 # Local secrets - never commit
+keys/release_signing.key
+keys/*.key
 firmware/include/secrets.h
 firmware/include/test_overrides.h
 .env

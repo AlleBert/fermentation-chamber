@@ -533,7 +533,59 @@ If you encounter issues:
 
 ---
 
-## Release signing key (one-time, human step)
+## Release signing key
+
+`node tools/init-signing.js` has been run: the pair exists on the development
+machine, `keys/release.pub.pem` and `firmware/include/ReleasePublicKeyData.h` are
+committed, and the firmware build embeds the public half. What is **still missing**
+is the deployment step, which only the repository owner can do:
+
+1. Copy the contents of `keys/release_signing.key` into the **environment secret**
+   `RELEASE_SIGNING_KEY_PEM` of `firmware-release`.
+2. Add yourself as a **required reviewer** on that environment, so publishing a
+   release is a second human action and not just a workflow run.
+3. Back the private key up offline, then remove the local copy if you want. There is
+   no recovery path other than reflashing every device by USB if it is lost, and no
+   way to revoke it in the field.
+
+Re-running `init-signing.js` is idempotent: it re-derives the public artifacts and
+never regenerates the pair. `node tools/check-contract.js` fails if the committed
+header and the committed `.pem` ever disagree.
+
+## Network settings, provisioning and remote re-arm
+
+Credentials are no longer compile-time-only. `RuntimeConfig` (NVS namespace
+`net_cfg`, validated and CRC-guarded) holds SSID, WiFi password, broker, port, MQTT
+user/password and the device id; the compiled `secrets.h` values are only the
+fallback for an unprovisioned board. **NVS survives an app update**, which is what
+makes a CI-built release installable at all: the binary carries no real credentials
+on purpose, so a device that has been provisioned once keeps its network across
+every future update, and one that has not opens the portal below instead of going
+silent forever.
+
+Three ways to provision, in order of convenience:
+
+- **Setup access point.** If there is no SSID to try, or association keeps failing
+  for `SETUP_AP_AFTER_MS` (120 s), the device opens `CHAMBER-SETUP-<last4>` with the
+  API token as its WPA2 passphrase. Join it from a phone and open
+  `http://192.168.4.1/setup`: the form posts to `POST /api/config`. The recovery AP
+  closes itself as soon as the network comes back.
+- **`POST /api/config`** on the LAN (needs `X-Api-Token`), read with
+  `GET /api/config` — which never returns a password, only whether one is set.
+- USB reflash, which should no longer be necessary for a network change.
+
+**Remote re-arm.** After any reboot the chamber restores its targets and keeps the
+outputs off until a human confirms. Three ways to confirm, now:
+
+1. 3 s hold on the panel's master button (physical),
+2. `Riattiva` in the device-served UI (LAN),
+3. `{"confirm":true,"requestId":"..."}` on `chamber/<id>/rearm/request` (MQTT, so
+   reachable from anywhere the broker is). The answer comes back on
+   `chamber/<id>/rearm/ack` with `pending_rearm`, and the action is logged.
+
+`confirm:true` is mandatory: an empty or replayed message does nothing. This is the
+one path that turns 230 V back on, so it is deliberate by construction.
+
 
 The device only installs firmware whose manifest it can verify, so the signing
 key is the trust root of the whole update path. It is **not** in this repository

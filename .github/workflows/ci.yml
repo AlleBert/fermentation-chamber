@@ -89,6 +89,11 @@ jobs:
       - name: Manifest canonicalization self-test
         run: node ../tools/sign-release.js --self-test
 
+      # The .env parser once turned `WIFI_SSID="X" // Change this` into a macro and
+      # shipped a device that could never join anything. That is what this guards.
+      - name: Secrets generator self-test
+        run: node ../tools/gen-secrets.js --self-test
+
       - name: Build (esp32dev, ephemeral secrets)
         run: |
           node ../tools/gen-secrets.js --ephemeral

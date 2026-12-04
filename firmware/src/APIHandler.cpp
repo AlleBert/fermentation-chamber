@@ -1,7 +1,7 @@
 #include "APIHandler.h"
 #include "HumidityControl.h" // autotuneReason()
 #include "PIDAutotune.h"
-#include "DeviceIdentity.h"
+#include "RuntimeConfig.h"
 #include "Uptime.h"
 #include "FirmwareUpdateManager.h"
 #include "MqttCommand.h" // readVersion: the REST path honours the same monotonic version as MQTT
@@ -53,7 +53,7 @@ String APIHandler::getStatusJson(NetworkLink *network) {
   // Everything the dashboard's SystemStatus type promises has to be here. The
   // REST payload used to omit half of it, so the same component showed live
   // numbers in cloud mode and blanks over the device's own Wi-Fi.
-  doc["device_id"] = identity.deviceId();
+  doc["device_id"] = netconf.deviceId();
   doc["rssi"] = network ? network->getRSSI() : 0;
   {
     float p, i, d, out;
@@ -868,6 +868,99 @@ bool APIHandler::handleStopProgram(String &responseMsg) {
   return true;
 }
 
+String APIHandler::getConfigJson() {
+  StaticJsonDocument<512> doc;
+  doc["ssid"] = netconf.ssid();
+  doc["wifi_password_set"] = netconf.wifiPassword()[0] != '\0';
+  doc["broker"] = netconf.broker();
+  doc["port"] = netconf.port();
+  doc["mqtt_user"] = netconf.mqttUser();
+  doc["mqtt_password_set"] = netconf.mqttPassword()[0] != '\0';
+  doc["device_id"] = netconf.deviceId();
+  doc["provisioned"] = netconf.storedProvisioned();
+  doc["overriding_build"] = netconf.overriding();
+  doc["firmware_version"] = FIRMWARE_VERSION;
+
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+bool APIHandler::handleSaveConfig(uint8_t *data, size_t len,
+                                  String &responseMsg) {
+  if (_configPending) {
+    // Two drafts in flight would let an older request overwrite a newer one
+    // between here and the loop that applies it.
+    responseMsg = "Configurazione gia' in attesa di applicazione";
+    return false;
+  }
+
+  StaticJsonDocument<768> doc;
+  if (deserializeJson(doc, data, len) != DeserializationError::Ok) {
+    responseMsg = "JSON non valido";
+    return false;
+  }
+
+  NetConfig c = netconf.current();
+  const char *s;
+  if ((s = doc["ssid"] | nullptr)) {
+    if (!RuntimeConfig::validSsid(s)) {
+      responseMsg = "SSID non valido (1-32 caratteri, senza virgolette)";
+      return false;
+    }
+    strncpy(c.ssid, s, sizeof(c.ssid) - 1);
+    c.ssid[sizeof(c.ssid) - 1] = '\0';
+  }
+  if ((s = doc["wifiPassword"] | nullptr)) {
+    if (*s && !RuntimeConfig::validWifiPassword(s)) {
+      responseMsg = "Password WiFi non valida (8-63 caratteri)";
+      return false;
+    }
+    strncpy(c.wifiPassword, s, sizeof(c.wifiPassword) - 1);
+    c.wifiPassword[sizeof(c.wifiPassword) - 1] = '\0';
+  }
+  if ((s = doc["broker"] | nullptr)) {
+    if (*s && !RuntimeConfig::validBroker(s)) {
+      responseMsg = "Broker deve essere un hostname senza scheme, porta o path";
+      return false;
+    }
+    strncpy(c.broker, s, sizeof(c.broker) - 1);
+    c.broker[sizeof(c.broker) - 1] = '\0';
+  }
+  if (doc["port"].is<uint32_t>())
+    c.port = (uint16_t)doc["port"].as<uint32_t>();
+  if ((s = doc["mqttUser"] | nullptr)) {
+    strncpy(c.mqttUser, s, sizeof(c.mqttUser) - 1);
+    c.mqttUser[sizeof(c.mqttUser) - 1] = '\0';
+  }
+  if ((s = doc["mqttPassword"] | nullptr)) {
+    strncpy(c.mqttPassword, s, sizeof(c.mqttPassword) - 1);
+    c.mqttPassword[sizeof(c.mqttPassword) - 1] = '\0';
+  }
+  if ((s = doc["deviceId"] | nullptr)) {
+    if (*s && !RuntimeConfig::validDeviceId(s)) {
+      responseMsg = "Device id ammesso solo lettere, numeri, '-', '_', '.'";
+      return false;
+    }
+    strncpy(c.deviceId, s, sizeof(c.deviceId) - 1);
+    c.deviceId[sizeof(c.deviceId) - 1] = '\0';
+  }
+
+  _configDraft = c;
+  _configPending = true;
+
+  ApiOp op;
+  op.kind = ApiOp::NET_CONFIG;
+  if (!_queue.push(op)) {
+    _configPending = false;
+    responseMsg = "Code API piena, riprovare";
+    return false;
+  }
+  responseMsg = "Configurazione accettata: applicata dal loop, riavvio "
+                "necessario per il broker";
+  return true;
+}
+
 bool APIHandler::handleRearm(String &responseMsg) {
   if (!control->isAwaitingRearm()) {
     responseMsg = "Gia' attivo: nessun riarmo in attesa";
@@ -972,6 +1065,13 @@ unsigned int APIHandler::drainQueue() {
     case ApiOp::REARM:
       control->confirmRearm();
       break;
+    case ApiOp::NET_CONFIG: {
+      const bool ok = netconf.save(_configDraft, _lastRejection);
+      _configPending = false;
+      if (!ok)
+        _lastRejection = "Configurazione rifiutata dal salvataggio NVS";
+      break;
+    }
     case ApiOp::PROGRAM_STOP:
       control->stopProgram();
       break;

@@ -34,10 +34,11 @@ function parseArgs(argv) {
         const a = argv[i];
         if (a === '--check') args.check = true;
         else if (a === '--ephemeral') args.ephemeral = true;
+        else if (a === '--self-test') args.selfTest = true;
         else if (a === '--env') args.env = path.resolve(argv[++i]);
         else if (a === '--out') args.out = path.resolve(argv[++i]);
         else if (a === '--help' || a === '-h') {
-            console.log('usage: node tools/gen-secrets.js [--check] [--ephemeral] [--env <file>] [--out <file>]');
+            console.log('usage: node tools/gen-secrets.js [--check] [--ephemeral] [--self-test] [--env <file>] [--out <file>]');
             process.exit(0);
         } else {
             console.error(`gen-secrets: unknown argument ${a}`);
@@ -48,7 +49,7 @@ function parseArgs(argv) {
 }
 
 /** Minimal .env reader: KEY=VALUE, quotes optional, # comments, blank lines. */
-function parseEnv(text) {
+function parseEnv(text, problems = []) {
     const values = {};
     for (const rawLine of text.split(/\r?\n/)) {
         const line = rawLine.trim();
@@ -60,18 +61,35 @@ function parseEnv(text) {
         const key = line.slice(0, eq).trim().replace(/^export\s+/, '');
         let value = line.slice(eq + 1).trim();
 
-        if ((value.startsWith('"') && value.endsWith('"') && value.length > 1) ||
-            (value.startsWith("'") && value.endsWith("'") && value.length > 1)) {
-            value = value.slice(1, -1);
-        }
+        // An inline comment belongs to the file, not to the secret. `WIFI_SSID="X"
+        // Change this` used to survive verbatim into the macro, which produced a
+        // firmware looking for a network literally named `"X" // Change this`.
+        const comment = value.search(/\s(\/\/|#)/);
+        if (comment > 0) value = value.slice(0, comment).trim();
+
+        const quoted = value.length > 1 &&
+            ((value[0] === '"' && value.endsWith('"')) || (value[0] === "'" && value.endsWith("'")));
+        if (quoted) value = value.slice(1, -1);
+        else if (value[0] === '"' || value[0] === "'")
+            problems.push(`${key}: valore aperto con ${value[0]} ma non chiuso - togli le virgolette`);
+
         values[key] = value;
     }
     return values;
 }
 
-/** Escapes a value for a C string literal. */
-function cString(value) {
-    return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+/**
+ * Renders a value as a C string literal. A value containing a quote or a
+ * backslash is REJECTED rather than escaped: escaping would happily produce a
+ * working macro out of `"DOMOTICA" // Change this`, which is exactly how a
+ * firmware ended up hunting for a network with that as its SSID.
+ */
+function cString(key, value, problems) {
+    if (/[\"]/.test(value)) {
+        problems.push(`${key}: contiene virgolette o backslash -scrivi il valore nudo, senza virgolette e senza commenti`);
+        return '""';
+    }
+    return `"${value}"`;
 }
 
 /** Writes a key back into .env only if it currently has no value. */
@@ -87,6 +105,36 @@ function writeKeyBack(envPath, key, value) {
 }
 
 const args = parseArgs(process.argv);
+
+if (args.selfTest) {
+    // Pinned regressions. The bug that motivated this: a .env line copied from the
+    // old Config.h comment carried `"DOMOTICA" // Change this` straight into the
+    // macro, and the device looked for a network with that literal name.
+    const cases = [
+        { line: 'WIFI_SSID="DOMOTICA" // Change this', want: 'DOMOTICA' },
+        { line: 'WIFI_SSID=DOMOTICA  # rete di casa', want: 'DOMOTICA' },
+        { line: 'WIFI_PASSWORD="1234567890"', want: '1234567890' },
+        { line: "WIFI_PASSWORD='1234567890' // old", want: '1234567890' },
+        { line: 'MQTT_USERNAME=Elena', want: 'Elena' },
+    ];
+    let bad = 0;
+    for (const c of cases) {
+        const errs = [];
+        const got = parseEnv(c.line, errs)[Object.keys(parseEnv(c.line, errs))[0]];
+        if (got !== c.want) { console.error(`FAIL ${c.line}  ->  ${JSON.stringify(got)}  want ${JSON.stringify(c.want)}`); bad++; }
+    }
+    // An unterminated quote cannot be repaired: it has to be reported, and the
+    // raw value must not be handed to the header as if it were clean.
+    const probed = [];
+    const opened = parseEnv('WIFI_SSID="DOMOTICA', probed);
+    if (!probed.length) { console.error('FAIL: unterminated quote must be reported'); bad++; }
+    if (opened.WIFI_SSID && !opened.WIFI_SSID.startsWith('"')) {
+        console.error('FAIL: unterminated quote silently normalised');
+        bad++;
+    }
+    if (cString('X', 'a\"b', []) !== '""') { console.error('FAIL: quote inside value must be rejected'); bad++; }
+    process.exit(bad === 0 ? (console.log('gen-secrets self-test OK'), 0) : 1);
+}
 
 // --ephemeral does not read .env at all, so a clean checkout (CI) must not be
 // required to have one. Every other mode needs the file.
@@ -120,7 +168,14 @@ if (args.ephemeral) {
     };
     console.log('gen-secrets: EPHEMERAL values generated - not a provisioned device');
 } else {
-    env = parseEnv(fs.readFileSync(args.env, 'utf8'));
+    const envProblems = [];
+    env = parseEnv(fs.readFileSync(args.env, 'utf8'), envProblems);
+    if (envProblems.length) {
+        console.error('gen-secrets: .env ha valori malformati:');
+        for (const e of envProblems) console.error(`  - ${e}`);
+        console.error('Nothing was written.');
+        process.exit(1);
+    }
 }
 
 // --------------------------------------------------------------- validation
@@ -174,6 +229,28 @@ if (args.check) {
 }
 
 // ------------------------------------------------------------------ header
+const shapeProblems = [];
+const STRING_KEYS = {
+    WIFI_SSID: [1, 32],
+    WIFI_PASSWORD: [8, 63],
+    MQTT_BROKER_URL: [1, 128],
+    MQTT_USERNAME: [1, 64],
+    MQTT_PASSWORD: [1, 128],
+    API_TOKEN: [32, 128],
+};
+for (const [key, [min, max]] of Object.entries(STRING_KEYS)) {
+    const v = env[key] || '';
+    if (v.length < min || v.length > max)
+        shapeProblems.push(`${key}: lunghezza ${v.length}, ammessa ${min}-${max}`);
+    cString(key, v, shapeProblems);
+}
+if (shapeProblems.length) {
+    console.error('gen-secrets: valori non validi in .env (il firmware non si connetterebbe):');
+    for (const e of shapeProblems) console.error(`  - ${e}`);
+    console.error('Nothing was written.');
+    process.exit(1);
+}
+
 const header = `// GENERATED FILE - DO NOT EDIT.
 // Produced by tools/gen-secrets.js from ${path.relative(ROOT, args.env)}.
 // This file is git-ignored; put values in .env instead.
@@ -183,15 +260,15 @@ const header = `// GENERATED FILE - DO NOT EDIT.
 #pragma once
 
 #ifndef WIFI_SSID
-#define WIFI_SSID ${cString(env.WIFI_SSID)}
+#define WIFI_SSID ${cString('WIFI_SSID', env.WIFI_SSID, [])}
 #endif
 
 #ifndef WIFI_PASSWORD
-#define WIFI_PASSWORD ${cString(env.WIFI_PASSWORD)}
+#define WIFI_PASSWORD ${cString('WIFI_PASSWORD', env.WIFI_PASSWORD, [])}
 #endif
 
 #ifndef MQTT_BROKER_URL
-#define MQTT_BROKER_URL ${cString(env.MQTT_BROKER_URL)}
+#define MQTT_BROKER_URL ${cString('MQTT_BROKER_URL', env.MQTT_BROKER_URL, [])}
 #endif
 
 #ifndef MQTT_BROKER_PORT
@@ -199,15 +276,15 @@ const header = `// GENERATED FILE - DO NOT EDIT.
 #endif
 
 #ifndef MQTT_USERNAME
-#define MQTT_USERNAME ${cString(env.MQTT_USERNAME)}
+#define MQTT_USERNAME ${cString('MQTT_USERNAME', env.MQTT_USERNAME, [])}
 #endif
 
 #ifndef MQTT_PASSWORD
-#define MQTT_PASSWORD ${cString(env.MQTT_PASSWORD)}
+#define MQTT_PASSWORD ${cString('MQTT_PASSWORD', env.MQTT_PASSWORD, [])}
 #endif
 
 #ifndef API_TOKEN
-#define API_TOKEN ${cString(env.API_TOKEN)}
+#define API_TOKEN ${cString('API_TOKEN', env.API_TOKEN, [])}
 #endif
 `;
 

@@ -62,6 +62,22 @@ Verification (a test suite does exist):
 4. `webapp/src/api/client.ts` — add the client call; wire it into the component that needs it.
 5. Verify: `npm run build`, then `tools/verify-wokwi.sh`.
 
+## Network settings, provisioning, re-arm
+
+`RuntimeConfig` (`net_cfg`) holds SSID, WiFi password, broker, port, MQTT
+user/password and device id in NVS; the compiled `secrets.h` values are fallback
+only. **NVS survives an app update** — that is what makes a CI-built release
+installable, because CI must not know any real credential. If there is no usable
+SSID, or association fails for `SETUP_AP_AFTER_MS`, the device opens
+`CHAMBER-SETUP-<last4>` (passphrase = `API_TOKEN`) and serves `GET /setup`;
+`POST /api/config` writes the block (never `GET` a password back — the read view
+reports booleans). Re-arm after a reboot: 3 s on the panel, `Riattiva` in the
+device UI, or `{"confirm":true}` on `chamber/<id>/rearm/request`.
+
+Signing key: `node tools/init-signing.js` (idempotent; never regenerates the pair).
+`check-contract.js` fails if `keys/release.pub.pem` and
+`firmware/include/ReleasePublicKeyData.h` disagree.
+
 ## Updates (device pull, signed)
 
 `chamber/<id>/update/request` -> device polls its manifest -> ECDSA-P256/SHA-256

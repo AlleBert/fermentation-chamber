@@ -395,6 +395,54 @@
         "success": true,
         "message": "Accettato: applicato al prossimo ciclo"
       }
+    },
+    "GET /api/config": {
+      "description": "Network provisioning view. Passwords are reported as booleans only, never as values.",
+      "response": {
+        "ssid": "string",
+        "wifi_password_set": "boolean",
+        "broker": "string",
+        "port": "number",
+        "mqtt_user": "string",
+        "mqtt_password_set": "boolean",
+        "device_id": "string",
+        "provisioned": "boolean",
+        "overriding_build": "boolean",
+        "firmware_version": "string"
+      },
+      "example_response": {
+        "ssid": "RETE-CELLA",
+        "wifi_password_set": true,
+        "broker": "abc.s1.eu.hivemq.cloud",
+        "port": 8883,
+        "mqtt_user": "cella",
+        "mqtt_password_set": true,
+        "device_id": "cella-cucina",
+        "provisioned": true,
+        "overriding_build": true,
+        "firmware_version": "1.0.4"
+      }
+    },
+    "POST /api/config": {
+      "description": "Persists network/broker/identity into NVS (validated: SSID 1-32 without quotes, WPA password 8-63, bare broker hostname, device id without topic metacharacters). Queued and applied by the loop task. A reboot is required for the broker change to take effect. Requires X-Api-Token.",
+      "request": {
+        "ssid": "string",
+        "wifiPassword": "string",
+        "broker": "string",
+        "port": "number",
+        "mqttUser": "string",
+        "mqttPassword": "string",
+        "deviceId": "string"
+      },
+      "response": {
+        "success": "boolean",
+        "message": "string"
+      },
+      "error_response": {
+        "http_status": 400,
+        "success": false,
+        "message": "SSID non valido (1-32 caratteri, senza virgolette)"
+      }
     }
   },
   "websocket": {
@@ -613,6 +661,24 @@
       "schema": {
         "action": "string (start|abort)",
         "type": "string (thermal|humidity); humidity answers unsupported"
+      }
+    },
+    "chamber/<deviceId>/rearm/request": {
+      "retained": false,
+      "direction": "cloud -> device",
+      "schema": {
+        "confirm": "boolean (must be true)",
+        "requestId": "string (optional, echoed)"
+      }
+    },
+    "chamber/<deviceId>/rearm/ack": {
+      "retained": false,
+      "direction": "device -> cloud",
+      "schema": {
+        "requestId": "string",
+        "applied": "boolean",
+        "reason": "string",
+        "pending_rearm": "boolean"
       }
     }
   }

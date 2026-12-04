@@ -44,6 +44,9 @@
 #ifndef WIFI_HOSTNAME
 #define WIFI_HOSTNAME "fermentation-chamber"
 #endif
+#ifndef SETUP_AP_AFTER_MS
+#define SETUP_AP_AFTER_MS 120000 // ms of failed association before the portal AP
+#endif
 #ifndef WIFI_TIMEOUT_MS
 #define WIFI_TIMEOUT_MS 15000
 #endif

@@ -61,6 +61,19 @@ static bool unpack(const std::string &raw, void *p, size_t n) {
   return true;
 }
 
+bool Preferences::clear() {
+  if (!open_)
+    return false;
+  const std::string prefix = ns_ + "|";
+  for (auto it = g_nvs.kv.begin(); it != g_nvs.kv.end();) {
+    if (it->first.compare(0, prefix.size(), prefix) == 0)
+      it = g_nvs.kv.erase(it);
+    else
+      ++it;
+  }
+  return true;
+}
+
 bool Preferences::begin(const char *name, bool readOnly) {
   ns_ = name;
   // Faithful to the real library: a read-only open of a namespace that was

@@ -62,12 +62,18 @@ public:
 
   // Safety
   bool handleResetSafety(String &responseMsg);
+  bool handleSaveConfig(uint8_t *data, size_t len, String &responseMsg);
   bool handleRearm(String &responseMsg);
 
   // Applies everything the network task queued. Must be called from the Arduino
   // loop task: this is where ControlLogic, HardwareManager, SafetyManager and
   // LittleFS are touched. Returns the number of operations applied.
   unsigned int drainQueue();
+
+  // Network provisioning. The read view never contains a secret: the passwords
+  // are reported as set/unset, because this endpoint is reachable by anyone who
+  // can open the page, and a leaked WiFi key is worse than a leaked SSID.
+  String getConfigJson();
 
   // Why the last drained operation was refused, empty if none was. main.cpp
   // forwards it to the MQTT log so a deferred rejection is still visible.
@@ -112,6 +118,8 @@ private:
   static void copyInto(char *dst, size_t cap, const char *src);
   String _lastRejection;
   String _scratch;
+  bool _configPending = false;
+  NetConfig _configDraft;
   bool savePresets(const JsonDocument &doc);
 };
 

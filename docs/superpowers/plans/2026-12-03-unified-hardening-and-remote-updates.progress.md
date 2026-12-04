@@ -46,3 +46,18 @@ Stati: `todo` · `doing` · `review` · `done` · `blocked(hardware)` · `parked
 - **Gate di sicurezza invariato**: Config.h, SafetyManager.cpp, ControlLogic.cpp, LoopController.cpp e `shared/*` non si uniscono senza lettura umana del diff.
 - Ogni task lascia la suite verde: `make -C tests/host run`, `node tools/check-contract.js`, `pio run -e esp32dev`, `pio run -e wokwi`, `gitleaks dir`.
 - **Tier Wokwi bloccato** dal 2026-12-03: quota mensile CI del piano free esaurita. Da Rieseguire prima di qualsiasi flash.
+
+## Follow-up operativo (2026-12-04, fuori piano)
+
+| # | Lavoro | Stato | Commit |
+|---|---|---|---|
+| F1 | Parser `gen-secrets` anti-corruzione + self-test in CI | **done** | (vedi) |
+| F2 | `RuntimeConfig` in NVS (`net_cfg`) + `GET/POST /api/config` | **done** | (vedi) |
+| F3 | Portale di provisioning su access point di recupero (`/setup`) | **done** | (vedi) |
+| F4 | Riarmo remoto via MQTT (`rearm/request`, `rearm/ack`) | **done** | (vedi) |
+| F5 | Coppia di firma generata, chiave pubblica committata e verificata dal contract check | **done** | (vedi) |
+| F6 | Chiave privata nel secret `firmware-release` + required reviewer | **da fare (umano)** | — |
+| F7 | Provisioning della rete reale di casa sua (dopo il flash) | **da fare** | — |
+| F8 | Ruotazione credenziali HiveMQ | **da fare, dopo F7** | — |
+
+Host 92 test / 747 check; esp32dev release 1 282 401 B (81,5 %); Tier 1 Wokwi ancora bloccato dalla quota.

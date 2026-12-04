@@ -254,6 +254,23 @@ if (fs.existsSync(fixtureFile)) {
     );
 }
 
+// The signing key the devices are built against lives in the repository, so a
+// missing or mismatched public key is contract drift: it decides whether an
+// update is installable or silently refused by every device at once.
+const pubPemFile = path.join(ROOT, 'keys', 'release.pub.pem');
+const keyHdr = path.join(ROOT, 'firmware', 'include', 'ReleasePublicKeyData.h');
+if (!fs.existsSync(pubPemFile) || !fs.existsSync(keyHdr)) {
+    problems.push('release signing public key missing (run: node tools/init-signing.js)');
+} else {
+    const pem = fs.readFileSync(pubPemFile, 'utf8');
+    const hdr = fs.readFileSync(keyHdr, 'utf8');
+    const body = pem.replace(/-----[^-]+-----/g, '').replace(/\s/g, '');
+    if (!hdr.includes('RELEASE_PUBLIC_KEY_PEM') || body.length < 80)
+        problems.push('ReleasePublicKeyData.h embeds no public key');
+    else if (!hdr.includes(body.slice(0, 40)))
+        problems.push('ReleasePublicKeyData.h does not match keys/release.pub.pem');
+}
+
 if (problems.length) {
     console.error('Contract drift detected:\n' + problems.map((p) => `  - ${p}`).join('\n'));
     process.exit(1);

@@ -1,7 +1,7 @@
 #include "MqttManager.h"
 #include "APIHandler.h"
 #include "DisplayManager.h"
-#include "DeviceIdentity.h"
+#include "RuntimeConfig.h"
 #include "Uptime.h"
 #include "FirmwareUpdateManager.h"
 #include "FirmwareUpdateManager.h"
@@ -66,7 +66,7 @@ void MqttManager::begin() {
   setupTls();
   _mqttClient.setBufferSize(
       2048); // Ensure buffer is large enough for status JSON
-  _mqttClient.setServer(MQTT_BROKER_URL, MQTT_BROKER_PORT);
+  _mqttClient.setServer(netconf.broker(), netconf.port());
   // Without a socket timeout a half-open TLS link (the ESP32's usual fate when
   // an AP restarts) leaves PubSubClient blocking inside loop() until the task
   // watchdog prints, because loop() is also where the control law runs.
@@ -101,7 +101,7 @@ void MqttManager::update() {
        strcmp(updateManager.availableVersion(), _lastPublishedAvailable) != 0))
     publishUpdateStatus();
 
-  if (MQTT_BROKER_URL[0] == '\0') {
+  if (netconf.broker()[0] == '\0') {
     return;
   }
 
@@ -177,33 +177,39 @@ boolean MqttManager::reconnect() {
   // SET STATIC CLIENT ID: Using a static ID (device ID) ensures that
   // if the ESP32 reconnects, the broker immediately terminates the
   // old session. This prevents 'ghost' offline messages from the LWT.
-  String clientId = String("ESP32-") + identity.deviceId();
+  String clientId = String("ESP32-") + netconf.deviceId();
 
   _mqttClient.setKeepAlive(30); // Higher keepalive
 
-  String availTopic = String("chamber/") + identity.deviceId() + "/availability";
+  String availTopic = String("chamber/") + netconf.deviceId() + "/availability";
   const char *willTopic = availTopic.c_str();
 
   // cleanSession = false: a device that dropped while the broker held QoS 1
   // commands should receive them on reconnect instead of losing them. The
   // static client id is what makes the session addressable.
-  if (_mqttClient.connect(clientId.c_str(), MQTT_USERNAME, MQTT_PASSWORD,
+  if (_mqttClient.connect(clientId.c_str(), netconf.mqttUser(), netconf.mqttPassword(),
                           willTopic, 1, true, "offline", false)) {
     DEBUG_PRINTLN("connected");
-    String setTopic = String("chamber/") + identity.deviceId() + "/set";
-    String presetSetTopic = String("chamber/") + identity.deviceId() + "/preset/set";
-    String pidSetTopic = String("chamber/") + identity.deviceId() + "/pid/set";
+    String setTopic = String("chamber/") + netconf.deviceId() + "/set";
+    String presetSetTopic = String("chamber/") + netconf.deviceId() + "/preset/set";
+    String pidSetTopic = String("chamber/") + netconf.deviceId() + "/pid/set";
     String humPidSetTopic =
-        String("chamber/") + identity.deviceId() + "/pid/humidity/set";
-    String autotuneSetTopic = String("chamber/") + identity.deviceId() + "/autotune/set";
+        String("chamber/") + netconf.deviceId() + "/pid/humidity/set";
+    String autotuneSetTopic = String("chamber/") + netconf.deviceId() + "/autotune/set";
     String updateSetTopic =
-        String("chamber/") + identity.deviceId() + "/update/request";
+        String("chamber/") + netconf.deviceId() + "/update/request";
+    // Without this the chamber is unreachable-after-blackout: the new firmware
+    // deliberately does not re-energize on its own, and until now the only way to
+    // confirm was a finger on the panel or the device-served page (LAN only).
+    String rearmSetTopic =
+        String("chamber/") + netconf.deviceId() + "/rearm/request";
     _mqttClient.subscribe(setTopic.c_str(), 1);
     _mqttClient.subscribe(presetSetTopic.c_str(), 1);
     _mqttClient.subscribe(pidSetTopic.c_str(), 1);
     _mqttClient.subscribe(humPidSetTopic.c_str(), 1);
     _mqttClient.subscribe(autotuneSetTopic.c_str(), 1);
     _mqttClient.subscribe(updateSetTopic.c_str(), 1);
+    _mqttClient.subscribe(rearmSetTopic.c_str(), 1);
     // The dashboard needs the journal even when it is not looking at a live
     // telemetry stream, so the state is retained on its own topic.
     publishUpdateStatus();
@@ -270,8 +276,8 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
                length);
 
   // --- ROBUST ROUTING ---
-  String base = String("chamber/") + identity.deviceId();
-  // The device segment must equal identity.deviceId(); anything else falls through to
+  String base = String("chamber/") + netconf.deviceId();
+  // The device segment must equal netconf.deviceId(); anything else falls through to
   // the unmatched-topic drop below.
   bool isControlSet = (sTopic == base + "/set");
   bool isPresetSet = (sTopic == base + "/preset/set");
@@ -279,6 +285,7 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   bool isHumPidSet = (sTopic == base + "/pid/humidity/set");
   bool isAutotuneSet = (sTopic == base + "/autotune/set");
   bool isUpdateSet = (sTopic == base + "/update/request");
+  bool isRearmSet = (sTopic == base + "/rearm/request");
 
   // Diagnostics (visible in webapp)
   if (isControlSet)
@@ -454,6 +461,27 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
   }
 
   // 5. AUTOTUNE CONTROL
+  // 4a. REMOTE RE-ARM. `confirm:true` is mandatory: a stray, empty or replayed
+  // message must never close 230 V. The broker credential is the authority here,
+  // and the action is logged and acked so there is a record of who did it.
+  else if (isRearmSet) {
+    StaticJsonDocument<192> rdoc;
+    if (deserializeJson(rdoc, jsonBuffer, length) != DeserializationError::Ok) {
+      publishLog("warn", "Rearm", "payload non valido");
+      return;
+    }
+    const char *rid = rdoc["requestId"] | "";
+    if (rdoc["confirm"].is<bool>() && rdoc["confirm"].as<bool>()) {
+      _rearmPending = true;
+      strncpy(_rearmId, rid, sizeof(_rearmId) - 1);
+      _rearmId[sizeof(_rearmId) - 1] = '\0';
+      DEBUG_PRINTLN("[MQTT] Riarmo remoto richiesto");
+    } else {
+      publishLog("warn", "Rearm", "richiesta senza confirm:true - ignorata");
+      publishRearmAck(rid, false, "confirm:true mancante");
+    }
+  }
+
   else if (isUpdateSet) {
     // Device-pull only: this topic can ask the chamber to fetch and install a
     // signed manifest. It cannot carry firmware, and nothing is installed that
@@ -482,7 +510,7 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
                  : "lease vivo di un'altra richiesta, o clock non sincronizzato";
     String ackBuffer;
     serializeJson(ack, ackBuffer);
-    String ackTopic = String("chamber/") + identity.deviceId() + "/update/ack";
+    String ackTopic = String("chamber/") + netconf.deviceId() + "/update/ack";
     _mqttClient.publish(ackTopic.c_str(), ackBuffer.c_str(), false);
 
     publishLog(accepted ? "success" : "warn", "Update",
@@ -535,7 +563,7 @@ void MqttManager::publishPresets() {
     return;
 
   String json = _api->getPresetsJson();
-  String topic = String("chamber/") + identity.deviceId() + "/preset/list";
+  String topic = String("chamber/") + netconf.deviceId() + "/preset/list";
 
   // Publish with retain so clients get the list immediately on connect
   _mqttClient.publish(topic.c_str(), json.c_str(), true);
@@ -583,11 +611,38 @@ void MqttManager::publishPIDStatus(uint64_t clientVer, const char *status) {
 
   String buffer;
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + identity.deviceId() + "/pid/status";
+  String topic = String("chamber/") + netconf.deviceId() + "/pid/status";
   _mqttClient.publish(topic.c_str(), buffer.c_str(), true); // Retained
 
   DEBUG_PRINTF("[PID] Published status: ver=%llu, fw_seq=%u, status=%s\n",
                clientVer, _control->getFwSeq(), status);
+}
+
+bool MqttManager::consumeRearmRequest(char *idOut, size_t cap) {
+  if (!_rearmPending)
+    return false;
+  _rearmPending = false;
+  if (idOut && cap) {
+    strncpy(idOut, _rearmId, cap - 1);
+    idOut[cap - 1] = '\0';
+  }
+  _rearmId[0] = '\0';
+  return true;
+}
+
+void MqttManager::publishRearmAck(const char *requestId, bool applied,
+                                  const char *reason) {
+  if (!_mqttClient.connected())
+    return;
+  StaticJsonDocument<192> doc;
+  doc["requestId"] = requestId ? requestId : "";
+  doc["applied"] = applied;
+  doc["reason"] = reason ? reason : "";
+  doc["pending_rearm"] = _control ? _control->isAwaitingRearm() : false;
+  String buffer;
+  serializeJson(doc, buffer);
+  String topic = String("chamber/") + netconf.deviceId() + "/rearm/ack";
+  _mqttClient.publish(topic.c_str(), buffer.c_str(), false);
 }
 
 void MqttManager::publishUpdateStatus() {
@@ -607,7 +662,7 @@ void MqttManager::publishUpdateStatus() {
   doc["reason"] = updateJournal.reason();
   doc["boot_attempts"] = updateJournal.bootAttempts();
   doc["lease_expires_at"] = updateJournal.leaseExpiresAt();
-  doc["device_id"] = identity.deviceId();
+  doc["device_id"] = netconf.deviceId();
   // What the device's own availability poll found. Read-only for the dashboard:
   // a release is not offered by the UI, it is reported by the device.
   doc["available_release"] = updateManager.availableRelease();
@@ -618,7 +673,7 @@ void MqttManager::publishUpdateStatus() {
 
   String buffer;
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + identity.deviceId() + "/update/status";
+  String topic = String("chamber/") + netconf.deviceId() + "/update/status";
   _mqttClient.publish(topic.c_str(), buffer.c_str(), true);
 }
 
@@ -632,10 +687,10 @@ void MqttManager::publishAck(const char *msgId, const char *kind, bool applied,
   doc["applied"] = applied;
   if (reason && reason[0])
     doc["reason"] = reason;
-  doc["device_id"] = identity.deviceId();
+  doc["device_id"] = netconf.deviceId();
   String buffer;
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + identity.deviceId() + "/set/ack";
+  String topic = String("chamber/") + netconf.deviceId() + "/set/ack";
   // Not retained: an ack is about one command, not the current world state.
   _mqttClient.publish(topic.c_str(), buffer.c_str(), false);
 }
@@ -653,7 +708,7 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     doc["heater"] = heater;
     doc["humidifier"] = humidifier;
     doc["mode"] = mode;
-    doc["device_id"] = identity.deviceId();
+    doc["device_id"] = netconf.deviceId();
     // A remote operator must see the same truth the panel shows: after a reboot
     // the targets are back and the outputs are not.
     doc["pending_rearm"] = _control->isAwaitingRearm();
@@ -726,7 +781,7 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
 
     String buffer;
     serializeJson(doc, buffer);
-    String topic = String("chamber/") + identity.deviceId() + "/status";
+    String topic = String("chamber/") + netconf.deviceId() + "/status";
     _mqttClient.publish(topic.c_str(), buffer.c_str(), true);
   }
 }
@@ -741,7 +796,7 @@ void MqttManager::publishLog(const char *level, const char *component,
   doc["message"] = message;
   char buffer[256];
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + identity.deviceId() + "/log";
+  String topic = String("chamber/") + netconf.deviceId() + "/log";
   _mqttClient.publish(topic.c_str(), buffer, false);
 }
 
@@ -757,7 +812,7 @@ void MqttManager::publishMetrics() {
 
   String buffer;
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + identity.deviceId() + "/metrics";
+  String topic = String("chamber/") + netconf.deviceId() + "/metrics";
   _mqttClient.publish(topic.c_str(), buffer.c_str(), false);
 
   DEBUG_PRINTF("[Metrics] Published: writes=%u, errors=%u, crc_errors=%u\n",

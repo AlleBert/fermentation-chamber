@@ -19,7 +19,10 @@
 #include "RequestBody.h"
 #include "LoopController.h"
 #include "ReleaseManifest.h"
-#include "DeviceIdentity.h"
+#include "ReleasePublicKey.h"
+#include "ReleasePublicKey.h"
+#include "RuntimeConfig.h"
+#include "RuntimeConfig.h"
 #include "FirmwareUpdateManager.h"
 #include "UpdateJournal.h"
 #include "TemporalPwm.h"
@@ -2282,7 +2285,7 @@ struct Harness {
   FakeTransport transport;
   uint32_t now;
   explicit Harness(uint32_t epoch) : now(epoch) {
-    identity.begin(); // no device_cfg in the stub, so the compiled id applies
+    netconf.begin(); // no net_cfg in the stub, so the compiled id applies
     safety.begin();
     control.begin();
     control.confirmRearm();
@@ -2437,6 +2440,145 @@ TEST(disarmed_chamber_still_persists_and_expires) {
   }
   CHECK(!d.isProgramActive());
   CHECK(g_fs.files.count("/active_program.json") == 0);
+}
+
+// ------------------------------------------------- runtime network config
+// Credentials used to be compile-time only: moving a device to another WiFi
+// meant a USB visit, and a CI-built release would have wiped them.
+TEST(net_config_validation_rejects_the_mistakes_that_silently_fail) {
+  CHECK(RuntimeConfig::validSsid("DOMOTICA"));
+  // The exact value that shipped once: printable and 26 chars long, so a
+  // length/charset check alone would have accepted it.
+  CHECK(!RuntimeConfig::validSsid("\"DOMOTICA\" // Change this"));
+  CHECK(!RuntimeConfig::validSsid(std::string(33, 'a').c_str()));
+  CHECK(!RuntimeConfig::validSsid("net\x01work"));
+  CHECK(RuntimeConfig::validSsid(""));            // empty means "use the portal"
+
+  CHECK(RuntimeConfig::validWifiPassword("12345678"));
+  CHECK(!RuntimeConfig::validWifiPassword("short")); // below the WPA2 floor
+  CHECK(!RuntimeConfig::validWifiPassword(std::string(64, 'x').c_str()));
+  CHECK(RuntimeConfig::validWifiPassword(""));       // open network
+
+  CHECK(RuntimeConfig::validBroker("abc.s1.eu.hivemq.cloud"));
+  CHECK(!RuntimeConfig::validBroker("https://abc.s1.eu.hivemq.cloud"));
+  CHECK(!RuntimeConfig::validBroker("abc.s1.eu.hivemq.cloud:8883"));
+  CHECK(!RuntimeConfig::validBroker("/path"));
+
+  CHECK(RuntimeConfig::validDeviceId("chamber-001"));
+  CHECK(!RuntimeConfig::validDeviceId("chamber/001")); // would split the topic
+  CHECK(!RuntimeConfig::validDeviceId("chamber+"));    // a wildcard
+  CHECK(!RuntimeConfig::validDeviceId(""));            // an anonymous device
+}
+
+TEST(net_config_round_trips_and_survives_a_reboot) {
+  g_nvs.reset();
+  RuntimeConfig cfg;
+  cfg.begin();
+  const std::string defaultId = cfg.deviceId();
+  CHECK(!defaultId.empty());
+
+  NetConfig want;
+  strcpy(want.ssid, "RETE-CELLA");
+  strcpy(want.wifiPassword, "pass-di-test-1");
+  strcpy(want.broker, "abc.s1.eu.hivemq.cloud");
+  want.port = 8883;
+  strcpy(want.mqttUser, "maintainer");
+  strcpy(want.mqttPassword, "chiave-mqtt-test");
+  strcpy(want.deviceId, "cella-cucina");
+
+  String err;
+  CHECK(cfg.save(want, err));
+  CHECK(err.length() == 0);
+  CHECK(std::string(cfg.ssid()) == "RETE-CELLA");
+  CHECK(std::string(cfg.deviceId()) == "cella-cucina");
+  CHECK(cfg.storedProvisioned());
+  CHECK(cfg.overriding());
+
+  // "Reboot": a fresh instance reads the same partition.
+  RuntimeConfig after;
+  after.begin();
+  CHECK(std::string(after.ssid()) == "RETE-CELLA");
+  CHECK(std::string(after.wifiPassword()) == "pass-di-test-1");
+  CHECK(std::string(after.broker()) == "abc.s1.eu.hivemq.cloud");
+  CHECK(std::string(after.mqttUser()) == "maintainer");
+  CHECK(std::string(after.deviceId()) == "cella-cucina");
+}
+
+TEST(net_config_rejects_bad_values_and_keeps_the_previous_block) {
+  g_nvs.reset();
+  RuntimeConfig cfg;
+  cfg.begin();
+  const std::string before = cfg.ssid();
+
+  NetConfig bad;
+  strcpy(bad.ssid, "ok");
+  strcpy(bad.wifiPassword, "abc");            // too short
+  String err;
+  CHECK(!cfg.save(bad, err));
+  CHECK(err.length() > 0);
+  CHECK(std::string(cfg.ssid()) == before);
+  CHECK(!cfg.storedProvisioned());
+
+  NetConfig worse;
+  strcpy(worse.broker, "https://broker/");
+  CHECK(!cfg.save(worse, err));
+
+  NetConfig idBad;
+  strcpy(idBad.deviceId, "a/b");
+  CHECK(!cfg.save(idBad, err));
+}
+
+TEST(net_config_corruption_falls_back_to_compiled_defaults) {
+  g_nvs.reset();
+  RuntimeConfig cfg;
+  cfg.begin();
+  NetConfig want;
+  strcpy(want.ssid, "RETE-CELLA");
+  strcpy(want.wifiPassword, "pass-di-test-1");
+  strcpy(want.deviceId, "cella-cucina");
+  String err;
+  CHECK(cfg.save(want, err));
+
+  // Half the block changed without the checksum noticing: refuse to trust it.
+  g_nvs.kv["net_cfg|ssid"] = "ALTRA-RETE";
+
+  RuntimeConfig after;
+  after.begin();
+  CHECK(!after.storedProvisioned());
+  CHECK(std::string(after.ssid()) != "ALTRA-RETE");
+  CHECK(std::string(after.deviceId()) == "cella-cucina" ? false : true);
+}
+
+TEST(net_config_clear_restores_the_compiled_build) {
+  g_nvs.reset();
+  RuntimeConfig cfg;
+  cfg.begin();
+  const std::string compiled = cfg.ssid();
+  NetConfig want;
+  strcpy(want.ssid, "RETE-CELLA");
+  strcpy(want.wifiPassword, "pass-di-test-1");
+  strcpy(want.deviceId, "cella-cucina");
+  String err;
+  CHECK(cfg.save(want, err));
+  CHECK(std::string(cfg.ssid()) == "RETE-CELLA");
+  CHECK(cfg.clear());
+  CHECK(std::string(cfg.ssid()) == compiled);
+  CHECK(!cfg.overriding());
+}
+
+TEST(release_public_key_is_embedded_and_canonical) {
+  // The device and the signer must agree on this string. If they drift, every
+  // release is refused at the device and no error message says why.
+  const std::string pem = RELEASE_PUBLIC_KEY_PEM;
+  CHECK(pem.rfind("-----BEGIN PUBLIC KEY-----", 0) == 0);
+  CHECK(pem.find("-----END PUBLIC KEY-----\n") != std::string::npos);
+  // 178 bytes: the exact length of a DER SubjectPublicKeyInfo for prime256v1 in
+  // ASCII armour. The MFkwEw... prefix is the fixed ASN.1 header of a P-256
+  // public key, so this asserts the curve, not just that something is there.
+  CHECK(strlen(RELEASE_PUBLIC_KEY_PEM) == 178);
+  CHECK(pem.find("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE") != std::string::npos);
+  CHECK(pem.find('\r') == std::string::npos);
+  CHECK(pem.find("PRIVATE KEY") == std::string::npos); // never the private half
 }
 
 // -------------------------------------------------------------------- runner

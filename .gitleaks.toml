@@ -70,6 +70,9 @@ paths = [
   '''(^|/)\.env$''',
   '''(^|/)\.env\.[^/]+$''',
   '''(^|/)firmware/include/secrets\.h$''',
+  # The local half of the release key pair. Git-ignored; the commit-side rules
+  # still fire if anyone tries to add it.
+  '''(^|/)keys/release_signing\.key$''',
   # The wokwi environment's fixed, public simulator token is covered by the
   # `wokwi-sim-token` value allowlist, so the file itself stays scanned.
   # Build output and local working notes, all git-ignored: a fresh CI checkout
@@ -80,6 +83,9 @@ paths = [
   # The dashboard's default tenant, hardcoded for the single deployment this
   # repository serves (see the concern noted in Task 5's report).
   '''(^|/)webapp/src/components/ConnectionSettings\.tsx$''',
+  # The generator parses credential-shaped lines; that is its job. A real secret
+  # landing here would be a reviewed code change, not a config edit.
+  '''(^|/)tools/gen-secrets\.js$''',
   # Documentation examples, not live values.
   '''(^|/)\.env\.example$''',
 ]

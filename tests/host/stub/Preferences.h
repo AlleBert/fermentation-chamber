@@ -35,6 +35,7 @@ class Preferences {
 public:
   bool begin(const char *name, bool readOnly = false);
   void end();
+  bool clear();
 
   bool isKey(const char *key) { return open_ && g_nvs.has(ns_, key); }
 

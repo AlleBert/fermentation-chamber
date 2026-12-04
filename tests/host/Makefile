@@ -28,7 +28,7 @@ SOURCES    := test_main.cpp stubs.cpp \
               $(FW)/src/AuthToken.cpp \
               $(FW)/src/ControlLogic.cpp \
               $(FW)/src/FirmwareUpdateManager.cpp \
-              $(FW)/src/DeviceIdentity.cpp \
+              $(FW)/src/RuntimeConfig.cpp \
               $(FW)/src/HumidityControl.cpp \
               $(FW)/src/LoopController.cpp \
               $(FW)/src/MqttCommand.cpp \

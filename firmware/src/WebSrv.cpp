@@ -1,5 +1,55 @@
 #include "WebSrv.h"
 #include "AuthToken.h"
+
+// The recovery portal. Deliberately served by the firmware rather than from the
+// built bundle: it has to work when the device has no network at all and its
+// LittleFS copy is stale, which is exactly the case it exists for.
+static const char SETUP_PAGE_HTML[] = R"HTML(<!doctype html>
+<html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cella - configurazione rete</title>
+<style>
+ body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:20px;background:#faf7f2;color:#1f2937}
+ h1{font-size:19px;margin:0 0 4px} p.s{margin:0 0 18px;color:#6b7280;font-size:13px}
+ label{display:block;font-size:12px;margin:12px 0 3px;color:#374151}
+ input{width:100%;padding:9px;border:1px solid #d1d5db;border-radius:8px;font-size:15px}
+ button{margin-top:18px;width:100%;padding:13px;border:0;border-radius:10px;background:#b08968;color:#fff;font-size:15px}
+ #out{margin-top:14px;font-size:13px;white-space:pre-wrap}
+</style></head><body>
+<h1>Configurazione rete</h1>
+<p class="s">La scheda non ha una rete valida. Inserisci WiFi e broker; niente
+ di quello che scrivi viene mostrato di nuovo per intero.</p>
+<form id="f">
+ <label>SSID della rete (2,4 GHz)</label><input name="ssid" required maxlength="32">
+ <label>Password WiFi</label><input name="wifiPassword" type="password" maxlength="63">
+ <label>Broker MQTT (solo host)</label><input name="broker" maxlength="128">
+ <label>Porta</label><input name="port" type="number" value="8883">
+ <label>Utente MQTT</label><input name="mqttUser" maxlength="64">
+ <label>Password MQTT</label><input name="mqttPassword" type="password" maxlength="128">
+ <label>Identificativo scheda</label><input name="deviceId" maxlength="32">
+ <label>Token dispositivo (X-Api-Token)</label><input name="token" type="password" required>
+ <button>Salva e applica</button>
+</form>
+<div id="out"></div>
+<script>
+const $=document.getElementById.bind(document);
+async function load(){try{const r=await fetch('/api/config');const j=await r.json();
+ $('out').textContent='Attuale: SSID '+(j.ssid||'(vuoto)')+'  broker '+(j.broker||'(vuoto)')+
+ '  id '+(j.device_id||'(vuoto)')+'\npassword impostate: WiFi '+(j.wifi_password_set?'si':'no')+
+ ', MQTT '+(j.mqtt_password_set?'si':'no');
+ if(j.ssid)$('f').ssid.value=j.ssid; if(j.broker)$('f').broker.value=j.broker;
+ if(j.mqtt_user)$('f').mqttUser.value=j.mqtt_user; if(j.device_id)$('f').deviceId.value=j.device_id;
+ }catch(e){$('out').textContent='lettura fallita: '+e}}
+$('f').addEventListener('submit',async ev=>{ev.preventDefault();
+ const d=Object.fromEntries(new FormData(ev).entries());
+ const token=d.token;delete d.token;d.deviceId||(d.deviceId=undefined);
+ $('out').textContent='invio...';
+ try{const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Token':token},body:JSON.stringify(d)});
+  const j=await r.json();
+  $('out').textContent=(r.ok?'OK: ':'ERRORE (HTTP '+r.status+'): ')+(j.message||'')+(r.ok?'\nRiavvia la scheda per applicare il broker.':'');
+ }catch(e){$('out').textContent='invio fallito: '+e}});
+load();
+</script></body></html>)HTML";
 #include <LittleFS.h>
 
 WebServerManager::WebServerManager(NetworkLink *network, APIHandler *api)
@@ -165,6 +215,17 @@ void WebServerManager::setupStaticFiles() {
 void WebServerManager::setupAPIEndpoints() {
   DEBUG_PRINTLN("Registering API endpoints...");
 
+  // Plain read of the (non-secret) network view: reachable without a token so a
+  // phone joined to the recovery access point can see what is currently set.
+  server.on("/api/config", HTTP_GET, [this](AsyncWebServerRequest *request) {
+    request->send(200, "application/json", api->getConfigJson());
+  });
+
+  server.on(
+      "/setup", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        request->send(200, "text/html", String(SETUP_PAGE_HTML));
+      });
+
   server.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
     request->send(200, "application/json", api->getStatusJson(network));
   });
@@ -218,6 +279,7 @@ void WebServerManager::setupAPIEndpoints() {
       {"/api/humidifier", &APIHandler::handleSetHumidifier},
       {"/api/mode", &APIHandler::handleSetMode},
       {"/api/pid", &APIHandler::handleSetPID},
+      {"/api/config", &APIHandler::handleSaveConfig},
       {"/api/pid/humidity", &APIHandler::handleSetHumidityPID},
       {"/api/presets", &APIHandler::handleCreatePreset},
       {"/api/program/start", &APIHandler::handleStartProgram}};
@@ -450,6 +512,9 @@ void WebServerManager::setupWebSocket() {
   });
   server.addHandler(&ws);
 }
+
+
+
 
 bool WebServerManager::isWsAuthenticated(uint32_t id) const {
   for (unsigned char i = 0; i < kAuthSlots; i++)

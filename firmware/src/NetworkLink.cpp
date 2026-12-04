@@ -12,20 +12,20 @@ bool NetworkLink::begin() {
 }
 
 bool NetworkLink::connect() {
-  if (WIFI_SSID[0] == '\0') {
+  if (netconf.ssid()[0] == '\0') {
     DEBUG_PRINTLN("WiFi is not configured.");
     return false;
   }
 
   DEBUG_PRINTLN("Connecting to WiFi...");
   DEBUG_PRINT("SSID: ");
-  DEBUG_PRINTLN(WIFI_SSID);
+  DEBUG_PRINTLN(netconf.ssid());
 
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(WIFI_HOSTNAME);
   // Support for hidden networks: connect=true forces connection even if SSID is
   // not broadcast
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD, 0, NULL, true);
+  WiFi.begin(netconf.ssid(), netconf.wifiPassword(), 0, NULL, true);
 
   unsigned long startTime = millis();
   while (WiFi.status() != WL_CONNECTED) {
@@ -69,13 +69,34 @@ void NetworkLink::onConnected() {
 void NetworkLink::update() {
   const bool up = (WiFi.status() == WL_CONNECTED);
 
+  if (up) {
+    if (_apActive) {
+      // The stored network came back: drop the recovery AP so the portal is not
+      // sitting open next to the production network.
+      stopAccessPoint();
+      DEBUG_PRINTLN("[NET] rete recuperata, access point di recupero spento");
+    }
+    _offlineSince = 0;
+  } else if (_offlineSince == 0) {
+    _offlineSince = millis();
+  }
+
   // Edge-triggered service (re)start.
   if (up && !_wasConnected)
     onConnected();
   _wasConnected = up;
 
+  // Nothing to join, or join has been failing long enough that nobody is going
+  // to come press a button: open the portal.
+  if (!up && !netconf.hasWifi()) {
+    startAccessPoint();
+  } else if (!up && _offlineSince != 0 &&
+             (uint32_t)(millis() - _offlineSince) > SETUP_AP_AFTER_MS) {
+    startAccessPoint();
+  }
+
   // Simple reconnection logic if needed
-  if (WIFI_SSID[0] != '\0' && WiFi.status() != WL_CONNECTED) {
+  if (netconf.ssid()[0] != '\0' && WiFi.status() != WL_CONNECTED) {
     unsigned long now = millis();
     if (now - lastReconnectAttempt > 30000) { // Try to reconnect every 30s
       DEBUG_PRINTLN("WiFi lost! Attempting reconnection...");
@@ -83,6 +104,47 @@ void NetworkLink::update() {
       WiFi.reconnect();
     }
   }
+}
+
+bool NetworkLink::startAccessPoint() {
+  if (_apActive)
+    return true;
+  if (API_TOKEN[0] == '\0') {
+    // No token means no passphrase, and an open AP in the same room as a 230 V
+    // load is not acceptable: refuse instead.
+    DEBUG_PRINTLN("[NET] setup AP refused: API_TOKEN vuoto");
+    return false;
+  }
+
+  const char *id = netconf.deviceId();
+  const char *tail = strlen(id) > 4 ? id + strlen(id) - 4 : id;
+  char ssid[33];
+  snprintf(ssid, sizeof(ssid), "CHAMBER-SETUP-%s", tail);
+
+  WiFi.mode(WIFI_AP_STA);
+  if (!WiFi.softAP(ssid, API_TOKEN)) {
+    DEBUG_PRINTLN("[NET] softAP fallita");
+    WiFi.mode(WIFI_STA);
+    return false;
+  }
+  WiFi.softAPsetHostname(WIFI_HOSTNAME);
+  _apActive = true;
+  DEBUG_PRINTF("[NET] access point attivo: %s  ->  apri http://%s su /setup\n",
+               ssid, accessPointIp().c_str());
+  return true;
+}
+
+void NetworkLink::stopAccessPoint() {
+  if (!_apActive)
+    return;
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  _apActive = false;
+}
+
+String NetworkLink::accessPointIp() const {
+  IPAddress ip = WiFi.softAPIP();
+  return ip.toString();
 }
 
 bool NetworkLink::isConnected() { return WiFi.status() == WL_CONNECTED; }

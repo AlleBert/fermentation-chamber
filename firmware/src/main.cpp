@@ -9,7 +9,7 @@
 #include "HardwareManager.h"
 #include "MqttManager.h"
 #include "NetworkLink.h"
-#include "DeviceIdentity.h"
+#include "RuntimeConfig.h"
 #include "FirmwareUpdateManager.h"
 #include "FirmwareUpdateTransport.h"
 #include "UpdateJournal.h"
@@ -84,7 +84,7 @@ void setup() {
   DEBUG_PRINTLN("  ESP32 Firmware v1.0");
   DEBUG_PRINTLN("========================================\n");
 
-  identity.begin();
+  netconf.begin();
 
   // Initialize hardware
   DEBUG_PRINTLN("Step 1/5: Initializing hardware...");
@@ -138,7 +138,7 @@ void setup() {
   // ---------------- update path ----------------
   char manifestUrl[256];
   snprintf(manifestUrl, sizeof(manifestUrl), UPDATE_MANIFEST_URL,
-           identity.deviceId());
+           netconf.deviceId());
   updateManager.begin(&updateJournal, &control, &safety,
                       createUpdateTransport(manifestUrl),
                       verifyReleaseSignature, nullptr);
@@ -261,6 +261,20 @@ void loop() {
                         ustate == UpdateState::STAGED ||
                         ustate == UpdateState::REBOOTING ||
                         ustate == UpdateState::CONFIRMING;
+
+  // 0d. Remote re-arm (MQTT). Same semantics as the 3 s hold on the panel: the
+  // latch and the disarm flag are cleared, the targets are kept, and the
+  // integrators are dropped so the chamber does not restart with stale wind-up.
+  char rearmId[32] = {0};
+  if (mqtt.consumeRearmRequest(rearmId, sizeof(rearmId))) {
+    const bool wasWaiting = control.isAwaitingRearm() || safety.isEmergencyShutdown();
+    control.resetControlState();
+    control.confirmRearm();
+    safety.resetEmergency();
+    mqtt.publishRearmAck(rearmId, true,
+                         wasWaiting ? "riarmato da remoto" : "gia attivo");
+    DEBUG_PRINTLN("[MAIN] Riarmo remoto applicato");
+  }
 
   // 1. Update Hardware Manager
   hardware.update();

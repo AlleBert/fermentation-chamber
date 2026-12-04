@@ -22,6 +22,11 @@ public:
 
   bool isConnected();
   void publishUpdateStatus();
+
+  // True once when a re-arm was requested over MQTT. The id of the request is
+  // copied out so the ack can name it.
+  bool consumeRearmRequest(char *idOut, size_t cap);
+  void publishRearmAck(const char *requestId, bool applied, const char *reason);
   void publishAck(const char *msgId, const char *kind, bool applied,
                   const char *reason);
   void publishStatus(float temp, float hum, bool heater, bool humidifier,
@@ -61,6 +66,8 @@ private:
   bool _isFirstPublishPostBoot;
   UpdateState _lastPublishedUpdateState = UpdateState::IDLE;
   char _lastPublishedAvailable[24] = {0};
+  bool _rearmPending = false;
+  char _rearmId[32] = {0};
 
   // Metrics timing
   unsigned long _lastMetricsPublish;

@@ -12,6 +12,15 @@
 #ifndef RELEASE_PUBLIC_KEY_H
 #define RELEASE_PUBLIC_KEY_H
 
+// The generated header is committed. If it is missing (a fresh clone before
+// `node tools/init-signing.js` was ever run) the key stays empty and every
+// manifest is refused: an unsigned-by-accident build is not possible.
+#if __has_include("ReleasePublicKeyData.h")
+#include "ReleasePublicKeyData.h"
+#else
+#warning "no ReleasePublicKeyData.h - firmware will refuse every firmware update"
+#endif
+
 #ifndef RELEASE_PUBLIC_KEY_PEM
 #define RELEASE_PUBLIC_KEY_PEM ""
 #endif
