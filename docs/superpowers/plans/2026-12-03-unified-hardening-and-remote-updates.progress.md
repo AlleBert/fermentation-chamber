@@ -3,7 +3,7 @@
 Piano: `2026-12-03-unified-hardening-and-remote-updates.md`
 Esecuzione: **inline** dal Task 6 (scelta dell'utente: nessun subagent, modello della sessione). Review finale sul ramo a fine piano.
 
-Stato 2026-12-04: **26/27 task chiusi**; 25 sospeso su decisione dell'utente; 27 bloccato su hardware/console/quota Wokwi. Push e PR in corso.
+Stato 2026-12-04: **26/27 task chiusi**, PR #4 aperta e CI verde; 25 sospeso su decisione dell'utente; 27 bloccato su hardware/console/quota Wokwi. Push e PR in corso.
 
 Ordinamento modificato dalle ruling del pre-flight: **13 prima di 11**, **25 prima di 23**.
 8d04504 contiene i task 19+20 insieme (stesso sottomodulo). Stato: **26/27 task chiusi**, 27 bloccato su hardware/console.
