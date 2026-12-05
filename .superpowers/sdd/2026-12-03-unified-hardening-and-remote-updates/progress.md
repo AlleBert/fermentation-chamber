@@ -478,3 +478,29 @@ Follow-up (2026-12-04): broker migration HiveMQ Cloud -> EMQX Cloud serverless
   for any other host is dropped instead of restored. DEPLOYMENT.md rotation order, transport
   table and ACL section rewritten for EMQX. HiveMQ itself is abandoned, which retires the
   leaked Elena credential without a rotation step. 92/747, esp32dev 82,2%, wokwi OK, gitleaks 0.
+
+Follow-up (2026-12-05, USB flash on real hardware - first time this firmware ran on silicon):
+  Board flashed via usbipd+CH340 (esp32dev, uploadfs then upload). Two real defects only the
+  hardware exposed:
+
+  1. OTA-slot confusion: the flashed app (ota_0) was correct but the board booted a stale app
+     until otadata was cleared (boot_app0 not re-routed by the plain app upload). Erasing the
+     otadata region (0xD000/0xE000) let the bootloader fall back to ota_0; version then read
+     1.0.5 over HTTP and the MQTT path appeared.
+
+  2. MQTT callback double-parse (THE silent one, no hardware needed but no test caught it):
+     MqttManager::callback parsed the payload, then /rearm and /update branches re-parsed the
+     SAME char buffer. ArduinoJson parses non-const char* IN PLACE and rewrites it, so every
+     re-parse returned InvalidInput. Remote re-arm - the entire reason the chamber needs no
+     finger on the display after a blackout - did nothing while logging "payload non valido".
+     Fix: parse through a const pointer (copies strings, buffer stays pristine), arena doubled
+     to pay for the copies. Pinned by a host test asserting both the trap and the fix
+     (93 tests / 753 checks). After the fix + reflash: rearm/ack {applied:true,
+     pending_rearm:false} and it holds across subsequent status frames, heater stays off at
+     setpoint 0. Board confirmed on EMQX at 192.168.1.49, fw 1.0.5.
+
+  CA bundle corrected for EMQX: DigiCert Global Root G2 is what the broker chains to (leaf <-
+  Encryption Everywhere DV G2 <- G2), not ISRG/Sectigo. The 9-cert bundle failed EMQX TLS
+  outright (mbedTLS stops at the first unparseable cert, dropping needed roots); reduced to 6,
+  ordered DigiCert-first so a GitHub CA issue can never silence the broker. Live-verified
+  chain on the endpoint. esp32dev+wokwi SUCCESS, gitleaks 0, pushed, CI green.
