@@ -8,8 +8,8 @@
 ControlLogic::ControlLogic()
     : tempSetpoint(TEMP_SETPOINT_DEFAULT),
       humiditySetpoint(HUMIDITY_SETPOINT_DEFAULT), mode(MODE_AUTO),
-      pidKp(PID_KP), pidKi(PID_KI), pidKd(PID_KD), pidIntegral(0.0f),
-      pidLastError(0.0f), pidLastTime(0), manualHeater(false),
+      pidKp(PID_KP), pidKi(PID_KI), pidKd(PID_KD), pidLastError(0.0f),
+      pidLastTime(0), manualHeater(false),
       manualHumidifier(false), autotuneOverride(false),
       autotuneHeaterState(false), lastControlUpdate(0), programActive(false),
       programName(""), programStartTime(0), programDurationSec(0),
@@ -24,6 +24,10 @@ void ControlLogic::begin() {
   // Load PID parameters with CRC32 validation
   loadPIDParametersFromFlash();
 
+  loadConfig();
+
+  _thermal.begin(makeThermalConfig(pidKp, pidKi, pidKd));
+  _thermal.setpoint(tempSetpoint);
   pidLastTime = millis();
 
   // Load saved program if exists
@@ -38,52 +42,66 @@ void ControlLogic::begin() {
   humidityControl->begin();
 }
 
-void ControlLogic::setTemperatureSetpoint(float temp) {
+bool ControlLogic::setTemperatureSetpoint(float temp) {
   // SECURITY GATE: Prevent changes during autotune
   if (autotuneOverride ||
       (humidityControl && humidityControl->isAutotuneRunning())) {
     DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
-    return;
+    return false;
   }
 
-  // Allow 0.0 as a special "OFF" value, otherwise clamp to safety range
+  // 0.0 is the documented "off" value; anything else must be in range. The
+  // constrain() that used to live here silently turned a 5 into a 15 and still
+  // answered 200.
   if (temp < 0.1f) {
     tempSetpoint = 0.0f;
+  } else if (temp < TEMP_MIN || temp > TEMP_MAX) {
+    DEBUG_PRINTF("[SET] temperature setpoint %.1f outside %.0f-%.0f, refused\n",
+                 temp, (double)TEMP_MIN, (double)TEMP_MAX);
+    return false;
   } else {
-    tempSetpoint = constrain(temp, TEMP_MIN, TEMP_MAX);
+    tempSetpoint = temp;
   }
   DEBUG_PRINTF("Temperature setpoint: %.1f°C\n", tempSetpoint);
 
-  // Reset PID integral when setpoint changes
-  pidIntegral = 0.0f;
+  // setpoint() zeroes the integral: a step of several degrees is a new goal,
+  // not an error to remember.
+  _thermal.setpoint(tempSetpoint);
+  saveConfigDebounced();
+  return true;
 }
 
-void ControlLogic::setHumiditySetpoint(float humidity) {
+bool ControlLogic::setHumiditySetpoint(float humidity) {
   // SECURITY GATE: Prevent changes during autotune
   if (autotuneOverride ||
       (humidityControl && humidityControl->isAutotuneRunning())) {
     DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
-    return;
+    return false;
   }
 
-  // Allow 0.0 as a special "OFF" value, otherwise clamp to safety range
   if (humidity < 0.1f) {
     humiditySetpoint = 0.0f;
+  } else if (humidity < HUMIDITY_MIN || humidity > HUMIDITY_MAX) {
+    DEBUG_PRINTF("[SET] humidity setpoint %.1f outside %.0f-%.0f, refused\n",
+                 humidity, (double)HUMIDITY_MIN, (double)HUMIDITY_MAX);
+    return false;
   } else {
-    humiditySetpoint = constrain(humidity, HUMIDITY_MIN, HUMIDITY_MAX);
+    humiditySetpoint = humidity;
   }
   DEBUG_PRINTF("Humidity setpoint: %.1f%%\n", humiditySetpoint);
+  saveConfigDebounced();
+  return true;
 }
 
 float ControlLogic::getTemperatureSetpoint() { return tempSetpoint; }
 float ControlLogic::getHumiditySetpoint() { return humiditySetpoint; }
 
-void ControlLogic::setMode(ControlMode newMode) {
+bool ControlLogic::setMode(ControlMode newMode) {
   // SECURITY GATE: Prevent changes during autotune
   if (autotuneOverride ||
       (humidityControl && humidityControl->isAutotuneRunning())) {
     DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
-    return;
+    return false;
   }
 
   if (mode != newMode) {
@@ -91,11 +109,11 @@ void ControlLogic::setMode(ControlMode newMode) {
     DEBUG_PRINTF("Control mode: %s\n", mode == MODE_AUTO ? "AUTO" : "MANUAL");
 
     // Reset PID when switching to auto
-    if (mode == MODE_AUTO) {
-      pidIntegral = 0.0f;
-      pidLastError = 0.0f;
-    }
+    if (mode == MODE_AUTO)
+      _thermal.setpoint(tempSetpoint);
+    saveConfigDebounced();
   }
+  return true;
 }
 
 ControlMode ControlLogic::getMode() { return mode; }
@@ -130,6 +148,22 @@ void ControlLogic::update(float currentTemp, float currentHumidity,
     isPidDirty = false;
   }
 
+  // Same debounce pattern as the PID store: a slider drag is one write, not 40.
+  if (_cfgDirty && (millis() - _lastCfgChangeMs > PID_SAVE_DEBOUNCE_MS))
+    saveConfig();
+
+  // The re-arm gate: outputs stay off, but only after the bookkeeping above has
+  // run. Putting it first (as it was) meant a chamber waiting to be armed never
+  // expired its program, never flushed the debounced PID save and never wrote
+  // the config namespace - so setpoints an operator typed while it waited were
+  // silently lost on the next reboot, which is the exact opposite of what Task 16
+  // is for.
+  if (_awaitingRearm) {
+    heaterOutput = false;
+    humidifierOutput = false;
+    return;
+  }
+
   // Check for autotune override first
   if (autotuneOverride) {
     heaterOutput = autotuneHeaterState;
@@ -159,69 +193,56 @@ void ControlLogic::update(float currentTemp, float currentHumidity,
   }
 }
 
+LoopConfig ControlLogic::makeThermalConfig(float kp, float ki, float kd) {
+  LoopConfig c;
+  c.kp = kp;
+  c.ki = ki;
+  c.kd = kd;
+  // The band `output > 0` never had: inside it the demand is met, so the SSR
+  // rests instead of switching on float noise either side of the setpoint.
+  c.deadband = TEMP_HYSTERESIS;
+  c.outMin = PID_OUTPUT_MIN;
+  c.outMax = PID_OUTPUT_MAX;
+  // Slow window on purpose: the chamber's time constant is minutes, and a 2 min
+  // duty window with a 10 s minimum pulse keeps the SSR from short-cycling.
+  c.windowMs = TEMP_PWM_WINDOW_MS;
+  c.minOnMs = TEMP_MIN_ON_MS;
+  c.minOffMs = TEMP_MIN_OFF_MS;
+  c.medianTaps = 1;
+  c.inputMin = -40.0f;
+  c.inputMax = 125.0f;
+  c.gateIntegralAtSaturation = true;
+  c.useDerivative = true;
+  c.integralLimit = 50.0f;
+  return c;
+}
+
 bool ControlLogic::computeTemperatureControl(float current, float setpoint) {
   if (setpoint < 0.1f) {
+    if (_thermal.currentSetpoint() >= 0.1f)
+      _thermal.setpoint(0.0f);
     return false; // OFF
   }
 
-  // Calculate PID output
-  float output = computePID(current, setpoint);
+  if (fabsf(setpoint - _thermal.currentSetpoint()) > 0.001f)
+    _thermal.setpoint(setpoint);
 
-  // For simplicity with regular SSR, we treat PID output as a probability
-  // or simple threshold since we have a fast loop.
-  // Ideally this would be a slow PWM (e.g. 10s cycle).
-  return output > 0;
+  float duty = 0.0f;
+  _thermal.sample(current, millis(), duty);
+  bool on = false;
+  _thermal.outputs(on, millis());
+  return on;
 }
 
 float ControlLogic::computePID(float current, float setpoint) {
-  unsigned long now = millis();
-  float dt = (float)(now - pidLastTime) / 1000.0f; // dt in seconds
-
-  if (dt < 0.1f) {
-    return (pidKp * (setpoint - current)) +
-           (pidKi * pidIntegral); // Simplified if too fast
-  }
-
-  float error = setpoint - current;
-
-  // Proportional term
-  float P = pidKp * error;
-
-  // Integral term with anti-windup
-  pidIntegral += error * dt;
-  pidIntegral = constrain(pidIntegral, -50.0f, 50.0f);
-  float I = pidKi * pidIntegral;
-
-  // Derivative term
-  float derivative = (error - pidLastError) / dt;
-  float D = pidKd * derivative;
-
-  curP = P;
-  curI = I;
-  curD = D;
-  curOutput = curP + curI + curD;
-
-  // Update history
-  pidLastError = error;
-  pidLastTime = now;
-
-  return curOutput;
-}
-
-bool ControlLogic::computeHumidityControl(float current, float setpoint) {
-  if (setpoint < 0.1f) {
-    return false; // OFF
-  }
-
-  float error = setpoint - current;
-
-  if (error > HUMIDITY_HYSTERESIS) {
-    return true; // Turn ON
-  } else if (error < -HUMIDITY_HYSTERESIS) {
-    return false; // Turn OFF
-  }
-
-  return (error > 0); // Default if in band
+  // Debug/autotune view of the demanded duty. It runs the same LoopController,
+  // so there is one law and one integral, not a second copy that can drift.
+  float duty = 0.0f;
+  if (setpoint >= 0.1f &&
+      fabsf(setpoint - _thermal.currentSetpoint()) > 0.001f)
+    _thermal.setpoint(setpoint);
+  _thermal.sample(current, millis(), duty);
+  return duty;
 }
 
 // PID Validation
@@ -300,26 +321,41 @@ void ControlLogic::loadPIDParametersFromFlash() {
       DEBUG_PRINTF("[PID] Loaded from Flash: Kp=%.2f, Ki=%.2f, Kd=%.2f (CRC "
                    "OK, seq=%u)\n",
                    pidKp, pidKi, pidKd, currentFwSeq);
+    } else if (savedCrc == 0) {
+      // No stored CRC means the namespace was never written: a fresh board,
+      // not a corrupted one. It is not a CRC error.
+      pidKp = PID_KP;
+      pidKi = PID_KI;
+      pidKd = PID_KD;
+      DEBUG_PRINTLN("[PID] NVS namespace empty - using defaults from Config.h");
     } else {
-      // CRC mismatch or no CRC - use defaults
+      // CRC mismatch - the stored gains do not match their own checksum
       metrics.crcErrors++;
       pidKp = PID_KP;
       pidKi = PID_KI;
       pidKd = PID_KD;
-      DEBUG_PRINTLN(
-          "[PID] Flash corrupted or empty - using defaults from Config.h");
+      DEBUG_PRINTLN("[PID] Flash corrupted (CRC mismatch) - using defaults");
     }
     prefs.end();
+  } else {
+    // begin() failing printed nothing at all, so an operator could not tell
+    // "restored from flash" from "silently reset to defaults" after a power cut.
+    pidKp = PID_KP;
+    pidKi = PID_KI;
+    pidKd = PID_KD;
+    DEBUG_PRINTLN(
+        "[PID] NVS namespace empty or unavailable - using defaults from "
+        "Config.h");
   }
 }
 
 // Set PID Parameters with versioning
-void ControlLogic::setPIDParameters(float kp, float ki, float kd,
+bool ControlLogic::setPIDParameters(float kp, float ki, float kd,
                                     uint64_t version) {
   // Validation
   if (!validatePID(kp, ki, kd)) {
     DEBUG_PRINTLN("[PID] setPIDParameters rejected: validation failed");
-    return;
+    return false;
   }
 
   // Version check: reject if older than last applied (unless version is 0 = no
@@ -327,7 +363,7 @@ void ControlLogic::setPIDParameters(float kp, float ki, float kd,
   if (version != 0 && version < lastAppliedVersion) {
     DEBUG_PRINTF("[PID] Rejected obsolete version: %llu < %llu\n", version,
                  lastAppliedVersion);
-    return;
+    return false;
   }
 
   // Apply to RAM immediately
@@ -341,12 +377,14 @@ void ControlLogic::setPIDParameters(float kp, float ki, float kd,
   isPidDirty = true;
   lastPidUpdateMillis = millis();
 
-  // Reset integral when parameters change
-  pidIntegral = 0.0f;
+  // tune() drops the integral too: the accumulated error is no longer a
+  // meaningful contribution under different gains.
+  _thermal.tune(kp, ki, kd);
 
   DEBUG_PRINTF(
       "[PID] Updated (RAM): Kp=%.2f, Ki=%.2f, Kd=%.2f (ver=%llu, fw_seq=%u)\n",
       pidKp, pidKi, pidKd, version, currentFwSeq);
+  return true;
 }
 
 // Get PID Parameters (original signature)
@@ -357,10 +395,15 @@ void ControlLogic::getPIDParameters(float &kp, float &ki, float &kd) {
 }
 
 // Humidity PI Interface
-void ControlLogic::setHumidityPIParameters(float kp, float ki,
+bool ControlLogic::setHumidityPIParameters(float kp, float ki,
                                            uint64_t version) {
+  // The sequence used to advance before the update was even attempted, so a
+  // rejected write still moved a visible counter.
+  if (!humidityControl->setPIParameters(kp, ki, version)) {
+    return false;
+  }
   currentFwSeq++; // Increment global sequence for unified versioning
-  humidityControl->setPIParameters(kp, ki, version);
+  return true;
 }
 
 void ControlLogic::getHumidityDebug(float &dc, float &integral) {
@@ -378,13 +421,20 @@ void ControlLogic::getHumidityPIParameters(float &kp, float &ki,
   humidityControl->getPIParameters(kp, ki, version);
 }
 
-bool ControlLogic::startHumidityAutotune() {
+bool ControlLogic::startHumidityAutotune() {  // always false, see below
   if (mode != MODE_AUTO)
     return false;
   return humidityControl->startAutotune();
 }
 
 void ControlLogic::abortHumidityAutotune() { humidityControl->abortAutotune(); }
+
+void ControlLogic::resetControlState() {
+  _thermal.resetState();
+  _thermal.setpoint(tempSetpoint);
+  if (humidityControl)
+    humidityControl->resetControlState();
+}
 
 bool ControlLogic::isHumidityAutotuneRunning() {
   return humidityControl->isAutotuneRunning();
@@ -394,16 +444,8 @@ HumAutotuneResults ControlLogic::getHumidityAutotuneResults() {
   if (humidityControl) {
     return humidityControl->getResults();
   }
-  HumAutotuneResults dummy;
-  dummy.success = false;
-  return dummy;
-}
-
-HumAutotuneState ControlLogic::getHumidityAutotuneState() {
-  if (humidityControl) {
-    return humidityControl->getAutotuneState();
-  }
-  return H_AT_IDLE;
+  // Value-initialized: every member defaults to zero/false, not to the stack.
+  return HumAutotuneResults{};
 }
 
 // Get PID Parameters with version
@@ -450,18 +492,32 @@ void ControlLogic::setAutotuneOverride(bool enable, bool heaterState) {
   autotuneHeaterState = heaterState;
 }
 
-void ControlLogic::startProgram(const String &name, float temp, float humidity,
+bool ControlLogic::startProgram(const String &name, float temp, float humidity,
                                 uint32_t durationMinutes) {
   // SECURITY GATE
   if (autotuneOverride ||
       (humidityControl && humidityControl->isAutotuneRunning())) {
     DEBUG_PRINTLN("[SEC] Command Rejected: Autotune Active");
-    return;
+    return false;
+  }
+
+  // 0 is not a program, and 43200 minutes is 30 days. Without a bound the
+  // multiply below wrapped in uint32: 71582734 minutes became a program of a
+  // few seconds, which then "completed" on its own.
+  if (durationMinutes == 0 || durationMinutes > 43200) {
+    DEBUG_PRINTF("[PROG] rejected: duration %u min out of 1..43200\n",
+                 durationMinutes);
+    return false;
+  }
+
+  if (!isTemperatureSetpointValid(temp) || !isHumiditySetpointValid(humidity)) {
+    DEBUG_PRINTLN("[PROG] rejected: program target outside the setpoint range");
+    return false;
   }
 
   DEBUG_PRINTLN("--- DEBUG: startProgram called ---");
   programName = name;
-  programDurationSec = durationMinutes * 60;
+  programDurationSec = (uint32_t)((uint64_t)durationMinutes * 60u);
   programStartTime = millis();
   programActive = true;
 
@@ -474,6 +530,7 @@ void ControlLogic::startProgram(const String &name, float temp, float humidity,
   DEBUG_PRINTF("Program started: %s, %.1fC, %.1f%%, %um\n", name.c_str(), temp,
                humidity, durationMinutes);
   DEBUG_PRINTF("--- DEBUG: programActive is now: %d ---\n", programActive);
+  return true;
 }
 
 void ControlLogic::stopProgram() {
@@ -495,7 +552,11 @@ void ControlLogic::stopProgram() {
 }
 
 void ControlLogic::saveProgramState() {
-  File file = LittleFS.open("/active_program.json", "w");
+  // Write the temp file, then rename. A reboot in the middle of the old
+  // in-place rewrite truncated /active_program.json, and the truncated parse
+  // yielded a program of zeros that "restored" as an expired run.
+  const char *tmp = "/active_program.json.tmp";
+  File file = LittleFS.open(tmp, "w");
   if (!file)
     return;
 
@@ -506,8 +567,18 @@ void ControlLogic::saveProgramState() {
   doc["temp"] = tempSetpoint;
   doc["hum"] = humiditySetpoint;
 
-  serializeJson(doc, file);
+  size_t written = serializeJson(doc, file);
   file.close();
+  if (written == 0) {
+    LittleFS.remove(tmp);
+    DEBUG_PRINTLN("[PROG] save serialized nothing - previous state kept");
+    return;
+  }
+  LittleFS.remove("/active_program.json");
+  if (!LittleFS.rename(tmp, "/active_program.json")) {
+    DEBUG_PRINTLN("[PROG] rename failed - previous state kept");
+    LittleFS.remove(tmp);
+  }
 }
 
 void ControlLogic::loadProgramState() {
@@ -530,6 +601,20 @@ void ControlLogic::loadProgramState() {
   uint32_t remaining = doc["remaining"];
   float temp = doc["temp"];
   float hum = doc["hum"];
+
+  // A corrupt file must not be able to invent a program. durationMinutes is
+  // bounded at 43200 (72 h) by startProgram, so anything larger, or a remaining
+  // that exceeds the total, means the bytes are not a state we wrote - and the
+  // arithmetic below turns a huge `remaining` into a start time years in the
+  // past, i.e. a program that never ends.
+  const uint32_t kMaxProgramSeconds = 43200u * 60u;
+  if (totalDuration == 0 || totalDuration > kMaxProgramSeconds ||
+      remaining > totalDuration) {
+    DEBUG_PRINTF("[PROG] stored program impossible (dur=%u rem=%u) - discarded\n",
+                 totalDuration, remaining);
+    clearProgramState();
+    return;
+  }
 
   if (remaining > 0) {
     // Restore program active state
@@ -563,4 +648,91 @@ uint32_t ControlLogic::getProgramRemainingSeconds() const {
     return 0;
 
   return programDurationSec - elapsed;
+}
+
+// ---------------------------------------------- persisted intent and re-arm
+namespace {
+const char *const CFG_NS = "ctrl_cfg";
+
+uint32_t cfgChecksum(float tsp, float hsp, int mode, bool armed) {
+  float vals[2] = {tsp, hsp};
+  uint32_t crc = crc32_le(0, (const uint8_t *)vals, sizeof(vals));
+  crc = crc32_le(crc, (const uint8_t *)&mode, sizeof(mode));
+  const unsigned char a = armed ? 1 : 0;
+  return crc32_le(crc, &a, sizeof(a));
+}
+} // namespace
+
+bool ControlLogic::saveConfig() {
+  Preferences prefs;
+  if (!prefs.begin(CFG_NS, false)) {
+    DEBUG_PRINTLN("[CFG] NVS unavailable - setpoints not persisted");
+    return false;
+  }
+  const int modeVal = (mode == MODE_AUTO) ? 1 : 0;
+  const bool armed = !_awaitingRearm;
+  prefs.putFloat("tsp", tempSetpoint);
+  prefs.putFloat("hsp", humiditySetpoint);
+  prefs.putInt("mode", modeVal);
+  prefs.putBool("armed", armed);
+  prefs.putUInt("crc", cfgChecksum(tempSetpoint, humiditySetpoint, modeVal, armed));
+  prefs.end();
+  _cfgDirty = false;
+  return true;
+}
+
+bool ControlLogic::loadConfig() { return loadConfigFromFlash(); }
+
+bool ControlLogic::loadConfigFromFlash() {
+  // The gate starts closed on every boot, whatever is stored: persisting the
+  // intent to heat is not the same as being allowed to heat.
+  _awaitingRearm = true;
+
+  Preferences prefs;
+  if (!prefs.begin(CFG_NS, true)) {
+    DEBUG_PRINTLN("[CFG] namespace empty - compiled defaults, re-arm required");
+    return false;
+  }
+  const float tsp = prefs.getFloat("tsp", tempSetpoint);
+  const float hsp = prefs.getFloat("hsp", humiditySetpoint);
+  const int modeVal = prefs.getInt("mode", mode == MODE_AUTO ? 1 : 0);
+  const bool armed = prefs.getBool("armed", false);
+  const uint32_t crc = prefs.getUInt("crc", 0);
+  prefs.end();
+
+  if (crc == 0 || crc != cfgChecksum(tsp, hsp, modeVal, armed)) {
+    // Corrupt: keep the compiled defaults rather than restoring a half-read
+    // setpoint, and above all rather than "0 then heat".
+    metrics.crcErrors++;
+    DEBUG_PRINTLN("[CFG] CRC mismatch - compiled defaults kept, re-arm required");
+    return false;
+  }
+
+  // Range-check on the way in as well: a plausible-but-wrong stored value must
+  // not become a 90 C target the moment a human presses re-arm.
+  tempSetpoint = (tsp < 0.1f) ? 0.0f : constrain(tsp, TEMP_MIN, TEMP_MAX);
+  humiditySetpoint =
+      (hsp < 0.1f) ? 0.0f : constrain(hsp, HUMIDITY_MIN, HUMIDITY_MAX);
+  mode = (modeVal == 0) ? MODE_MANUAL : MODE_AUTO;
+  programActive = false; // programs are LittleFS-owned and win by themselves
+
+  DEBUG_PRINTF("[CFG] restored tsp=%.1f hsp=%.1f mode=%s (armed=%d)\n",
+               tempSetpoint, humiditySetpoint,
+               mode == MODE_AUTO ? "AUTO" : "MANUAL", (int)armed);
+  DEBUG_PRINTLN("[CFG] outputs stay OFF until a human re-arms");
+  return true;
+}
+
+void ControlLogic::saveConfigDebounced() {
+  _cfgDirty = true;
+  _lastCfgChangeMs = millis();
+}
+
+void ControlLogic::confirmRearm() {
+  _awaitingRearm = false;
+  _thermal.setpoint(tempSetpoint); // drop anything carried across the blackout
+  if (humidityControl)
+    humidityControl->resetControlState();
+  saveConfig();
+  DEBUG_PRINTLN("[CFG] re-armed by human confirmation");
 }

@@ -1,17 +1,43 @@
 // TypeScript type definitions for Fermentation Chamber API
 // This file is shared between frontend and documentation
 
+export interface UpdateStatus {
+    state: 'idle' | 'pending' | 'deferred' | 'downloading' | 'verifying' |
+        'staged' | 'rebooting' | 'confirming' | 'succeeded' | 'failed' |
+        'cancelled' | 'rolled-back' | string;
+    release_id?: string;
+    request_id?: string;
+    reason?: string;
+    boot_attempts?: number;
+    lease_expires_at?: number;
+    device_id?: string;
+    firmware_version?: string;
+    available_release?: string;
+    available_version?: string;
+    availability_reason?: string;
+    installed_version?: string;
+}
+
+export interface RearmAck {
+    requestId?: string;
+    applied: boolean;
+    reason?: string;
+    pending_rearm?: boolean;
+}
+
 export interface SystemStatus {
     temperature: number;
     humidity: number;
-    device_id?: string;
+    pending_rearm?: boolean;
+    fs?: { mounted: boolean; formatted: boolean };
     setpoints: {
         temperature: number;
         humidity: number;
     };
     heater: boolean;
     humidifier: boolean;
-    fan: boolean;
+    rssi?: number;
+    device_id?: string;
     heater_power?: number;
     cycle_energy?: number;
     cycle_cost?: number;
@@ -31,7 +57,7 @@ export interface SystemStatus {
         ki: number;
     };
     mode: 'auto' | 'manual';
-    errors: string[];
+    errors?: string[];
     uptime: number;
     // System Info (optional as they are static)
     ip?: string;
@@ -41,11 +67,6 @@ export interface SystemStatus {
         tempMax: number;
         tempMin: number;
         heaterTimeout: number;
-    };
-    wifi?: {
-        rssi: number;
-        ip: string;
-        ssid: string;
     };
     active_program?: {
         active: boolean;
@@ -84,23 +105,23 @@ export interface ApiResponse {
     message: string;
 }
 
+export interface WebSocketAuth {
+    type: 'auth';
+    ok: boolean;
+}
+
 export interface WebSocketUpdate {
     type: 'update';
-    data: {
-        temperature: number;
-        humidity: number;
-        heater: boolean;
-        humidifier: boolean;
-        fan: boolean;
-        timestamp: number;
-    };
+    // The device pushes its whole status object on /ws: the same payload as
+    // GET /api/status. Fields beyond the ones below are expected to appear.
+    data: SystemStatus;
 }
 
 export interface WebSocketPing {
     type: 'ping';
 }
 
-export type WebSocketMessage = WebSocketUpdate | WebSocketPing;
+export type WebSocketMessage = WebSocketUpdate | WebSocketPing | WebSocketAuth;
 
 export interface LogMessage {
     id: string; // Unique ID (uuid or timestamp+random)

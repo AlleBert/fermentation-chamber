@@ -61,6 +61,9 @@ public:
 
   // Status queries
   AutotuneState getState() const { return _state; }
+  // Exposed because "too many oscillations" was the abort reason the old
+  // detection produced on a perfectly monotonic temperature curve.
+  int getOscillationCount() const { return _oscillationCount; }
   int getProgress() const { return _progress; }
   const char *getStateString() const;
   bool isRunning() const { return _state != AT_IDLE && _state != AT_ABORT; }
@@ -109,6 +112,9 @@ private:
   float _maxOvershoot;
   int _oscillationCount;
   float _lastValidationTemp;
+  // Real reversal detection: direction of travel and when it last changed.
+  int _lastDir = 0;
+  unsigned long _lastExtremumMs = 0;
 
   // Previous PID parameters (for rollback)
   float _previousKp;

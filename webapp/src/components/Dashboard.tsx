@@ -7,6 +7,8 @@ import { MetricCard } from './MetricCard';
 import { SliderControl } from './SliderControl';
 import { useMqtt } from '../context/MqttContext';
 import { apiClient } from '../api/client';
+import { TEMP_MAX, TEMP_MIN, HUMIDITY_MAX, HUMIDITY_MIN } from '../lib/ranges';
+import { isDeviceHosted } from '../api/mode';
 import { Wifi, WifiOff, LogOut, Thermometer, Droplets, Flame, Wind, AlertTriangle, X, Clock } from 'lucide-react';
 import PowerMonitor from './PowerMonitor';
 import { logger } from '../utils/logger';
@@ -32,7 +34,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     const [humEnabled, setHumEnabled] = useState((status?.setpoints.humidity ?? 0) > 0);
 
     const [loading, setLoading] = useState(false);
-    const { publish, isConfigured, disconnect, telemetry } = useMqtt();
+    const { publish, disconnect, telemetry, requestRearm, rearmAck} = useMqtt();
     const deviceId = telemetry?.device_id || 'chamber-001';
 
     // Track if we've just interacted to ignore external sync briefly
@@ -116,7 +118,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
             // Always ensure we are in Auto mode if we are setting targets
             payload.mode = 'auto';
 
-            if (isConfigured) {
+            if (!isDeviceHosted) {
                 publish(`chamber/${deviceId}/set`, JSON.stringify(payload));
             } else {
                 if (payload.temperature !== undefined && payload.humidity !== undefined) {
@@ -156,7 +158,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
     const handleCancelProgram = async () => {
         setLoading(true);
         try {
-            if (isConfigured) {
+            if (!isDeviceHosted) {
                 publish(`chamber/${deviceId}/set`, JSON.stringify({ action: 'stop_program' }));
             } else {
                 await apiClient.stopProgram();
@@ -173,18 +175,34 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
         if (!status?.autotune?.running) return;
         setLoading(true);
         try {
-            const topic = `chamber/${deviceId}/autotune/set`;
-            const payload = {
-                action: 'abort',
-                type: status.autotune.type === 'humidity' ? 'humidity' : 'thermal'
-            };
-            publish(topic, JSON.stringify(payload));
+            const autotuneType = status.autotune.type === 'humidity' ? 'humidity' : 'thermal';
+            if (isDeviceHosted) {
+                await apiClient.abortAutotune(autotuneType);
+            } else {
+                publish(`chamber/${deviceId}/autotune/set`, JSON.stringify({
+                    action: 'abort',
+                    type: autotuneType
+                }));
+            }
         } catch (error) {
             console.error('Failed to cancel autotune', error);
         } finally {
             setLoading(false);
         }
     };
+
+    const handleResetSafety = async () => {
+        setLoading(true);
+        try {
+            await apiClient.resetSafety();
+            onUpdate();
+        } catch (error) {
+            console.error('Failed to reset safety', error);
+        } finally {
+            setLoading(false);
+        }
+    };
+
     const formatTime = (seconds: number) => {
         const h = Math.floor(seconds / 3600);
         const m = Math.floor((seconds % 3600) / 60);
@@ -198,6 +216,51 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
 
     return (
         <div className="dashboard">
+            {status?.pending_rearm && (
+                // A reboot restores the targets but never the outputs: 230 V is
+                // only closed by a human, from here or from the panel's 3 s hold.
+                <div
+                    style={{
+                        margin: '0 16px 12px',
+                        padding: '14px 16px',
+                        borderRadius: 'var(--radius-lg)',
+                        borderLeft: '4px solid var(--color-warning, #F59E0B)',
+                        background: 'rgba(245, 158, 11, 0.12)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '12px',
+                    }}
+                >
+                    <span style={{ fontSize: '14px' }}>
+                        Riavvio rilevato: target ripristinati, uscite disattivate
+                    </span>
+                    <button
+                        className="btn btn-sm btn-primary"
+                        onClick={() => {
+                            // From the Vercel page the device's HTTP port is
+                            // unreachable by design, so the re-arm goes through
+                            // the broker instead. Same deliberate action, same
+                            // effect: nothing moves until a human confirms.
+                            if (isDeviceHosted) {
+                                void apiClient.rearm().then(() => setTimeout(onUpdate, 400));
+                            } else {
+                                requestRearm(`web-${Date.now()}`);
+                                setTimeout(onUpdate, 1200);
+                            }
+                        }}
+                    >
+                        Riattiva
+                    </button>
+                    {!isDeviceHosted && rearmAck && (
+                        <span style={{ fontSize: 12, opacity: 0.75 }}>
+                            {rearmAck.applied
+                                ? 'riarmo applicato dal dispositivo'
+                                : `riarmo non applicato: ${rearmAck.reason ?? 'motivo sconosciuto'}`}
+                        </span>
+                    )}
+                </div>
+            )}
             {/* Header */}
             <div className="dashboard-header" style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -222,7 +285,7 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         display: 'flex',
                         alignItems: 'center'
                     }}
-                        title={connected ? "Cloud Connesso" : "Cloud Disconnesso"}
+                        title={connected ? "Controller raggiungibile" : "Controller non raggiungibile"}
                     >
                         {connected ? <Wifi size={24} /> : <WifiOff size={24} />}
                     </div>
@@ -399,8 +462,8 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                                 setTempTarget(val);
                                 setLastInteraction(Date.now());
                             }}
-                            min={10}
-                            max={40}
+                            min={TEMP_MIN}
+                            max={TEMP_MAX}
                             unit="°C"
                             step={0.5}
                         />
@@ -449,8 +512,8 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                                 setHumTarget(val);
                                 setLastInteraction(Date.now());
                             }}
-                            min={40}
-                            max={90}
+                            min={HUMIDITY_MIN}
+                            max={HUMIDITY_MAX}
                             unit="%"
                             step={1}
                         />
@@ -483,6 +546,15 @@ export function Dashboard({ status, liveData, connected, onUpdate }: DashboardPr
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                             <AlertTriangle size={20} color="var(--color-error)" />
                             <h4 style={{ margin: 0 }}>Avvisi</h4>
+                            <button
+                                className="btn btn-sm"
+                                style={{ marginLeft: 'auto' }}
+                                onClick={handleResetSafety}
+                                disabled={loading}
+                                title="Azzera un blocco di emergenza rimasto attivo"
+                            >
+                                Reset emergenza
+                            </button>
                         </div>
                         {status.errors.map((error, idx) => (
                             <div key={idx}>{error}</div>

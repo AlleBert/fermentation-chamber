@@ -1,0 +1,13 @@
+# T07 - Il websocket non deve servire telemetria a chi non ha il token.
+# Il client headless non puo' aprire un WS verso il simulatore, quindi questo
+# file documenta la prova da fare sul banco (Tier 2) e la asserisce via log:
+# `broadcastUpdate` scrive solo sugli slot autenticati, quindi in assenza di un
+# messaggio {"type":"auth","token":...} NON deve comparire "WS client #N authenticated".
+#
+# NOT RUN: quota CI Wokwi del piano free esaurita il 2026-12-03.
+name: "T07 websocket requires a token before it streams"
+version: 1
+author: "chamber-suite"
+steps:
+  - wait-serial: "System Ready"
+  - delay: 20000ms

@@ -107,37 +107,50 @@ bool HardwareManager::readSensor(float &temperature, float &humidity) {
   }
   lastSensorRead = millis();
 
+  float newTemperature = 0.0f;
+  float newHumidity = 0.0f;
+
 #ifdef SIMULATOR_AVAILABLE
   // Use simulator if active
   if (usingSimulator) {
-    if (!simulator.readSensor(temperature, humidity)) {
+    if (!simulator.readSensor(newTemperature, newHumidity)) {
       return false;
     }
   } else {
 #endif
-    // Read real sensor
-    sensors_event_t humidityEvent, tempEvent;
-    sht4.getEvent(&humidityEvent, &tempEvent);
+    // Read real sensor. The library returns false on a bus or CRC error and
+    // leaves both events untouched, so reading them regardless validated
+    // whatever happened to be on the stack. Zero them and honour the result:
+    // a failed transfer is a failed read, never an in-range 0/0 reading.
+    sensors_event_t humidityEvent = {}, tempEvent = {};
+    if (!sht4.getEvent(&humidityEvent, &tempEvent)) {
+      sensorErrorCount++;
+      DEBUG_PRINTLN("SHT40 read failed (I2C or CRC error)");
+      return false;
+    }
 
-    temperature = tempEvent.temperature;
-    humidity = humidityEvent.relative_humidity;
+    newTemperature = tempEvent.temperature;
+    newHumidity = humidityEvent.relative_humidity;
 #ifdef SIMULATOR_AVAILABLE
   }
 #endif
 
-  // Validate reading
-  if (!validateReading(temperature, humidity)) {
+  // Validate before touching the cached values or the caller's variables: a
+  // failed read must never overwrite the last good measurement.
+  if (!validateReading(newTemperature, newHumidity)) {
     sensorErrorCount++;
     DEBUG_PRINTF("Invalid sensor reading: %.1f°C, %.1f%% (errors: %d)\n",
-                 temperature, humidity, sensorErrorCount);
+                 newTemperature, newHumidity, sensorErrorCount);
     return false;
   }
 
   // Successful read
   sensorErrorCount = 0;
   lastSuccessfulRead = millis();
-  lastTemperature = temperature;
-  lastHumidity = humidity;
+  lastTemperature = newTemperature;
+  lastHumidity = newHumidity;
+  temperature = newTemperature;
+  humidity = newHumidity;
 
   return true;
 }
@@ -162,14 +175,19 @@ bool HardwareManager::validateReading(float temp, float humidity) {
 }
 
 bool HardwareManager::isSensorHealthy() {
+  // No successful read yet: there is no measurement to act on. Without this the
+  // control loop reads the 0.0 °C placeholder and refuses to heat.
+  if (lastSuccessfulRead == 0) {
+    return false;
+  }
+
   // Check if we've had too many consecutive errors
   if (sensorErrorCount >= SENSOR_ERROR_THRESHOLD) {
     return false;
   }
 
   // Check if we've had a successful read recently
-  if (millis() - lastSuccessfulRead > SENSOR_HEALTH_TIMEOUT &&
-      lastSuccessfulRead > 0) {
+  if (millis() - lastSuccessfulRead > SENSOR_HEALTH_TIMEOUT) {
     return false;
   }
 
@@ -177,11 +195,13 @@ bool HardwareManager::isSensorHealthy() {
 }
 
 void HardwareManager::refreshHealthCheck() {
-  // Update both timers after a long blocking operation (like WiFi connection)
-  // to prevent false "Sensor communication failed" error at start.
-  lastSuccessfulRead = millis();
-  lastSensorRead = millis();
-  DEBUG_PRINTLN("Sensor health timers refreshed");
+  // Called after a long blocking operation (such as the WiFi connection) so
+  // the next read is not refused by the rate limiter. It must NOT touch
+  // lastSuccessfulRead: that would report a healthy sensor with no measurement
+  // behind it, which is exactly what isSensorHealthy() exists to prevent. If
+  // the next read succeeds, health follows from the read itself.
+  lastSensorRead = 0;
+  DEBUG_PRINTLN("Sensor read timer refreshed; health still requires a read");
 }
 
 void HardwareManager::setHeater(bool state) {

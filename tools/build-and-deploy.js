@@ -12,8 +12,24 @@ const PARTITIONS_CSV = path.join(__dirname, '../firmware/partitions_ota.csv');
 
 console.log('🚀 Fermentation Chamber - Build & Deploy Script\n');
 
-// Step 1: Build the webapp
-console.log('Step 1/3: Building webapp...');
+// Step 1: Generate firmware secrets from .env
+const ENV_FILE = path.join(__dirname, '..', '.env');
+console.log('Step 1/4: Generating firmware secrets...');
+if (fs.existsSync(ENV_FILE)) {
+    try {
+        execSync('node tools/gen-secrets.js', { cwd: path.join(__dirname, '..'), stdio: 'inherit' });
+        console.log('✅ Secrets generated from .env\n');
+    } catch (error) {
+        console.error('❌ Secret generation failed. Fix .env and run again.');
+        process.exit(1);
+    }
+} else {
+    console.log('ℹ️  No .env found: firmware/include/secrets.h is used as-is.');
+    console.log('   cp .env.example .env to keep credentials in one place.\n');
+}
+
+// Step 2: Build the webapp
+console.log('Step 2/4: Building webapp...');
 try {
     execSync('npm run build', { cwd: WEBAPP_DIR, stdio: 'inherit' });
     console.log('✅ Webapp built successfully\n');
@@ -22,16 +38,16 @@ try {
     process.exit(1);
 }
 
-// Step 2: Clean firmware data directory
-console.log('Step 2/3: Cleaning firmware data directory...');
+// Step 3: Clean firmware data directory
+console.log('Step 3/4: Cleaning firmware data directory...');
 if (fs.existsSync(FIRMWARE_DATA_DIR)) {
     fs.rmSync(FIRMWARE_DATA_DIR, { recursive: true, force: true });
 }
 fs.mkdirSync(FIRMWARE_DATA_DIR, { recursive: true });
 console.log('✅ Directory cleaned\n');
 
-// Step 3: Copy dist files to firmware/data
-console.log('Step 3/3: Copying files to firmware/data...');
+// Step 4: Copy dist files to firmware/data
+console.log('Step 4/4: Copying files to firmware/data...');
 try {
     let totalSize = 0;
 
@@ -81,9 +97,9 @@ console.log('✅ Build and Deploy Complete!');
 console.log('========================================');
 console.log('Next steps:');
 console.log('1. Upload filesystem to ESP32:');
-console.log('   cd ../firmware; pio run --target uploadfs');
+console.log('   cd ../firmware; pio run -e esp32dev -t uploadfs');
 console.log('2. Upload firmware to ESP32:');
-console.log('   cd ../firmware; pio run --target upload');
+console.log('   cd ../firmware; pio run -e esp32dev -t upload');
 console.log('========================================\n');
 
 // Helper function to copy directory recursively

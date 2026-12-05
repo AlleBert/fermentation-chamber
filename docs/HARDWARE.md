@@ -34,8 +34,8 @@ Complete hardware setup and wiring guide for the Fermentation Chamber Control Sy
 ESP32 Pin Assignments:
 ├── GPIO 21 (SDA) ────────► SHT40 SDA
 ├── GPIO 22 (SCL) ────────► SHT40 SCL
-├── GPIO 25 ──────────────► SSR Control (Heater)
-├── GPIO 26 ──────────────► MOSFET Gate (Humidifier)
+├── GPIO 26 ──────────────► SSR Control (Heater)
+├── GPIO 25 ──────────────► MOSFET Gate (Humidifier)
 ├── GPIO 27 ──────────────► Fan Control (Optional)
 ├── GPIO 2  ──────────────► Status LED
 ├── 3.3V ─────────────────► SHT40 VCC
@@ -58,7 +58,7 @@ SCL ────────── GPIO 22
 ```
 SSR            ESP32          Heater
 ───            ─────          ──────
-+ ──────────── GPIO 25
++ ──────────── GPIO 26
 - ──────────── GND
 Load+ ───────────────────── 230V Live
 Load- ───────────────────── Heater
@@ -70,7 +70,7 @@ Load- ───────────────────── Heater
 ```
 MOSFET         ESP32          Humidifier
 ──────         ─────          ──────────
-Gate ───────── GPIO 26
+Gate ───────── GPIO 25
 Source ─────── GND ────────── Humidifier -
 Drain ──────────────────────── Humidifier +
                 5V ────────── Humidifier +
@@ -110,7 +110,7 @@ Fan            ESP32
 
 1. Connect ESP32 to power supply (5V)
 2. Wire SHT40 sensor (I2C)
-3. Connect MOSFET gate to GPIO 26
+3. Connect MOSFET gate to GPIO 25
 4. Connect status LED to GPIO 2 (with 220Ω resistor)
 5. **Double-check polarity!**
 
@@ -118,7 +118,7 @@ Fan            ESP32
 
 ⚠️ **DANGER**: Disconnect from mains before wiring!
 
-1. Connect SSR input to GPIO 25 and GND
+1. Connect SSR input to GPIO 26 and GND
 2. Wire SSR output to heater
 3. Use proper gauge wire (1.5mm² minimum)
 4. Ensure all connections are insulated
@@ -258,7 +258,7 @@ Fan            ESP32
 
 ### Heater Not Working
 - Verify SSR connections
-- Check GPIO 25 output (should be 3.3V when ON)
+- Check GPIO 26 output (should be 3.3V when ON)
 - Test SSR with multimeter
 - Check 230V supply
 
@@ -305,3 +305,32 @@ For hardware issues, consult:
 - Component datasheets
 - Electrical safety standards
 - Local electrical codes
+
+---
+
+## Setpoint limits vs safety limits
+
+Two different sets of numbers are involved, and they are easy to confuse:
+
+| Range | Constants | Meaning |
+|---|---|---|
+| **User setpoints** | `TEMP_MIN` 15 °C, `TEMP_MAX` 40 °C, `HUMIDITY_MIN` 40 %, `HUMIDITY_MAX` 90 % | What the UI and the API accept as a target |
+| **Safety bounds** | `TEMP_SAFETY_MAX` 45 °C, `TEMP_SAFETY_MIN` 10 °C | What the firmware reacts to on its own |
+
+Behaviour at the safety bounds (see `SafetyManager::checkTemperatureSafety`):
+
+- **Above `TEMP_SAFETY_MAX`**: emergency shutdown is latched. The heater and
+  humidifier are forced off and stay off until `POST /api/safety/reset` (or a
+  reboot).
+- **Below `TEMP_SAFETY_MIN`**: a **warning is logged** (throttled to once per
+  minute) and heating remains possible. A cold chamber must still be able to
+  heat up; refusing to heat below the floor would make the device unable to
+  recover from a cold start.
+- A **sensor fault** (I2C failure, implausible reading, or no successful read
+  yet) is handled separately by `HardwareManager::isSensorHealthy()`, which
+  blocks actuation entirely. A disconnected probe therefore never looks like a
+  cold chamber.
+
+`WATCHDOG_TIMEOUT_S` (30 s) drives the ESP32 task watchdog in `main.cpp`. If the
+main loop stops feeding it, the board panics and reboots. `WATCHDOG_TIMEOUT_MS`
+is a leftover from the previous software watchdog and is no longer used.

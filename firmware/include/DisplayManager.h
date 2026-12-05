@@ -1,6 +1,7 @@
 #ifndef DISPLAY_MANAGER_H
 #define DISPLAY_MANAGER_H
 
+#include "LongPressReset.h"
 #include <TFT_eSPI.h>
 
 class DisplayManager {
@@ -8,10 +9,22 @@ public:
   DisplayManager();
 
   void begin();
+  // `emergency` is the latched safety state and `reason` the text that caused
+  // it; both are drawn as a full-width banner. The latch is only clearable at
+  // the device, by holding the master button (see consumeSafetyResetRequest).
   void setData(float temp, float hum, float targetTemp, float targetHum,
                bool heater, bool humidifier, bool systemOn, bool wifi,
-               const char *mode);
+               const char *mode, bool emergency = false,
+               const char *reason = "");
   void update();
+
+  // True once per completed 3 s hold. main.cpp consumes it and clears the
+  // latch; the class never touches safety state itself.
+  bool consumeSafetyResetRequest() {
+    bool requested = _safetyResetRequest;
+    _safetyResetRequest = false;
+    return requested;
+  }
   void calibrateTouch();
   bool getTouch(uint16_t &x, uint16_t &y);
   TFT_eSPI *getTft() { return &tft; }
@@ -31,7 +44,26 @@ private:
   bool _systemOn = false;
   bool _wifi = false;
   bool _programActive = false;
+  bool _emergency = false;
+  bool _bannerShown = false;
   char _mode[16] = "AUTO";
+  char _emergencyReason[48] = {0};
+
+  // Re-arm gesture: a 3 s hold, rate-limited to one request per 10 s.
+  LongPressReset _rearmHold = LongPressReset(3000, 10000);
+  bool _safetyResetRequest = false;
+  // Touch polling debounce. The old code called delay(150) inside update(),
+  // which ran on the same task as the control loop: one touch cost the control
+  // loop 150 ms.
+  unsigned long _nextTouchMs = 0;
+
+  // True when all three sprite buffers were allocated. A failed allocation is
+  // not a crash (the vendored TFT_eSPI returns early when !_created); the cost
+  // is a region that stops refreshing, so begin() logs it instead.
+  bool _spritesUsable = false;
+
+  // Region test shared by the hold gesture and the tap dispatch.
+  bool inPowerRegion(uint16_t x, uint16_t y) const;
 
   // Stato per redraw chirurgico (evita flickers)
   bool _lastHeater = false;
@@ -56,6 +88,7 @@ private:
   void drawCard(bool isTemp, bool forceStructure = false,
                 bool forceFooter = false, bool forceValue = false);
   void drawStatusDot(int x, int y, bool connected);
+  void drawEmergencyBanner();
   void handleTouch(uint16_t x, uint16_t y);
 };
 

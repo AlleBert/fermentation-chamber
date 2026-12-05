@@ -1,0 +1,24 @@
+# T06 - L'autotune umidita' deve rifiutare, non simulare.
+# Build: profilo "plain". I vecchi scenari aspettavano "[HUM] Params saved:
+# Kp=5.00, Ki=0.10": la FSM esegiva i tempi, non campionava nulla, poneva
+# success = true e salvava i guadagni cosi' come erano (HUM_PI_KP/HUM_PI_KI di
+# Config.h). Ora deve dire "unsupported" e non scrivere niente.
+#
+# NOT RUN YET: il free plan Wokwi ha esaurito i minuti CI mensili (2026-12-03).
+# Da rieseguire dopo il reset della finestra; i log sotto sono dedotti dal code
+# path (HumidityControl::startAutotune, nessun chiamante HTTP in headless), non
+# osservati.
+name: "T06 humidity autotune refuses instead of faking success"
+version: 2
+author: "chamber-suite"
+steps:
+  - wait-serial: "Restored program"
+  - wait-serial: "System Ready"
+  # Nessun hook di test avvia piu' l'autotune: main.cpp non ha un ramo
+  # TEST_START_HUM_AUTOTUNE. Il boot pulito deve quindi mostrare il pannello
+  # normale senza alcun log [HUM-AT].
+  - delay: 15000ms
+  # Prova positiva di comportamento: il refusal e' raggiungibile solo via API,
+  # che in headless non e' invocabile. Cio' che lo scenario puo' asserire e'
+  # l'assenza della vecchia finzione.
+  # (asserito dal runner come must-not-contain, colonna 5 di CASES)

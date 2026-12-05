@@ -1,0 +1,161 @@
+#include "NetworkLink.h"
+#include <ESPmDNS.h>
+
+NetworkLink::NetworkLink() : lastReconnectAttempt(0) {}
+
+bool NetworkLink::begin() {
+  DEBUG_PRINTLN("Initializing Network Manager...");
+  // Deliberately no network update listener: until a signed update path
+  // exists, firmware can only be flashed over USB.
+  DEBUG_PRINTLN("Update path: usb-only (no LAN ota)");
+  return connect();
+}
+
+bool NetworkLink::connect() {
+  if (netconf.ssid()[0] == '\0') {
+    DEBUG_PRINTLN("WiFi is not configured.");
+    return false;
+  }
+
+  DEBUG_PRINTLN("Connecting to WiFi...");
+  DEBUG_PRINT("SSID: ");
+  DEBUG_PRINTLN(netconf.ssid());
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(WIFI_HOSTNAME);
+  // Support for hidden networks: connect=true forces connection even if SSID is
+  // not broadcast
+  WiFi.begin(netconf.ssid(), netconf.wifiPassword(), 0, NULL, true);
+
+  unsigned long startTime = millis();
+  while (WiFi.status() != WL_CONNECTED) {
+    if (millis() - startTime > WIFI_TIMEOUT_MS) {
+      DEBUG_PRINTLN("\nWiFi connection timeout!");
+      return false;
+    }
+    delay(500);
+    DEBUG_PRINT(".");
+  }
+
+  DEBUG_PRINTLN("\nWiFi connected!");
+  DEBUG_PRINT("IP Address: ");
+  DEBUG_PRINTLN(WiFi.localIP());
+
+  onConnected();
+  _wasConnected = true;
+  return true;
+}
+
+void NetworkLink::onConnected() {
+  // NTP and mDNS were started once, inside the initial connect. After the AP
+  // comes back up the interface has a new (or re-asserted) address and the
+  // responder is gone, so fermentation-chamber.local stops resolving and the
+  // clock falls back to 1970 - and the only way to get either back was a
+  // reboot.
+  DEBUG_PRINTLN("Initializing NTP...");
+  configTime(0, 0, NTP_SERVER);
+  setenv("TZ", TZ_INFO, 1);
+  tzset();
+
+  MDNS.end();
+  if (!MDNS.begin(WIFI_HOSTNAME)) {
+    DEBUG_PRINTLN("Error setting up MDNS responder!");
+  } else {
+    DEBUG_PRINTLN("mDNS responder started: fermentation-chamber.local");
+    MDNS.addService("http", "tcp", 80);
+  }
+}
+
+void NetworkLink::update() {
+  const bool up = (WiFi.status() == WL_CONNECTED);
+
+  if (up) {
+    if (_apActive) {
+      // The stored network came back: drop the recovery AP so the portal is not
+      // sitting open next to the production network.
+      stopAccessPoint();
+      DEBUG_PRINTLN("[NET] rete recuperata, access point di recupero spento");
+    }
+    _offlineSince = 0;
+  } else if (_offlineSince == 0) {
+    _offlineSince = millis();
+  }
+
+  // Edge-triggered service (re)start.
+  if (up && !_wasConnected)
+    onConnected();
+  _wasConnected = up;
+
+  // Nothing to join, or join has been failing long enough that nobody is going
+  // to come press a button: open the portal.
+  if (!up && !netconf.hasWifi()) {
+    startAccessPoint();
+  } else if (!up && _offlineSince != 0 &&
+             (uint32_t)(millis() - _offlineSince) > SETUP_AP_AFTER_MS) {
+    startAccessPoint();
+  }
+
+  // Simple reconnection logic if needed
+  if (netconf.ssid()[0] != '\0' && WiFi.status() != WL_CONNECTED) {
+    unsigned long now = millis();
+    if (now - lastReconnectAttempt > 30000) { // Try to reconnect every 30s
+      DEBUG_PRINTLN("WiFi lost! Attempting reconnection...");
+      lastReconnectAttempt = now;
+      WiFi.reconnect();
+    }
+  }
+}
+
+bool NetworkLink::startAccessPoint() {
+  if (_apActive)
+    return true;
+  if (API_TOKEN[0] == '\0') {
+    // No token means no passphrase, and an open AP in the same room as a 230 V
+    // load is not acceptable: refuse instead.
+    DEBUG_PRINTLN("[NET] setup AP refused: API_TOKEN vuoto");
+    return false;
+  }
+
+  const char *id = netconf.deviceId();
+  const char *tail = strlen(id) > 4 ? id + strlen(id) - 4 : id;
+  char ssid[33];
+  snprintf(ssid, sizeof(ssid), "CHAMBER-SETUP-%s", tail);
+
+  WiFi.mode(WIFI_AP_STA);
+  if (!WiFi.softAP(ssid, API_TOKEN)) {
+    DEBUG_PRINTLN("[NET] softAP fallita");
+    WiFi.mode(WIFI_STA);
+    return false;
+  }
+  WiFi.softAPsetHostname(WIFI_HOSTNAME);
+  _apActive = true;
+  DEBUG_PRINTF("[NET] access point attivo: %s  ->  apri http://%s su /setup\n",
+               ssid, accessPointIp().c_str());
+  return true;
+}
+
+void NetworkLink::stopAccessPoint() {
+  if (!_apActive)
+    return;
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  _apActive = false;
+}
+
+String NetworkLink::accessPointIp() const {
+  IPAddress ip = WiFi.softAPIP();
+  return ip.toString();
+}
+
+bool NetworkLink::isConnected() { return WiFi.status() == WL_CONNECTED; }
+
+int NetworkLink::getRSSI() {
+  return WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
+}
+
+String NetworkLink::getIPAddress() {
+  if (isConnected()) {
+    return WiFi.localIP().toString();
+  }
+  return "0.0.0.0";
+}

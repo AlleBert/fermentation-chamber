@@ -169,11 +169,15 @@ bool PIDAutotune::getHeaterOverride(bool &state) const {
 // ============================================
 
 void PIDAutotune::transitionTo(AutotuneState newState) {
+  // The old log called getStateString() twice after _state was already
+  // overwritten, so every transition printed "STEP_HEAT -> STEP_HEAT": the
+  // journal could not say what had happened.
+  const char *from = getStateString();
   _previousState = _state;
   _state = newState;
   _stateStartTime = millis();
 
-  DEBUG_PRINTF("PIDAutotune: %s -> %s\n", getStateString(), getStateString());
+  DEBUG_PRINTF("PIDAutotune: %s -> %s\n", from, getStateString());
 }
 
 // ============================================
@@ -292,7 +296,10 @@ void PIDAutotune::updateStepCool(float currentTemp) {
 
   // Update progress (50-70%)
   unsigned long heatDuration = _stepEndTime - _stepStartTime;
-  unsigned long coolTarget = heatDuration / 2; // 50% of heating time
+  // A short or missing step made this 0 and the division below faulted the task.
+  unsigned long coolTarget = heatDuration / 2;
+  if (coolTarget < AUTOTUNE_MIN_COOL_MS)
+    coolTarget = AUTOTUNE_MIN_COOL_MS;
   _progress = 50 + (int)((elapsed * 20) / coolTarget);
   if (_progress > 70)
     _progress = 70;
@@ -333,8 +340,14 @@ void PIDAutotune::updateCalculation() {
 
   _progress = 80;
 
-  // Apply new parameters for validation
-  control.setPIDParameters(_results.Kp, _results.Ki, _results.Kd);
+  // Apply new parameters for validation. setPIDParameters can refuse (Task 8):
+  // validating against the gains that were actually rejected would report
+  // success for a tune that never took effect.
+  if (!control.setPIDParameters(_results.Kp, _results.Ki, _results.Kd)) {
+    strcpy(_results.errorMessage, "Calculated gains rejected by validation");
+    transitionTo(AT_ABORT);
+    return;
+  }
 
   // Set validation setpoint (current temp + 2°C)
   _validationSetpoint = _dataPoints.back().temperature + 2.0f;
@@ -367,18 +380,30 @@ void PIDAutotune::updateValidation(float currentTemp) {
     return;
   }
 
-  // Check for oscillations (simple detection)
-  if (_lastValidationTemp != 0) {
+  // Check for oscillations.
+  //
+  // The previous test was `prevDelta = _lastValidationTemp - currentTemp`,
+  // which is exactly -delta: it reported a reversal on every single sample that
+  // moved at all, so a validation run that simply approached its setpoint
+  // accumulated 11 "oscillations" and aborted. Real oscillation needs the
+  // direction of travel to flip, by more than the noise band, inside the window.
+  {
     float delta = currentTemp - _lastValidationTemp;
-    float prevDelta = _lastValidationTemp - currentTemp;
-    if ((delta > 0 && prevDelta < 0) || (delta < 0 && prevDelta > 0)) {
-      _oscillationCount++;
-      if (_oscillationCount > 10) {
-        DEBUG_PRINTLN("PIDAutotune: Excessive oscillations detected");
-        strcpy(_results.errorMessage, "Unstable - too many oscillations");
-        transitionTo(AT_ABORT);
-        return;
+    if (std::fabs(delta) >= AUTOTUNE_OSC_DEADBAND_C) {
+      int dir = delta > 0.0f ? 1 : -1;
+      unsigned long since = millis() - _lastExtremumMs;
+      if (_lastDir != 0 && dir != _lastDir &&
+          since <= AUTOTUNE_OSC_WINDOW_S * 1000UL) {
+        _oscillationCount++;
       }
+      _lastDir = dir;
+      _lastExtremumMs = millis();
+    }
+    if (_oscillationCount > 10) {
+      DEBUG_PRINTLN("PIDAutotune: Excessive oscillations detected");
+      strcpy(_results.errorMessage, "Unstable - too many oscillations");
+      transitionTo(AT_ABORT);
+      return;
     }
   }
   _lastValidationTemp = currentTemp;
@@ -407,14 +432,11 @@ void PIDAutotune::updateCommit() {
     DEBUG_PRINTLN("PIDAutotune: Parameters saved successfully");
   }
 
-  // Save to ControlLogic persistent storage
-  Preferences pidPrefs;
-  if (pidPrefs.begin("pid_params", false)) {
-    pidPrefs.putFloat("Kp", _results.Kp);
-    pidPrefs.putFloat("Ki", _results.Ki);
-    pidPrefs.putFloat("Kd", _results.Kd);
-    pidPrefs.end();
-  }
+  // There used to be a second write here into the "pid_params" namespace under
+  // the keys Kp/Ki/Kd. ControlLogic reads kp/ki/kd plus a CRC from that
+  // namespace, so this never persisted a single byte anyone would read - and a
+  // CRC-less key in the same namespace is a trap for whoever computes the
+  // checksum next.
 
   _results.success = true;
   _results.timestamp = millis();
@@ -530,8 +552,11 @@ bool PIDAutotune::detectDeadTime(float currentTemp) {
   // Check if temperature is rising (derivative > threshold)
   float derivative = calculateDerivative(_dataPoints.size() - 1);
 
-  // Threshold: 0.05°C per sample interval (0.01°C/s at 5s intervals)
-  if (derivative > 0.05f) {
+  // calculateDerivative() returns °C per SECOND. The old threshold was written
+  // as "0.05 °C per sample interval (0.01 °C/s)" but compared against 0.05,
+  // i.e. 3 °C/min: a chamber warming at 1.5 °C/min never registered a step and
+  // the tune aborted with "Dead time not detected" every time.
+  if (derivative * 60.0f > AUTOTUNE_DEADTIME_RATE_C_PER_MIN) {
     return true;
   }
 
@@ -566,8 +591,14 @@ bool PIDAutotune::checkSafetyConditions(float currentTemp) {
     return false;
   }
 
-  if (currentTemp <= TEMP_SAFETY_MIN) {
-    DEBUG_PRINTF("PIDAutotune: Temperature too low (%.1f°C)\n", currentTemp);
+  // A cold chamber is exactly when a tune is wanted: after a power cut or a
+  // door left open. Refusing below TEMP_SAFETY_MIN meant the one situation the
+  // feature exists for was the one it would not run in. What must be refused is
+  // starting near the over-temperature latch, where an open-loop 100 % step has
+  // no room left.
+  if (currentTemp > TEMP_SAFETY_MAX - 5.0f) {
+    DEBUG_PRINTF("PIDAutotune: Too warm to start an open-loop step (%.1f°C)\n",
+                 currentTemp);
     return false;
   }
 
@@ -580,8 +611,11 @@ bool PIDAutotune::checkSafetyConditions(float currentTemp) {
                _dataPoints[_dataPoints.size() - 2].temperature;
     float rate = dT / (dt / 60.0f); // °C per minute
 
-    if (rate > 2.0f) { // More than 2°C per minute
-      DEBUG_PRINTF("PIDAutotune: Excessive heating rate (%.2f°C/min)\n", rate);
+    // 2 °C/min aborts a normal 300 W chamber in a 60 L box, so the tune could
+    // never complete on real hardware. This is a runaway detector, not a tuning
+    // constraint; the absolute ceiling above is what protects the chamber.
+    if (dt > 0.0f && rate > AUTOTUNE_MAX_RATE_C_PER_MIN) {
+      DEBUG_PRINTF("PIDAutotune: Thermal runaway (%.2f°C/min)\n", rate);
       return false;
     }
   }
@@ -641,7 +675,7 @@ void PIDAutotune::closeLog() {
 
 void PIDAutotune::resetData() {
   _dataPoints.clear();
-  _dataPoints.reserve(360); // Reserve space for ~30 minutes @ 5s
+  _dataPoints.reserve(600); // 45 min @ 5 s, the full AUTOTUNE_MAX_DURATION
 
   _autotuneStartTime = millis();
   _lastSampleTime = 0;

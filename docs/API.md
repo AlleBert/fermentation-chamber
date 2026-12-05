@@ -9,6 +9,23 @@ All API endpoints are relative to the ESP32's IP address:
 http://<ESP32_IP>/api/
 ```
 
+## Authentication
+
+Every write endpoint (`POST`, `PUT`, `DELETE`) requires the shared token
+configured in `firmware/include/secrets.h` (`API_TOKEN`), sent as:
+
+```
+X-Api-Token: <API_TOKEN>
+```
+
+Requests without it are answered with `401` and
+`{"success":false,"message":"Token API mancante o non valido"}`. Read endpoints
+(`GET`) do not require a token. When `API_TOKEN` is empty the check is disabled
+(development/simulation only) and the firmware prints a warning at boot.
+
+No CORS headers are sent: the API is only usable from a page served by the
+device itself.
+
 ## REST API Endpoints
 
 ### GET /api/status
@@ -168,6 +185,28 @@ Update PID parameters (advanced).
 
 ---
 
+### POST /api/safety/reset
+
+Clears a latched emergency shutdown without rebooting the device.
+
+**Request**
+```json
+{}
+```
+
+**Response**
+```json
+{
+  "success": true,
+  "message": "Emergenza azzerata"
+}
+```
+
+Returns `success: true` with `"Nessuna emergenza attiva"` when no emergency is
+latched. Requires the `X-Api-Token` header.
+
+---
+
 ## WebSocket API
 
 ### Connection
@@ -179,7 +218,8 @@ ws://<ESP32_IP>/ws
 
 ### Server → Client Messages
 
-The server sends updates every 1 second:
+The server sends updates every 1 second. `data` is the **full status object**,
+identical to the body of `GET /api/status`:
 
 ```json
 {
@@ -187,42 +227,53 @@ The server sends updates every 1 second:
   "data": {
     "temperature": 25.5,
     "humidity": 65.0,
+    "setpoints": { "temperature": 28.0, "humidity": 70.0 },
     "heater": true,
     "humidifier": false,
-    "fan": true,
-    "timestamp": 1702394400
+    "mode": "auto",
+    "pid": { "kp": 2.0, "ki": 0.5, "kd": 1.0 },
+    "active_program": { "active": false, "name": "", "remaining": 0 }
   }
 }
 ```
 
+Clients written against an older subset (`temperature`, `humidity`, `heater`,
+`humidifier`) keep working; extra fields are additive. There is no `fan` (the board has no such pin) and no `timestamp` in any payload — `uptime` is seconds since boot and resets at the ~49.7-day millis() wrap.
+
 ### Client → Server Messages
 
-Send ping to keep connection alive:
+### Authentication handshake
+
+`/ws` does not send anything to a client that has not identified itself. After the
+socket opens, send:
 
 ```json
-{
-  "type": "ping"
-}
+{"type": "auth", "token": "<API_TOKEN>"}
 ```
 
-Server responds with:
-```json
-{
-  "type": "pong"
-}
-```
+The device answers `{"type":"auth","ok":true}` and only then streams
+`{"type":"update","data":{...}}` frames. A wrong token gets `ok:false` and a
+permanently silent socket; the reason is not disclosed. At most `WS_MAX_CLIENTS`
+(4) sockets exist.
+
+There is **no** `ping`/`pong` message type: the server never answers a `ping`, so a
+client that relies on one for liveness will hang. Liveness comes from the frames
+themselves and from the socket's own close event.
 
 ---
 
-## Error Codes
+## Status codes that actually occur
 
-| Code | Description |
-|------|-------------|
-| 200  | Success |
-| 400  | Bad Request - Invalid parameters |
-| 403  | Forbidden - Action not allowed in current mode |
-| 500  | Internal Server Error |
-| 503  | Service Unavailable - Sensor error |
+| Code | When |
+|------|------|
+| 200  | accepted. For a write this means **queued**, not applied: read `GET /api/status` or the MQTT log for the outcome |
+| 400  | payload rejected (malformed JSON, missing field, out-of-range setpoint or gain, queue full, request interrupted by another connection) |
+| 401  | missing or wrong `X-Api-Token` on a write |
+| 404  | unknown `/api/...` route, or a known route with the wrong method |
+| 413  | request body larger than the 1 KB reassembly buffer |
+| 429  | this IP exceeded `AUTH_MAX_FAILS` consecutive bad tokens; retry after `AUTH_LOCKOUT_MS` |
+
+No code sends 403, 500 or 503: there is no path in the firmware that produces them.
 
 ---
 
@@ -232,15 +283,13 @@ Server responds with:
 
 ```typescript
 // Fetch status
-const response = await fetch('http://192.168.1.100/api/status');
-const status = await response.json();
+// The dashboard uses axios (webapp/src/api/client.ts), which also attaches
+// X-Api-Token from localStorage and turns a body of {success:false} into a
+// rejection - so a refused write cannot be mistaken for a successful one.
+import { apiClient } from './api/client';
 
-// Update setpoints
-await fetch('http://192.168.1.100/api/setpoints', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ temperature: 26, humidity: 70 })
-});
+const status = await apiClient.getStatus();
+await apiClient.setSetpoints(26, 70);
 
 // WebSocket connection
 const ws = new WebSocket('ws://192.168.1.100/ws');
@@ -277,3 +326,23 @@ curl -X POST http://192.168.1.100/api/setpoints \
   -H "Content-Type: application/json" \
   -d '{"temperature": 26, "humidity": 70}'
 ```
+
+## Scrittura accettata ≠ applicata
+
+I `POST`/`PUT`/`DELETE` validano il payload sul task di rete e mettono la
+mutazione in coda (`firmware/include/ApiQueue.h`); è il `loop()` a scriverla in
+`ControlLogic`/NVS/LittleFS. Un `200` dice quindi "accettato, applicato al
+prossimo ciclo": lo stato definitivo si legge da `GET /api/status`, e un rifiuto
+dipendente dallo stato (autotune attivo, versione obsoleta, manual mode
+richiesto) arriva su `chamber/<id>/log` con livello `warn`. Gli errori di range e
+di forma restano `400` sincroni. Coda piena = `400` "Code API piena, riprovare".
+
+## Valore 0 e fuori range
+
+Sia REST sia MQTT usano la stessa regola: `0` (o <0.1) **disattiva** il loop,
+qualunque altro valore deve essere già dentro l'intervallo — temperatura
+15‑40 °C, umidità 40‑90 %RH. Nessun clamp silenzioso: `5` è un `400`
+(`"Temperature must be 0 (off) or between 15 and 40 C"`), non un `200` che
+impone 15. Il client importa gli stessi quattro numeri da
+`webapp/src/lib/ranges.ts`; `shared/api-contract.json` è la fonte confrontata dal
+contract check.

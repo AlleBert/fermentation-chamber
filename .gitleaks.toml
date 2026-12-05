@@ -1,0 +1,97 @@
+# Secret scanning for the fermentation-chamber repository.
+#
+# Run locally:   gitleaks dir . --config .gitleaks.toml --redact
+# In CI:         the "Secrets (gitleaks)" job in .github/workflows/ci.yml
+#
+# SCOPE: this scans the working tree, never the git history. The WiFi and MQTT
+# passwords were committed before the secrets were moved out of source and are
+# still readable in old commits (and in the PR diffs that carried them). They
+# are treated as compromised and rotation is the only real fix — see
+# "Rotation" in docs/DEPLOYMENT.md. Scanning history would therefore fail on
+# every run forever while changing nothing; scanning the tree is what stops the
+# next credential from being committed.
+
+title = "fermentation-chamber"
+
+[extend]
+useDefault = true
+
+# A credential pasted back into a C header. Requires a non-empty value of at
+# least four characters, so the empty fail-closed defaults in Config.h and the
+# `#ifndef` guards do not trip it.
+[[rules]]
+id = "firmware-credential-define"
+description = "Credential pasted into a firmware #define"
+regex = '''(?i)#[ \t]*define[ \t]+(WIFI_PASSWORD|MQTT_PASSWORD|API_TOKEN)[ \t]+"[^"]{4,}"'''
+keywords = ["WIFI_PASSWORD", "MQTT_PASSWORD", "API_TOKEN"]
+
+# A value pasted in an assignment shape: `API_TOKEN = "…"`, `{"MQTT_PASSWORD":
+# "…"}`, `API_TOKEN: "…"`. This is the form a value takes when it is copied out
+# of `.env` into a doc, a script or a JSON fixture.
+[[rules]]
+id = "firmware-credential-quoted-assignment"
+description = "Credential assigned a quoted value outside the sanctioned store"
+regex = '''(?i)(WIFI_PASSWORD|MQTT_PASSWORD|API_TOKEN)["']?[ \t]*[:=][ \t]*["'][^"']{8,}["']'''
+keywords = ["WIFI_PASSWORD", "MQTT_PASSWORD", "API_TOKEN"]
+
+# The dotenv shape, which needs no quotes: a line that starts (or is preceded
+# only by `export ` / whitespace / a backtick) with one of the three names and
+# an unquoted value of eight characters or more. Anchoring on the name keeps
+# `env.API_TOKEN = crypto.randomBytes(16)` in the generator out of the way.
+[[rules]]
+id = "firmware-credential-dotenv-assignment"
+description = "Dotenv-style credential assignment outside the sanctioned store"
+regex = '''(?im)(?:^|[ \t`])(?:export[ \t]+)?(WIFI_PASSWORD|MQTT_PASSWORD|API_TOKEN)[ \t]*=[ \t]*[^\s"'#]{8,}'''
+keywords = ["WIFI_PASSWORD", "MQTT_PASSWORD", "API_TOKEN"]
+
+# The same, injected through a PlatformIO build flag. The `wokwi` environment
+# uses a fixed public simulator token, allowlisted by value below.
+[[rules]]
+id = "firmware-credential-build-flag"
+description = "Credential injected as a -D build flag"
+regex = '''-D[ \t]*(WIFI_PASSWORD|MQTT_PASSWORD|API_TOKEN)=[\\"']?[^\\"' \t]{4,}'''
+keywords = ["-DAPI_TOKEN", "-DMQTT_PASSWORD", "-DWIFI_PASSWORD"]
+
+# The HiveMQ tenant hostname is not itself a secret — DNS and TLS SNI expose
+# it — but in this repository it only ever appears next to a pasted credential
+# block, so an unexpected occurrence is worth a human look.
+[[rules]]
+id = "hivemq-tenant-host"
+description = "HiveMQ tenant hostname outside its documented locations"
+regex = '''[a-z0-9]{8,}\.s1\.eu\.hivemq\.cloud'''
+keywords = ["s1.eu.hivemq.cloud"]
+
+[allowlist]
+description = "Sanctioned secret stores, examples and build output"
+
+# The two places secrets are *supposed* to live. Both are git-ignored; a
+# working-tree scan still reads them, so they must be exempt by path.
+paths = [
+  '''(^|/)\.env$''',
+  '''(^|/)\.env\.[^/]+$''',
+  '''(^|/)firmware/include/secrets\.h$''',
+  # The local half of the release key pair. Git-ignored; the commit-side rules
+  # still fire if anyone tries to add it.
+  '''(^|/)keys/release_signing\.key$''',
+  # The wokwi environment's fixed, public simulator token is covered by the
+  # `wokwi-sim-token` value allowlist, so the file itself stays scanned.
+  # Build output and local working notes, all git-ignored: a fresh CI checkout
+  # never contains them, and they hold toolchain examples and dummy values.
+  '''(^|/)webapp/dist/''',
+  '''(^|/)firmware/\.pio/''',
+  '''(^|/)\.superpowers/''',
+  # The dashboard's default tenant, hardcoded for the single deployment this
+  # repository serves (see the concern noted in Task 5's report).
+  '''(^|/)webapp/src/components/ConnectionSettings\.tsx$''',
+  # The generator parses credential-shaped lines; that is its job. A real secret
+  # landing here would be a reviewed code change, not a config edit.
+  '''(^|/)tools/gen-secrets\.js$''',
+  # Documentation examples, not live values.
+  '''(^|/)\.env\.example$''',
+]
+
+regexes = [
+  '''(?i)REPLACE_ME''',
+  '''(?i)wokwi-sim-token''',
+  '''(?i)example\.com''',
+]

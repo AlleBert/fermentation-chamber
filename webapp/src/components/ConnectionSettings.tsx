@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { useMqtt } from '../context/MqttContext';
+import { BROKER_HOST } from '../api/mqttEndpoint';
 import { ChefHat, Info } from 'lucide-react';
 
 export function ConnectionSettings() {
     const { connect, connectionStatus } = useMqtt();
-    const [brokerUrl] = useState('1ff99c1e2dad44d6b696efa58e7cec5f.s1.eu.hivemq.cloud');
+    const [brokerUrl] = useState(BROKER_HOST);
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
@@ -139,7 +140,7 @@ export function ConnectionSettings() {
                         fontSize: '12px',
                         color: 'var(--color-gray-400)'
                     }}>
-                        Sistema di controllo remoto v1.2
+                        Sistema di controllo remoto
                     </p>
                 </form>
             </div>

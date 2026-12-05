@@ -43,16 +43,27 @@ PlatformIO will automatically install firmware dependencies on first build.
 
 ---
 
-### 2. Configure WiFi
+### 2. Configure credentials and secrets
 
-Edit `firmware/include/Config.h`:
+Credentials are **not** stored in git. They live in `.env` at the repository
+root (git-ignored) and a generator turns them into the firmware header:
 
-```cpp
-#define WIFI_SSID "YourNetworkName"
-#define WIFI_PASSWORD "YourNetworkPassword"
+```bash
+cp .env.example .env
+$EDITOR .env                # WiFi, broker, API token
+cd webapp && npm run secrets
 ```
 
+Keep `.env`, the generated `firmware/include/secrets.h`, **and every binary built
+with them private**: the values are compiled into the image, so a shared `.bin`
+leaks them as surely as a commit does.
+
+`npm run deploy` runs the generator automatically before building. Leaving
+`API_TOKEN` empty makes the generator create one and write it back into `.env`.
+
 **Important**: Use 2.4GHz WiFi (ESP32 doesn't support 5GHz)
+
+See [Secrets, rotation and the API token](#secrets-rotation-and-the-api-token).
 
 ---
 
@@ -63,8 +74,8 @@ If your wiring differs, edit `firmware/include/Config.h`:
 ```cpp
 #define I2C_SDA 21          // Change if needed
 #define I2C_SCL 22
-#define PIN_SSR_HEATER 25
-#define PIN_MOSFET_HUMIDIFIER 26
+#define PIN_SSR_HEATER 26
+#define PIN_MOSFET_HUMIDIFIER 25
 #define PIN_FAN 27
 ```
 
@@ -143,7 +154,7 @@ upload_port = COM3  ; Change to your port
 
 ```bash
 cd firmware
-pio run --target uploadfs
+pio run -e esp32dev -t uploadfs
 ```
 
 **This uploads:**
@@ -164,7 +175,7 @@ Success!
 
 ```bash
 cd firmware
-pio run --target upload
+pio run -e esp32dev -t upload
 ```
 
 **This compiles and uploads:**
@@ -282,13 +293,13 @@ cd firmware
 pio run
 
 # Upload firmware only (skip filesystem)
-pio run --target upload
+pio run -e esp32dev -t upload
 
 # Monitor serial output
 pio device monitor
 ```
 
-**Tip**: Use `pio run -t upload && pio device monitor` to upload and monitor in one command.
+**Tip**: Use `pio run -e esp32dev -t upload && pio device monitor` to upload and monitor in one command.
 
 ---
 
@@ -322,8 +333,8 @@ node build-and-deploy.js
 
 ```bash
 cd firmware
-pio run --target uploadfs
-pio run --target upload
+pio run -e esp32dev -t uploadfs
+pio run -e esp32dev -t upload
 ```
 
 ### 4. Test in Production
@@ -353,7 +364,7 @@ pio run --target upload
 
 **Solutions:**
 - Ensure `firmware/data/` exists and contains files
-- Try `pio run --target erase` then upload again
+- Try `pio run -e esp32dev -t erase` then upload again
 - Check partition table in platformio.ini
 
 ### WiFi Connection Failed
@@ -371,7 +382,7 @@ pio run --target upload
 **Error**: `404 Not Found` or blank page
 
 **Solutions:**
-- Verify filesystem was uploaded (`pio run --target uploadfs`)
+- Verify filesystem was uploaded (`pio run -e esp32dev -t uploadfs`)
 - Check serial monitor for errors
 - Try accessing `/index.html` directly
 - Clear browser cache
@@ -435,6 +446,26 @@ Edit `firmware/include/Config.h`:
 
 ## 🔄 Updating
 
+### Firmware updates: USB only
+
+There is **no over-the-network firmware update**. The controller runs no
+network flash listener and its web UI has no firmware upload: the listener that
+accepted a flash from anyone on the LAN (UDP port 8266) and the upload form
+that used to be on the settings page have both been removed. Neither path
+checked the image it wrote, on a device that switches a 230 V heater.
+
+Until a signed, device-initiated update mechanism exists, the **only** way to
+change the firmware is over USB:
+
+```bash
+cd firmware
+pio run -e esp32dev -t upload
+```
+
+The settings page no longer uploads anything. A page that still shows a
+firmware upload form is an old copy of the web UI: rebuild it and reflash the
+filesystem (`pio run -e esp32dev -t uploadfs`).
+
 ### Update Webapp Only
 
 ```bash
@@ -443,14 +474,14 @@ npm run build
 cd ../tools
 node build-and-deploy.js
 cd ../firmware
-pio run --target uploadfs
+pio run -e esp32dev -t uploadfs
 ```
 
 ### Update Firmware Only
 
 ```bash
 cd firmware
-pio run --target upload
+pio run -e esp32dev -t upload
 ```
 
 ### Full Update
@@ -459,8 +490,8 @@ pio run --target upload
 cd tools
 node build-and-deploy.js
 cd ../firmware
-pio run --target uploadfs
-pio run --target upload
+pio run -e esp32dev -t uploadfs
+pio run -e esp32dev -t upload
 ```
 
 ---
@@ -476,9 +507,13 @@ pio run --target upload
 
 ### Backup Configuration
 
-Save your customized files:
-- `firmware/include/Config.h`
+Save your customized files (all of them contain credentials — keep them private):
+- `.env` at the repository root (the only place values are typed)
+- `firmware/include/secrets.h` (generated from `.env`; reproducible with `npm run secrets`)
 - `webapp/vite.config.ts` (if modified)
+
+Do **not** back up `firmware/include/Config.h` as a secrets file: it holds pins
+and tuning only.
 
 ---
 
@@ -495,3 +530,189 @@ If you encounter issues:
 ---
 
 **Deployment complete! Your fermentation chamber is ready to use! 🍞**
+
+---
+
+## Release signing key
+
+`node tools/init-signing.js` has been run: the pair exists on the development
+machine, `keys/release.pub.pem` and `firmware/include/ReleasePublicKeyData.h` are
+committed, and the firmware build embeds the public half. What is **still missing**
+is the deployment step, which only the repository owner can do:
+
+1. Copy the contents of `keys/release_signing.key` into the **environment secret**
+   `RELEASE_SIGNING_KEY_PEM` of `firmware-release`.
+2. Add yourself as a **required reviewer** on that environment, so publishing a
+   release is a second human action and not just a workflow run.
+3. Back the private key up offline, then remove the local copy if you want. There is
+   no recovery path other than reflashing every device by USB if it is lost, and no
+   way to revoke it in the field.
+
+Re-running `init-signing.js` is idempotent: it re-derives the public artifacts and
+never regenerates the pair. `node tools/check-contract.js` fails if the committed
+header and the committed `.pem` ever disagree.
+
+## Network settings, provisioning and remote re-arm
+
+Credentials are no longer compile-time-only. `RuntimeConfig` (NVS namespace
+`net_cfg`, validated and CRC-guarded) holds SSID, WiFi password, broker, port, MQTT
+user/password and the device id; the compiled `secrets.h` values are only the
+fallback for an unprovisioned board. **NVS survives an app update**, which is what
+makes a CI-built release installable at all: the binary carries no real credentials
+on purpose, so a device that has been provisioned once keeps its network across
+every future update, and one that has not opens the portal below instead of going
+silent forever.
+
+Three ways to provision, in order of convenience:
+
+- **Setup access point.** If there is no SSID to try, or association keeps failing
+  for `SETUP_AP_AFTER_MS` (120 s), the device opens `CHAMBER-SETUP-<last4>` with the
+  API token as its WPA2 passphrase. Join it from a phone and open
+  `http://192.168.4.1/setup`: the form posts to `POST /api/config`. The recovery AP
+  closes itself as soon as the network comes back.
+- **`POST /api/config`** on the LAN (needs `X-Api-Token`), read with
+  `GET /api/config` — which never returns a password, only whether one is set.
+- USB reflash, which should no longer be necessary for a network change.
+
+**Remote re-arm.** After any reboot the chamber restores its targets and keeps the
+outputs off until a human confirms. Three ways to confirm, now:
+
+1. 3 s hold on the panel's master button (physical),
+2. `Riattiva` in the device-served UI (LAN),
+3. `{"confirm":true,"requestId":"..."}` on `chamber/<id>/rearm/request` (MQTT, so
+   reachable from anywhere the broker is). The answer comes back on
+   `chamber/<id>/rearm/ack` with `pending_rearm`, and the action is logged.
+
+`confirm:true` is mandatory: an empty or replayed message does nothing. This is the
+one path that turns 230 V back on, so it is deliberate by construction.
+
+
+The device only installs firmware whose manifest it can verify, so the signing
+key is the trust root of the whole update path. It is **not** in this repository
+and no agent generated it: whoever owns the device creates it once.
+
+```bash
+# 1. create the pair, offline if you can
+openssl ecparam -name prime256v1 -genkey -noout -out release_signing.key
+
+# 2. the public half is committed - the firmware is built against it
+openssl ecparam -keyform PEM -pubin -in release_signing.key -pubout \
+  -out keys/release.pub.pem 2>/dev/null || \
+  openssl pkey -in release_signing.key -pubout -out keys/release.pub.pem
+```
+
+Wait: the public key must be embedded in the firmware (compiled in), not read at
+runtime - a key fetched from the network is exactly what an attacker would want.
+`firmware/include/ReleasePublicKey.h` holds the PEM; commit it.
+
+3. Store the private half as the `RELEASE_SIGNING_KEY_PEM` **environment
+   secret** of `firmware-release`, and add a required reviewer to that
+   environment. Publishing then needs a human twice: to run the workflow and to
+   approve the environment.
+4. If the private key is ever exposed, the recovery is a reflash by USB with a
+   new public key compiled in - there is no way to rotate a signing key over an
+   update path it already authorises. Budget for that.
+
+## Secrets, rotation and the API token
+
+### Where secrets live
+
+`.env` (repository root, git-ignored) is the only place where values are typed:
+
+| Key | Used by | Notes |
+|---|---|---|
+| `WIFI_SSID`, `WIFI_PASSWORD` | firmware | 2.4 GHz only |
+| `MQTT_BROKER_URL`, `MQTT_BROKER_PORT` | firmware | bare hostname, no scheme |
+| `MQTT_USERNAME`, `MQTT_PASSWORD` | firmware | device credential |
+| `API_TOKEN` | firmware | protects write endpoints |
+
+`firmware/include/secrets.h` is **generated** from `.env`
+(`cd webapp && npm run secrets`, or automatically as the first step of
+`npm run deploy`). Do not edit it by hand: it is overwritten. It is git-ignored
+too, and every macro is `#ifndef`-guarded so `-D` overrides still win — that is
+how the `wokwi` environment injects dummy credentials.
+
+`firmware/include/Config.h` carries empty defaults for every secret. A real
+`esp32dev` build refuses to compile without an `API_TOKEN` (it stops on `#error`),
+so a checkout with neither `.env` nor `secrets.h` cannot produce flashable
+firmware. Only the `wokwi` environment compiles without secrets, because it
+injects a fixed public simulator token; CI builds exactly that environment and
+scans the tree with gitleaks (`.gitleaks.toml`).
+
+The generator refuses to write anything unless every required key is present, and
+it rejects a broker URL that still contains a scheme, a port or a path.
+
+### Rotation
+
+The WiFi and MQTT credentials were committed to this repository (and its PRs),
+so they must be treated as **compromised** and rotated. **Rotate before you
+review or merge any diff that displays the old values**: a PR diff keeps them
+readable forever, in the branch, in review comments and in every clone that
+fetched it, so "merge now, rotate later" guarantees they stay live in public.
+The rotation order is:
+
+1. **EMQX Cloud** (the broker since 2026-12-04; the project was retired from
+   HiveMQ Cloud, whose leaked credentials died with it): create a new user in
+   the deployment console under Access Control → Authentication → Built-in
+   database. Ideally one per client, see the ACL note below. This is the step
+   that actually rotates the secret — it happens in the console, not in this
+   repository.
+2. Put the new values in `.env` (keep the hostname unchanged unless the cluster
+   changed), then `cd webapp && npm run secrets`.
+3. **WiFi**: change the passphrase on the access point and update `.env`.
+4. Reflash (`pio run -e esp32dev -t upload`), then verify with
+   `pio device monitor` that the device connects and prints
+   `API token protection enabled`.
+5. Delete the old EMQX user once the device is confirmed connected.
+6. Never paste the new values into an issue, a commit message, or a chat.
+
+### The API token
+
+`API_TOKEN` is required by every write endpoint (`POST`/`PUT`/`DELETE`, sent as
+the `X-Api-Token` header). Read endpoints (`GET /api/status`, presets, autotune
+status) stay open.
+
+- Generate one: leave `API_TOKEN` empty in `.env` and run `npm run secrets`
+  (it uses `crypto.randomBytes(16)` and writes the value back into `.env`).
+  `openssl rand -hex 16` works too.
+- Read it back when needed: `grep '^API_TOKEN' .env`.
+- Opening the device UI (`http://<device-ip>/`) asks for the token the first
+  time a command is rejected with `401`; it is then kept in `localStorage`
+  under `api_token`.
+- The token is **not** needed on the cloud path: MQTT commands are
+  authenticated by the broker.
+- An empty `API_TOKEN` rejects **every** write (fail closed) and only a
+  `WOKWI_SIM` build can reach that state; the firmware says so at boot. An
+  `esp32dev` build without a >=32-character token does not compile at all.
+
+### CORS is intentionally absent
+
+The controller sends **no** `Access-Control-Allow-Origin` header. A page served
+from another origin (for example the Vercel-hosted UI) therefore cannot read or
+write the device API from a browser. This is deliberate: a page on the public
+Internet must not be able to actuate the chamber through a browser that happens
+to be on the home network.
+
+### Which transport is used
+
+| UI served by | Transport | Requirement |
+|---|---|---|
+| the device itself (`http://<device-ip>/`) | REST + WebSocket, same origin | `API_TOKEN` for commands |
+| anywhere else (Vercel, HTTPS) | MQTT over WSS (`:8084/mqtt`, EMQX Cloud secure listener) | broker credentials |
+
+The choice is made from the page origin, not from whether MQTT is configured,
+so the dashboard is never hidden behind a login when the UI is served locally.
+
+### Broker ACL for the browser credentials
+
+The browser credentials are visible to anyone who can load the page (they are
+entered in the UI and kept in `localStorage`). Create a dedicated EMQX
+built-in-database user whose permissions (Access Control → Authorization) are
+limited to this device's topics:
+
+- publish: `chamber/chamber-001/set`, `chamber/chamber-001/preset/set`,
+  `chamber/chamber-001/pid/set`, `chamber/chamber-001/pid/humidity/set`,
+  `chamber/chamber-001/autotune/set`
+- subscribe: `chamber/chamber-001/#`
+
+That way a leaked browser credential cannot touch any other device or topic.

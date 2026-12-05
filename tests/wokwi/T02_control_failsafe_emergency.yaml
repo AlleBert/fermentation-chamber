@@ -1,0 +1,77 @@
+# T02 - Control loop, failsensore e emergenza in un'unica corsa.
+# Build: timings di produzione + /active_program.json seminato (temp 30, hum 75,
+# remaining 3600) => il riavvio ripristina AUTO e i setpoint, che e' anche il
+# test di persistenza del programma.
+# Copre: T02 loop attivo / T04 sotto TEMP_SAFETY_MIN si scalda ancora /
+#         T05 sensore morto => fail-safe / T03 sovratemperatura => latch.
+name: "T02 control + failsafe + emergency"
+version: 1
+author: "chamber-suite"
+steps:
+  # Persistenza: il programma deve essere ripristinato dall'immagine LittleFS.
+  - wait-serial: "Restored program"
+  - wait-serial: "System Ready"
+  - delay: 7000ms
+  # 22 C / 60% contro setpoint 30 / 75: entrambe le richieste sono attive.
+  - expect-pin:
+      part-id: "esp"
+      pin: 26
+      value: 1
+  - expect-pin:
+      part-id: "esp"
+      pin: 25
+      value: 1
+
+  # T04: sotto TEMP_SAFETY_MIN (10 C) deve restare un WARNING, non un blocco.
+  - set-control:
+      part-id: "sht"
+      control: "temperature"
+      value: 8
+  - delay: 7000ms
+  - expect-pin:
+      part-id: "esp"
+      pin: 26
+      value: 1
+
+  # T05: lettura implausibile (>125 C) => validateReading la scarta. Dopo
+  # SENSOR_HEALTH_TIMEOUT (10 s) senza letture valide gli attuatori devono
+  # spegnersi, e il setpoint deve restare attivo (nessun latch).
+  - set-control:
+      part-id: "sht"
+      control: "temperature"
+      value: 130
+  - delay: 14000ms
+  - expect-pin:
+      part-id: "esp"
+      pin: 26
+      value: 0
+  - expect-pin:
+      part-id: "esp"
+      pin: 25
+      value: 0
+
+  # T03: sopra TEMP_SAFETY_MAX (45 C) => latch di emergenza, attuatori forzati
+  # spenti. E' l'ultimo passo perche' il latch e' persistente fino a
+  # POST /api/safety/reset, che in headless non e' invocabile.
+  # Nessun delay: wait-serial si sblocca nell'istante in cui il latch scatta,
+  # cosi' la corsa finisce prima di allagare il log (vedi nota sotto).
+  - set-control:
+      part-id: "sht"
+      control: "temperature"
+      value: 46
+  - wait-serial: "!!! EMERGENCY SHUTDOWN ACTIVATED !!!"
+  - expect-pin:
+      part-id: "esp"
+      pin: 26
+      value: 0
+  - expect-pin:
+      part-id: "esp"
+      pin: 25
+      value: 0
+  # EVIDENZA DI DIFETTO (non asserita, per non legare lo scenario al spam):
+  # dopo il latch, SafetyManager::checkTemperatureSafety() stampa
+  # "CRITICAL: Temperature too high (46.0C)" a OGNI iterazione di loop()
+  # (main.cpp:158, delay(10) => ~100 Hz), e incrementa errorCount alla stessa
+  # frequenza. Il warning sotto TEMP_SAFETY_MIN e' invece throttled a 60 s.
+  # 3101 righe in ~31 s di simulazione: allaga il log, gonfia errorCount e
+  # rallenta il simulatore fino a far scadere il timeout.

@@ -7,10 +7,12 @@ import { LiveChart } from './components/LiveChart';
 import { Settings as SettingsPage } from './components/Settings';
 import { Presets } from './components/Presets';
 import { Logs } from './components/Logs';
-// import { useWebSocket } from './hooks/useWebSocket';
+import { useWebSocket } from './hooks/useWebSocket';
 import { useMqtt } from './context/MqttContext';
 import { ConnectionSettings } from './components/ConnectionSettings';
-import { apiClient } from './api/client';
+import { TokenPrompt } from './components/TokenPrompt';
+import { apiClient, onUnauthorized } from './api/client';
+import { isDeviceHosted } from './api/mode';
 import type { SystemStatus } from '../../shared/types';
 import { LayoutDashboard, ScrollText, Settings as SettingsIcon, Utensils } from 'lucide-react';
 import { ToastProvider } from './context/ToastContext';
@@ -31,21 +33,16 @@ function App() {
     });
     const [chartData, setChartData] = useState<DataPoint[]>([]);
     const [activePage, setActivePage] = useState<Page>('dashboard');
-    // const { data: wsData, connected } = useWebSocket(); // Replaced by MQTT
+    // The device pushes state over its own WebSocket when the UI is served by
+    // the device; the cloud path pushes the same state over MQTT.
+    const { data: wsData, connected: wsConnected } = useWebSocket(isDeviceHosted);
     const { telemetry, pidParams, deviceAvailability, isConfigured } = useMqtt();
+    const [needsToken, setNeedsToken] = useState(false);
 
     // Fetch initial status (via API if local, or rely on MQTT retained message)
     const fetchStatus = async () => {
-        // Suppress local API calls if on a public domain (e.g., Vercel)
-        const isLocal = window.location.hostname === 'localhost' ||
-            window.location.hostname === '127.0.0.1' ||
-            window.location.hostname.endsWith('.local') ||
-            window.location.hostname.startsWith('192.168.');
-
-        if (!isLocal) {
-            // console.log('Skipping local API fetch on public domain');
-            return;
-        }
+        // The REST API only exists on the device itself.
+        if (!isDeviceHosted) return;
 
         try {
             const data = await apiClient.getStatus();
@@ -101,7 +98,8 @@ function App() {
             setStatus(prev => {
                 const base = prev || ({
                     setpoints: { temperature: 0, humidity: 0 },
-                    wifi: { rssi: -100, ip: '', ssid: '' },
+                    rssi: 0,
+                    ip: '',
                     active_program: { active: false, name: '', remaining: 0 }
                 } as SystemStatus);
 
@@ -109,11 +107,8 @@ function App() {
                     ...base,
                     ...telemetry,
                     mode: (telemetry.mode as 'auto' | 'manual') || base.mode || 'manual',
-                    wifi: telemetry.ip ? {
-                        rssi: telemetry.wifi?.rssi ?? base.wifi?.rssi ?? 0,
-                        ip: telemetry.ip,
-                        ssid: base.wifi?.ssid ?? ''
-                    } : base.wifi
+                    rssi: telemetry.rssi ?? base.rssi,
+                    ip: telemetry.ip ?? base.ip
                 } as SystemStatus;
             });
 
@@ -123,13 +118,32 @@ function App() {
         }
     }, [telemetry]);
 
+    // Real-time updates pushed by the device over WebSocket
+    useEffect(() => {
+        if (!wsData) return;
+
+        const timeStr = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+
+        setChartData(prev => [...prev, {
+            time: timeStr,
+            temperature: wsData.temperature,
+            humidity: wsData.humidity,
+        }].slice(-60));
+
+        setStatus(prev => (prev ? { ...prev, ...wsData } : wsData));
+    }, [wsData]);
+
+    // The device protects commands with a token: ask for it once, on 401.
+    useEffect(() => onUnauthorized(() => setNeedsToken(true)), []);
+
     // Update PID specifically (Event-driven)
     useEffect(() => {
         if (pidParams) {
             setStatus(prev => {
                 const base = prev || ({
                     setpoints: { temperature: 0, humidity: 0 },
-                    wifi: { rssi: -100, ip: '', ssid: '' },
+                    rssi: 0,
+                    ip: '',
                     active_program: { active: false, name: '', remaining: 0 }
                 } as SystemStatus);
 
@@ -148,8 +162,9 @@ function App() {
         }
     }, [status]);
 
-    // Show login screen if not configured
-    if (!isConfigured) {
+    // The cloud login is only needed when the UI is not served by the device.
+    // Opening http://<device-ip>/ shows the dashboard directly (REST + WS).
+    if (!isDeviceHosted && !isConfigured) {
         return <ConnectionSettings />;
     }
 
@@ -172,10 +187,17 @@ function App() {
                 <main className="content">
                     {activePage === 'dashboard' && (
                         <>
+                            {needsToken && (
+                                <TokenPrompt
+                                    onDone={() => { setNeedsToken(false); fetchStatus(); }}
+                                    onDismiss={() => setNeedsToken(false)}
+                                />
+                            )}
+
                             <Dashboard
                                 status={status}
                                 liveData={null}
-                                connected={deviceAvailability === 'online'}
+                                connected={isDeviceHosted ? wsConnected : deviceAvailability === 'online'}
                                 onUpdate={fetchStatus}
                             />
 

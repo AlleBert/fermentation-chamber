@@ -1,6 +1,11 @@
 #include "MqttManager.h"
 #include "APIHandler.h"
 #include "DisplayManager.h"
+#include "RuntimeConfig.h"
+#include "Uptime.h"
+#include "FirmwareUpdateManager.h"
+#include "FirmwareUpdateManager.h"
+#include "MqttCommand.h"
 #include "PIDAutotune.h"
 
 extern PIDAutotune autotune;
@@ -11,9 +16,61 @@ extern DisplayManager display;
 #include "HumidityControl.h"
 #include <ArduinoJson.h>
 
-// HiveMQ Cloud Root CA (ISRG Root X1)
-// Validity: until 2035
-const char *root_ca = R"EOF(
+// Trust anchors: one bundle for MQTT (EMQX Cloud) and the update transport
+// (GitHub). Roots per endpoint, chains re-verified live 2026-12-05:
+//   DigiCert Global Root G2 - o18a6127.aka.eu-central-1.emqxsl.com:8883
+//                      (leaf <- Encryption Everywhere DV G2 <- G2).
+//   DigiCert Global Root CA - its cross-sign, for a DigiCert chain swap.
+//   USERTrust ECC      - github.com (Sectigo E46 ships cross-signed by it).
+//   Sectigo E46/R46    - the self-signed variants, for when GitHub drops it.
+//   ISRG Root X1       - objects.githubusercontent.com: the release download
+//                      chains LE "YR1" -> "Root YR" -> X1.
+// Kept to 6 deliberately: the bundle is parsed into heap on every TLS connect
+// and this board runs a framebuffer-heavy display, so trim before adding.
+const char *root_ca = R"EOF(-----BEGIN CERTIFICATE-----
+MIIDjjCCAnagAwIBAgIQAzrx5qcRqaC7KGSxHQn65TANBgkqhkiG9w0BAQsFADBh
+MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3
+d3cuZGlnaWNlcnQuY29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBH
+MjAeFw0xMzA4MDExMjAwMDBaFw0zODAxMTUxMjAwMDBaMGExCzAJBgNVBAYTAlVT
+MRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5j
+b20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBSb290IEcyMIIBIjANBgkqhkiG
+9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuzfNNNx7a8myaJCtSnX/RrohCgiN9RlUyfuI
+2/Ou8jqJkTx65qsGGmvPrC3oXgkkRLpimn7Wo6h+4FR1IAWsULecYxpsMNzaHxmx
+1x7e/dfgy5SDN67sH0NO3Xss0r0upS/kqbitOtSZpLYl6ZtrAGCSYP9PIUkY92eQ
+q2EGnI/yuum06ZIya7XzV+hdG82MHauVBJVJ8zUtluNJbd134/tJS7SsVQepj5Wz
+tCO7TG1F8PapspUwtP1MVYwnSlcUfIKdzXOS0xZKBgyMUNGPHgm+F6HmIcr9g+UQ
+vIOlCsRnKPZzFBQ9RnbDhxSJITRNrw9FDKZJobq7nMWxM4MphQIDAQABo0IwQDAP
+BgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQUTiJUIBiV
+5uNu5g/6+rkS7QYXjzkwDQYJKoZIhvcNAQELBQADggEBAGBnKJRvDkhj6zHd6mcY
+1Yl9PMWLSn/pvtsrF9+wX3N3KjITOYFnQoQj8kVnNeyIv/iPsGEMNKSuIEyExtv4
+NeF22d+mQrvHRAiGfzZ0JFrabA0UWTW98kndth/Jsw1HKj2ZL7tcu7XUIOGZX1NG
+Fdtom/DzMNU+MeKNhJ7jitralj41E6Vf8PlwUHBHQRFXGU7Aj64GxJUTFy8bJZ91
+8rGOmaFvE7FBcf6IKshPECBV1/MUReXgRPTqh5Uykw7+U0b6LJ3/iyK5S9kJRaTe
+pLiaWN0bfVKfjllDiIGknibVb63dDcY3fe0Dkhvld1927jyNxF1WW6LZZm6zNTfl
+MrY=
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIIDrzCCApegAwIBAgIQCDvgVpBCRrGhdWrJWZHHSjANBgkqhkiG9w0BAQUFADBh
+MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3
+d3cuZGlnaWNlcnQuY29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBD
+QTAeFw0wNjExMTAwMDAwMDBaFw0zMTExMTAwMDAwMDBaMGExCzAJBgNVBAYTAlVT
+MRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5j
+b20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBSb290IENBMIIBIjANBgkqhkiG
+9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4jvhEXLeqKTTo1eqUKKPC3eQyaKl7hLOllsB
+CSDMAZOnTjC3U/dDxGkAV53ijSLdhwZAAIEJzs4bg7/fzTtxRuLWZscFs3YnFo97
+nh6Vfe63SKMI2tavegw5BmV/Sl0fvBf4q77uKNd0f3p4mVmFaG5cIzJLv07A6Fpt
+43C/dxC//AH2hdmoRBBYMql1GNXRor5H4idq9Joz+EkIYIvUX7Q6hL+hqkpMfT7P
+T19sdl6gSzeRntwi5m3OFBqOasv+zbMUZBfHWymeMr/y7vrTC0LUq7dBMtoM1O/4
+gdW7jVg/tRvoSSiicNoxBN33shbyTApOB6jtSj1etX+jkMOvJwIDAQABo2MwYTAO
+BgNVHQ8BAf8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUA95QNVbR
+TLtm8KPiGxvDl7I90VUwHwYDVR0jBBgwFoAUA95QNVbRTLtm8KPiGxvDl7I90VUw
+DQYJKoZIhvcNAQEFBQADggEBAMucN6pIExIK+t1EnE9SsPTfrgT1eXkIoyQY/Esr
+hMAtudXH/vTBH1jLuG2cenTnmCmrEbXjcKChzUyImZOMkXDiqw8cvpOp/2PV5Adg
+06O/nVsJ8dWO41P0jmP6P6fbtGbfYmbW0W5BjfIttep3Sp+dWOIrWcBAI+0tKIJF
+PnlUkiaY4IBIqDfv8NZ5YBberOgOzW6sRBc4L0na4UU+Krk2U886UAb3LujEV0ls
+YSEY1QSteDwsOoBrp+uvFRTp2InBuThs4pFsiv9kuXclVzDAGySj4dzp30d8tbQk
+CAUw7C29C79Fv1C5qfPrmAESrciIxpg0X40KPMbp1ZWVbd4=
+-----END CERTIFICATE-----
 -----BEGIN CERTIFICATE-----
 MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw
 TzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh
@@ -45,14 +102,76 @@ oyi3B43njTOQ5yOf+1CceWxG1bQVs5ZufpsMljq4Ui0/1lvh+wjChP4kqKOJ2qxq
 mRGunUHBcnWEvgJBQl9nJEiU0Zsnvgc/ubhPgXRR4Xq37Z0j4r7g1SgEEzwxA57d
 emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
 -----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIICjzCCAhWgAwIBAgIQXIuZxVqUxdJxVt7NiYDMJjAKBggqhkjOPQQDAzCBiDEL
+MAkGA1UEBhMCVVMxEzARBgNVBAgTCk5ldyBKZXJzZXkxFDASBgNVBAcTC0plcnNl
+eSBDaXR5MR4wHAYDVQQKExVUaGUgVVNFUlRSVVNUIE5ldHdvcmsxLjAsBgNVBAMT
+JVVTRVJUcnVzdCBFQ0MgQ2VydGlmaWNhdGlvbiBBdXRob3JpdHkwHhcNMTAwMjAx
+MDAwMDAwWhcNMzgwMTE4MjM1OTU5WjCBiDELMAkGA1UEBhMCVVMxEzARBgNVBAgT
+Ck5ldyBKZXJzZXkxFDASBgNVBAcTC0plcnNleSBDaXR5MR4wHAYDVQQKExVUaGUg
+VVNFUlRSVVNUIE5ldHdvcmsxLjAsBgNVBAMTJVVTRVJUcnVzdCBFQ0MgQ2VydGlm
+aWNhdGlvbiBBdXRob3JpdHkwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQarFRaqflo
+I+d61SRvU8Za2EurxtW20eZzca7dnNYMYf3boIkDuAUU7FfO7l0/4iGzzvfUinng
+o4N+LZfQYcTxmdwlkWOrfzCjtHDix6EznPO/LlxTsV+zfTJ/ijTjeXmjQjBAMB0G
+A1UdDgQWBBQ64QmG1M8ZwpZ2dEl23OA1xmNjmjAOBgNVHQ8BAf8EBAMCAQYwDwYD
+VR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAwNoADBlAjA2Z6EWCNzklwBBHU6+4WMB
+zzuqQhFkoJ2UOQIReVx7Hfpkue4WQrO/isIJxOzksU0CMQDpKmFHjFJKS04YcPbW
+RNZu9YO6bVi9JNlWSOrvxKJGgYhqOkbRqZtNyWHa0V1Xahg=
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIICOjCCAcGgAwIBAgIQQvLM2htpN0RfFf51KBC49DAKBggqhkjOPQQDAzBfMQsw
+CQYDVQQGEwJHQjEYMBYGA1UEChMPU2VjdGlnbyBMaW1pdGVkMTYwNAYDVQQDEy1T
+ZWN0aWdvIFB1YmxpYyBTZXJ2ZXIgQXV0aGVudGljYXRpb24gUm9vdCBFNDYwHhcN
+MjEwMzIyMDAwMDAwWhcNNDYwMzIxMjM1OTU5WjBfMQswCQYDVQQGEwJHQjEYMBYG
+A1UEChMPU2VjdGlnbyBMaW1pdGVkMTYwNAYDVQQDEy1TZWN0aWdvIFB1YmxpYyBT
+ZXJ2ZXIgQXV0aGVudGljYXRpb24gUm9vdCBFNDYwdjAQBgcqhkjOPQIBBgUrgQQA
+IgNiAAR2+pmpbiDt+dd34wc7qNs9Xzjoq1WmVk/WSOrsfy2qw7LFeeyZYX8QeccC
+WvkEN/U0NSt3zn8gj1KjAIns1aeibVvjS5KToID1AZTc8GgHHs3u/iVStSBDHBv+
+6xnOQ6OjQjBAMB0GA1UdDgQWBBTRItpMWfFLXyY4qp3W7usNw/upYTAOBgNVHQ8B
+Af8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAwNnADBkAjAn7qRa
+qCG76UeXlImldCBteU/IvZNeWBj7LRoAasm4PdCkT0RHlAFWovgzJQxC36oCMB3q
+4S6ILuH5px0CMk7yn2xVdOOurvulGu7t0vzCAxHrRVxgED1cf5kDW21USAGKcw==
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIIFijCCA3KgAwIBAgIQdY39i658BwD6qSWn4cetFDANBgkqhkiG9w0BAQwFADBf
+MQswCQYDVQQGEwJHQjEYMBYGA1UEChMPU2VjdGlnbyBMaW1pdGVkMTYwNAYDVQQD
+Ey1TZWN0aWdvIFB1YmxpYyBTZXJ2ZXIgQXV0aGVudGljYXRpb24gUm9vdCBSNDYw
+HhcNMjEwMzIyMDAwMDAwWhcNNDYwMzIxMjM1OTU5WjBfMQswCQYDVQQGEwJHQjEY
+MBYGA1UEChMPU2VjdGlnbyBMaW1pdGVkMTYwNAYDVQQDEy1TZWN0aWdvIFB1Ymxp
+YyBTZXJ2ZXIgQXV0aGVudGljYXRpb24gUm9vdCBSNDYwggIiMA0GCSqGSIb3DQEB
+AQUAA4ICDwAwggIKAoICAQCTvtU2UnXYASOgHEdCSe5jtrch/cSV1UgrJnwUUxDa
+ef0rty2k1Cz66jLdScK5vQ9IPXtamFSvnl0xdE8H/FAh3aTPaE8bEmNtJZlMKpnz
+SDBh+oF8HqcIStw+KxwfGExxqjWMrfhu6DtK2eWUAtaJhBOqbchPM8xQljeSM9xf
+iOefVNlI8JhD1mb9nxc4Q8UBUQvX4yMPFF1bFOdLvt30yNoDN9HWOaEhUTCDsG3X
+ME6WW5HwcCSrv0WBZEMNvSE6Lzzpng3LILVCJ8zab5vuZDCQOc2TZYEhMbUjUDM3
+IuM47fgxMMxF/mL50V0yeUKH32rMVhlATc6qu/m1dkmU8Sf4kaWD5QazYw6A3OAS
+VYCmO2a0OYctyPDQ0RTp5A1NDvZdV3LFOxxHVp3i1fuBYYzMTYCQNFu31xR13NgE
+SJ/AwSiItOkcyqex8Va3e0lMWeUgFaiEAin6OJRpmkkGj80feRQXEgyDet4fsZfu
++Zd4KKTIRJLpfSYFplhym3kT2BFfrsU4YjRosoYwjviQYZ4ybPUHNs2iTG7sijbt
+8uaZFURww3y8nDnAtOFr94MlI1fZEoDlSfB1D++N6xybVCi0ITz8fAr/73trdf+L
+HaAZBav6+CuBQug4urv7qv094PPK306Xlynt8xhW6aWWrL3DkJiy4Pmi1KZHQ3xt
+zwIDAQABo0IwQDAdBgNVHQ4EFgQUVnNYZJX5khqwEioEYnmhQBWIIUkwDgYDVR0P
+AQH/BAQDAgGGMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQEMBQADggIBAC9c
+mTz8Bl6MlC5w6tIyMY208FHVvArzZJ8HXtXBc2hkeqK5Duj5XYUtqDdFqij0lgVQ
+YKlJfp/imTYpE0RHap1VIDzYm/EDMrraQKFz6oOht0SmDpkBm+S8f74TlH7Kph52
+gDY9hAaLMyZlbcp+nv4fjFg4exqDsQ+8FxG75gbMY/qB8oFM2gsQa6H61SilzwZA
+Fv97fRheORKkU55+MkIQpiGRqRxOF3yEvJ+M0ejf5lG5Nkc/kLnHvALcWxxPDkjB
+JYOcCj+esQMzEhonrPcibCTRAUH4WAP+JWgiH5paPHxsnnVI84HxZmduTILA7rpX
+DhjvLpr3Etiga+kFpaHpaPi8TD8SHkXoUsCjvxInebnMMTzD9joiFgOgyY9mpFui
+TdaBJQbpdqQACj7LzTWb4OE4y2BThihCQRxEV+ioratF4yUQvNs+ZUH7G6aXD+u5
+dHn5HrwdVw1Hr8Mvn4dGp+smWg9WY7ViYG4A++MnESLn/pmPNPW56MORcr3Ywx65
+LvKRRFHQV80MNNVIIb/bE/FmJUNS0nAiNs2fxBx1IK1jcmMGDw4nztJqDby1ORrp
+0XZ60Vzk50lJLVU3aPAaOpg+VBeHVOmmJ1CJeyAvP/+/oYtKR5j/K3tJPsMpRmAY
+QqszKbrAKbkTidOIijlBO8n9pu0f9GBj39ItVQGL
+-----END CERTIFICATE-----
 )EOF";
 
 MqttManager::MqttManager(ControlLogic *control, HardwareManager *hardware,
                          APIHandler *api, SafetyManager *safety)
     : _control(control), _hardware(hardware), _api(api), _safety(safety),
-      _lastReconnectAttempt(0), _lastStatusPublish(0), _lastKp(-1.0f),
-      _lastKi(-1.0f), _lastKd(-1.0f), _isFirstPublishPostBoot(true),
-      _lastMetricsPublish(0) {
+      _lastReconnectAttempt(0), _lastStatusPublish(0), _lastKp(0.0f),
+      _lastKi(0.0f), _lastKd(0.0f), _lastHKp(0.0f), _lastHKi(0.0f),
+      _isFirstPublishPostBoot(true), _lastMetricsPublish(0) {
   _mqttClient.setClient(_wifiClient);
   _mqttClient.setBufferSize(1024);
 }
@@ -61,25 +180,65 @@ void MqttManager::begin() {
   setupTls();
   _mqttClient.setBufferSize(
       2048); // Ensure buffer is large enough for status JSON
-  _mqttClient.setServer(MQTT_BROKER_URL, MQTT_BROKER_PORT);
+  _mqttClient.setServer(netconf.broker(), netconf.port());
+  // Without a socket timeout a half-open TLS link (the ESP32's usual fate when
+  // an AP restarts) leaves PubSubClient blocking inside loop() until the task
+  // watchdog prints, because loop() is also where the control law runs.
+  _mqttClient.setSocketTimeout(2);
   _mqttClient.setCallback(
       [this](char *topic, byte *payload, unsigned int length) {
         this->callback(topic, payload, length);
       });
+
+  // Seed the drift baselines from the parameters that are actually loaded.
+  // _lastHKp/_lastHKi were never initialized at all, so the first update()
+  // compared the stored gains against indeterminate memory: the device either
+  // announced a change that never happened, or missed the first real one
+  // because the garbage happened to match. control.begin() has already run, so
+  // these are the values restored from NVS, not the Config.h defaults. The
+  // -1.0f sentinels went too: they guaranteed one spurious publish per boot on
+  // top of the one reconnect() already sends.
+  if (_control) {
+    _control->getPIDParameters(_lastKp, _lastKi, _lastKd);
+    uint64_t unusedVersion = 0;
+    _control->getHumidityPIParameters(_lastHKp, _lastHKi, unusedVersion);
+  }
 }
 
 void MqttManager::setupTls() { _wifiClient.setCACert(root_ca); }
 
 void MqttManager::update() {
+  // Publish the journal whenever it moved (called from loop(), which drives the
+  // update machine one line earlier).
+  if (_mqttClient.connected() &&
+      (updateJournal.state() != _lastPublishedUpdateState ||
+       strcmp(updateManager.availableVersion(), _lastPublishedAvailable) != 0))
+    publishUpdateStatus();
+
+  if (netconf.broker()[0] == '\0') {
+    return;
+  }
+
   if (!_mqttClient.connected()) {
-    long now = millis();
+    const unsigned long now = millis();
     // CRITICAL FIX: Only attempt MQTT reconnect if WiFi is actually connected
     if (WiFi.status() == WL_CONNECTED) {
-      if (now - _lastReconnectAttempt >
-          10000) { // Increased to 10s for stability
+      // Exponential backoff 10 -> 20 -> 40 ... 300 s with up to +/-20 % jitter.
+      // A fixed 10 s retry against a broker that is down for an hour is 360
+      // TLS handshakes per device: the jitter is what stops a fleet of them
+      // reconnecting in lockstep after a power cut.
+      if (now - _lastReconnectAttempt > (long)_reconnectBackoffMs) {
         _lastReconnectAttempt = now;
         if (reconnect()) {
-          _lastReconnectAttempt = 0;
+          _reconnectBackoffMs = MQTT_RECONNECT_BASE_MS;
+        } else {
+          unsigned long next = _reconnectBackoffMs * 2;
+          if (next > MQTT_RECONNECT_MAX_MS)
+            next = MQTT_RECONNECT_MAX_MS;
+          long jitter = (long)(next / 5) * (long)(random(-100, 100)) / 100;
+          _reconnectBackoffMs = (unsigned long)((long)next + jitter);
+          if (_reconnectBackoffMs < MQTT_RECONNECT_BASE_MS)
+            _reconnectBackoffMs = MQTT_RECONNECT_BASE_MS;
         }
       }
     } else {
@@ -128,33 +287,53 @@ void MqttManager::loop() { update(); }
 
 boolean MqttManager::reconnect() {
   DEBUG_PRINT("Attempting MQTT connection...");
+  DEBUG_PRINTF(" [epoch=%ld]", (long)time(nullptr));
 
   // SET STATIC CLIENT ID: Using a static ID (device ID) ensures that
   // if the ESP32 reconnects, the broker immediately terminates the
   // old session. This prevents 'ghost' offline messages from the LWT.
-  String clientId = String("ESP32-") + DEVICE_ID;
+  String clientId = String("ESP32-") + netconf.deviceId();
 
   _mqttClient.setKeepAlive(30); // Higher keepalive
 
-  String availTopic = String("chamber/") + DEVICE_ID + "/availability";
+  String availTopic = String("chamber/") + netconf.deviceId() + "/availability";
   const char *willTopic = availTopic.c_str();
 
-  if (_mqttClient.connect(clientId.c_str(), MQTT_USERNAME, MQTT_PASSWORD,
-                          willTopic, 1, true, "offline")) {
+  // cleanSession = false: a device that dropped while the broker held QoS 1
+  // commands should receive them on reconnect instead of losing them. The
+  // static client id is what makes the session addressable.
+  if (_mqttClient.connect(clientId.c_str(), netconf.mqttUser(), netconf.mqttPassword(),
+                          willTopic, 1, true, "offline", false)) {
     DEBUG_PRINTLN("connected");
-    String setTopic = String("chamber/") + DEVICE_ID + "/set";
-    String presetSetTopic = String("chamber/") + DEVICE_ID + "/preset/set";
-    String pidSetTopic = String("chamber/") + DEVICE_ID + "/pid/set";
+    String setTopic = String("chamber/") + netconf.deviceId() + "/set";
+    String presetSetTopic = String("chamber/") + netconf.deviceId() + "/preset/set";
+    String pidSetTopic = String("chamber/") + netconf.deviceId() + "/pid/set";
     String humPidSetTopic =
-        String("chamber/") + DEVICE_ID + "/pid/humidity/set";
-    String autotuneSetTopic = String("chamber/") + DEVICE_ID + "/autotune/set";
-    _mqttClient.subscribe(setTopic.c_str());
-    _mqttClient.subscribe(presetSetTopic.c_str());
-    _mqttClient.subscribe(pidSetTopic.c_str());
-    _mqttClient.subscribe(humPidSetTopic.c_str());
-    _mqttClient.subscribe(autotuneSetTopic.c_str());
+        String("chamber/") + netconf.deviceId() + "/pid/humidity/set";
+    String autotuneSetTopic = String("chamber/") + netconf.deviceId() + "/autotune/set";
+    String updateSetTopic =
+        String("chamber/") + netconf.deviceId() + "/update/request";
+    // Without this the chamber is unreachable-after-blackout: the new firmware
+    // deliberately does not re-energize on its own, and until now the only way to
+    // confirm was a finger on the panel or the device-served page (LAN only).
+    String rearmSetTopic =
+        String("chamber/") + netconf.deviceId() + "/rearm/request";
+    _mqttClient.subscribe(setTopic.c_str(), 1);
+    _mqttClient.subscribe(presetSetTopic.c_str(), 1);
+    _mqttClient.subscribe(pidSetTopic.c_str(), 1);
+    _mqttClient.subscribe(humPidSetTopic.c_str(), 1);
+    _mqttClient.subscribe(autotuneSetTopic.c_str(), 1);
+    _mqttClient.subscribe(updateSetTopic.c_str(), 1);
+    _mqttClient.subscribe(rearmSetTopic.c_str(), 1);
+    // The dashboard needs the journal even when it is not looking at a live
+    // telemetry stream, so the state is retained on its own topic.
+    publishUpdateStatus();
 
     publishLog("success", "MQTT", "Connesso al Broker");
+    // Availability reflects the broker connection, not the sensor: the device
+    // is reachable before the first valid measurement, and waiting for one
+    // would leave the retained LWT "offline" in place while it is in fact up.
+    _mqttClient.publish(availTopic.c_str(), "online", true);
     publishPresets();
     publishPIDParameters();
     return true;
@@ -166,14 +345,50 @@ boolean MqttManager::reconnect() {
   }
 }
 
+namespace {
+
+// Largest MQTT payload accepted on any subscribed topic. Anything larger is
+// dropped before a buffer is allocated (R4); no variable-length stack array.
+constexpr unsigned int kMaxMqttPayload = 2048;
+
+// Read the optional PID version counter. Absent means "no versioning" (0).
+// Present but not a non-negative integer is an error: the whole update is
+// dropped rather than applied with version 0, which would defeat the
+// last-write-wins check and let a stale update overwrite a newer one.
+bool readPidVersion(JsonObjectConst doc, uint64_t &version) {
+  version = 0;
+  if (!doc.containsKey("ver"))
+    return true;
+  return readVersion(doc["ver"], version);
+}
+
+} // namespace
+
 void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
-  char jsonBuffer[length + 1];
+  // R4: reject oversized payloads BEFORE building any buffer.
+  if (length > kMaxMqttPayload) {
+    DEBUG_PRINTF("[MQTT] Dropped oversized payload on %s (length=%u, max=%u)\n",
+                 topic, length, kMaxMqttPayload);
+    return; // never log payload contents
+  }
+
+  // Fixed-size stack buffer; length is provably <= kMaxMqttPayload here.
+  char jsonBuffer[kMaxMqttPayload + 1];
   memcpy(jsonBuffer, payload, length);
   jsonBuffer[length] = '\0';
 
-  // Use DynamicJsonDocument for larger payloads and safer memory
-  DynamicJsonDocument doc(2048);
-  DeserializationError error = deserializeJson(doc, jsonBuffer);
+  // Keep the existing deserializeJson error path.
+  //
+  // The cast is load-bearing, not style: ArduinoJson parses a NON-const char*
+  // IN PLACE and rewrites the buffer while doing it. The top parse here used to
+  // corrupt jsonBuffer (a probe showed it reduced to "confirm"), so every later
+  // re-parse of the same buffer - /rearm/request, /update/request, parseCommand
+  // - failed with InvalidInput and the chamber ignored valid commands. Parse
+  // through a const pointer (strings are copied into the document instead) and
+  // keep the buffer pristine for whoever reads it next. The doubled arena pays
+  // for the copies; payloads are capped at kMaxMqttPayload anyway.
+  DynamicJsonDocument doc(kMaxMqttPayload * 2);
+  DeserializationError error = deserializeJson(doc, static_cast<const char *>(jsonBuffer));
 
   if (error) {
     DEBUG_PRINTF("[MQTT] JSON Parse Error: %s\n", error.c_str());
@@ -185,12 +400,16 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
                length);
 
   // --- ROBUST ROUTING ---
-  String base = String("chamber/") + DEVICE_ID;
+  String base = String("chamber/") + netconf.deviceId();
+  // The device segment must equal netconf.deviceId(); anything else falls through to
+  // the unmatched-topic drop below.
   bool isControlSet = (sTopic == base + "/set");
   bool isPresetSet = (sTopic == base + "/preset/set");
   bool isPidSet = (sTopic == base + "/pid/set");
   bool isHumPidSet = (sTopic == base + "/pid/humidity/set");
   bool isAutotuneSet = (sTopic == base + "/autotune/set");
+  bool isUpdateSet = (sTopic == base + "/update/request");
+  bool isRearmSet = (sTopic == base + "/rearm/request");
 
   // Diagnostics (visible in webapp)
   if (isControlSet)
@@ -206,39 +425,61 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
 
   // 1. CONTROL COMMANDS
   if (isControlSet) {
-    // Manual Setpoints
-    if (doc.containsKey("temperature")) {
-      float t = doc["temperature"];
-      _control->setTemperatureSetpoint(t);
-      DEBUG_PRINTF("[MQTT] Setpoint Temp -> %.1f\n", t);
-    }
-    if (doc.containsKey("humidity")) {
-      float h = doc["humidity"];
-      _control->setHumiditySetpoint(h);
-      DEBUG_PRINTF("[MQTT] Setpoint Hum -> %.1f\n", h);
-    }
+    // One hardened parser; no string read without a type check, no nullptr
+    // strcmp, no bool/string-to-number coercion. Unknown keys are ignored;
+    // malformed commands are dropped with kind == NONE.
+    // One kind per message: an `action` wins over `mode`/setpoints, and a
+    // payload carrying both is not a combined command. Anything the parser
+    // does not recognise leaves `cmd` untouched and yields NONE.
+    Command cmd;
+    CommandKind kind = parseCommand(jsonBuffer, length, cmd);
 
-    // Mode & Actions
-    if (doc.containsKey("mode")) {
-      const char *mode = doc["mode"];
-      if (strcmp(mode, "auto") == 0)
-        _control->setMode(MODE_AUTO);
-      else if (strcmp(mode, "manual") == 0)
-        _control->setMode(MODE_MANUAL);
-    }
-
-    if (doc.containsKey("action")) {
-      String action = doc["action"].as<String>();
-      if (action == "start_program") {
-        String name = doc["name"] | "Programma";
-        float temp = doc["temperature"] | 0.0f;
-        float hum = doc["humidity"] | 0.0f;
-        uint32_t duration = doc["durationMinutes"] | 0;
-        if (duration > 0)
-          _control->startProgram(name, temp, hum, duration);
-      } else if (action == "stop_program") {
-        _control->stopProgram();
+    if (kind == CommandKind::START_PROGRAM) {
+      const bool started =
+          _control->startProgram(String(cmd.programName), cmd.temperature,
+                                 cmd.humidity, cmd.durationMinutes);
+      if (!started) {
+        publishLog("warn", "Control",
+                   "Avvio programma rifiutato: autotune attivo o durata "
+                   "non valida");
       }
+      publishAck(cmd.msgId, "start_program", started,
+                 started ? "" : "autotune attivo o durata non valida");
+      DEBUG_PRINTF("[MQTT] Start program '%s' temp=%.1f hum=%.1f dur=%lu min\n",
+                   cmd.programName, cmd.temperature, cmd.humidity,
+                   (unsigned long)cmd.durationMinutes);
+    } else if (kind == CommandKind::STOP_PROGRAM) {
+      _control->stopProgram();
+      publishAck(cmd.msgId, "stop_program", true, "");
+    } else if (kind != CommandKind::NONE) {
+      // Manual setpoints (applied only when numeric; 0.0 counts). A rejection
+      // is reported on /log: the dashboard has no return value to read.
+      bool applied = true;
+      const char *reason = "";
+      if (cmd.hasTemperature &&
+          !_control->setTemperatureSetpoint(cmd.temperature)) {
+        applied = false;
+        reason = "autotune in corso";
+        publishLog("warn", "Control", "Setpoint temperatura rifiutato");
+      }
+      DEBUG_PRINTF("[MQTT] Setpoint Temp -> %.1f\n", cmd.temperature);
+      if (cmd.hasHumidity && !_control->setHumiditySetpoint(cmd.humidity)) {
+        applied = false;
+        reason = "autotune in corso";
+        publishLog("warn", "Control", "Setpoint umidita' rifiutato");
+      }
+      DEBUG_PRINTF("[MQTT] Setpoint Hum -> %.1f\n", cmd.humidity);
+      // Mode
+      if (kind == CommandKind::SET_MODE) {
+        const bool toManual = cmd.mode == CommandMode::MANUAL;
+        if (!_control->setMode(toManual ? MODE_MANUAL : MODE_AUTO)) {
+          applied = false;
+          reason = "autotune in corso";
+          publishLog("warn", "Control", "Cambio modalita' rifiutato");
+        }
+      }
+      publishAck(cmd.msgId, kind == CommandKind::SET_MODE ? "mode" : "setpoints",
+                 applied, reason);
     }
   }
 
@@ -275,43 +516,134 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
 
   // 3. PID PARAMETERS
   else if (isPidSet) {
-    uint64_t version = doc["ver"] | 0ULL;
+    uint64_t version = 0;
+    if (!readPidVersion(doc.as<JsonObjectConst>(), version)) {
+      DEBUG_PRINTLN("[MQTT] PID update dropped: 'ver' is not a valid integer");
+      return;
+    }
 
     if (doc.containsKey("reset") && doc["reset"] == true) {
-      _control->setPIDParameters(PID_KP, PID_KI, PID_KD, version);
-      publishLog("success", "Control",
-                 "Parametri PID ripristinati ai valori di default");
+      if (!_control->setPIDParameters(PID_KP, PID_KI, PID_KD, version)) {
+        publishLog("warn", "Control", "Reset PID rifiutato (versione obsoleta)");
+      } else {
+        publishLog("success", "Control",
+                   "Parametri PID ripristinati ai valori di default");
+      }
     } else if (doc.containsKey("kp") && doc.containsKey("ki") &&
                doc.containsKey("kd")) {
-      float kp = doc["kp"];
-      float ki = doc["ki"];
-      float kd = doc["kd"];
-      _control->setPIDParameters(kp, ki, kd, version);
-      publishLog("success", "Control", "Parametri PID aggiornati via MQTT");
+      // Shared numeric reader; a non-numeric kp/ki/kd skips the update.
+      float kp = 0.0f, ki = 0.0f, kd = 0.0f;
+      if (readNumber(doc["kp"], kp) && readNumber(doc["ki"], ki) &&
+          readNumber(doc["kd"], kd)) {
+        if (_control->setPIDParameters(kp, ki, kd, version)) {
+          publishLog("success", "Control", "Parametri PID aggiornati via MQTT");
+        } else {
+          publishLog("warn", "Control",
+                     "PID rifiutato: guadagno fuori range 0-100 o versione "
+                     "obsoleta");
+        }
+      } else {
+        DEBUG_PRINTLN("[MQTT] PID update skipped: kp/ki/kd not numeric");
+      }
     }
     publishPIDStatus(version, "ram");
   }
 
   // 4. HUMIDITY PI PARAMETERS
   else if (isHumPidSet) {
-    uint64_t version = doc["ver"] | 0ULL;
+    uint64_t version = 0;
+    if (!readPidVersion(doc.as<JsonObjectConst>(), version)) {
+      DEBUG_PRINTLN("[MQTT] PI update dropped: 'ver' is not a valid integer");
+      return;
+    }
     if (doc.containsKey("reset") && doc["reset"] == true) {
-      _control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI, version);
-      _lastHKp = HUM_PI_KP;
-      _lastHKi = HUM_PI_KI;
-      publishLog("success", "Control", "Parametri PI Umidità ripristinati");
+      if (_control->setHumidityPIParameters(HUM_PI_KP, HUM_PI_KI, version)) {
+        _lastHKp = HUM_PI_KP;
+        _lastHKi = HUM_PI_KI;
+        publishLog("success", "Control", "Parametri PI Umidità ripristinati");
+      } else {
+        publishLog("warn", "Control",
+                   "Reset PI rifiutato (versione obsoleta)");
+      }
     } else if (doc.containsKey("kp") && doc.containsKey("ki")) {
-      float kp = doc["kp"];
-      float ki = doc["ki"];
-      _control->setHumidityPIParameters(kp, ki, version);
-      _lastHKp = kp;
-      _lastHKi = ki;
-      publishLog("success", "Control", "Parametri PI Umidità aggiornati");
+      // Shared numeric reader; a non-numeric kp/ki skips the update.
+      float kp = 0.0f, ki = 0.0f;
+      if (readNumber(doc["kp"], kp) && readNumber(doc["ki"], ki)) {
+        if (_control->setHumidityPIParameters(kp, ki, version)) {
+          _lastHKp = kp;
+          _lastHKi = ki;
+          publishLog("success", "Control", "Parametri PI Umidità aggiornati");
+        } else {
+          publishLog("warn", "Control",
+                     "PI umidita' rifiutato: fuori range o versione obsoleta");
+        }
+      } else {
+        DEBUG_PRINTLN("[MQTT] Humidity PI update skipped: kp/ki not numeric");
+      }
     }
     publishPIDStatus(version, "status");
   }
 
   // 5. AUTOTUNE CONTROL
+  // 4a. REMOTE RE-ARM. `confirm:true` is mandatory: a stray, empty or replayed
+  // message must never close 230 V. The broker credential is the authority here,
+  // and the action is logged and acked so there is a record of who did it.
+  else if (isRearmSet) {
+    StaticJsonDocument<192> rdoc;
+    DeserializationError rerr = deserializeJson(rdoc, jsonBuffer, length);
+    if (rerr != DeserializationError::Ok) {
+      DEBUG_PRINTF("[REARM] parse err=%s len=%u cap=192\n", rerr.c_str(), length);
+      publishLog("warn", "Rearm", "payload non valido");
+      return;
+    }
+    const char *rid = rdoc["requestId"] | "";
+    if (rdoc["confirm"].is<bool>() && rdoc["confirm"].as<bool>()) {
+      _rearmPending = true;
+      strncpy(_rearmId, rid, sizeof(_rearmId) - 1);
+      _rearmId[sizeof(_rearmId) - 1] = '\0';
+      DEBUG_PRINTLN("[MQTT] Riarmo remoto richiesto");
+    } else {
+      publishLog("warn", "Rearm", "richiesta senza confirm:true - ignorata");
+      publishRearmAck(rid, false, "confirm:true mancante");
+    }
+  }
+
+  else if (isUpdateSet) {
+    // Device-pull only: this topic can ask the chamber to fetch and install a
+    // signed manifest. It cannot carry firmware, and nothing is installed that
+    // the compiled public key does not verify.
+    StaticJsonDocument<256> req;
+    if (deserializeJson(req, jsonBuffer, length) != DeserializationError::Ok) {
+      publishLog("warn", "Update", "payload di richiesta non valido");
+      return;
+    }
+    const char *requestId = req["requestId"] | "";
+    const char *releaseId = req["releaseId"] | "";
+    if (requestId[0] == '\0' || releaseId[0] == '\0') {
+      publishLog("warn", "Update", "richiesta senza requestId o releaseId");
+      return;
+    }
+    const uint32_t nowEpoch = (uint32_t)time(nullptr);
+    const bool accepted =
+        updateManager.request(requestId, releaseId, nowEpoch, UPDATE_LEASE_SECONDS);
+
+    StaticJsonDocument<256> ack;
+    ack["requestId"] = requestId;
+    ack["releaseId"] = releaseId;
+    ack["accepted"] = accepted;
+    ack["reason"] =
+        accepted ? "lease granted"
+                 : "lease vivo di un'altra richiesta, o clock non sincronizzato";
+    String ackBuffer;
+    serializeJson(ack, ackBuffer);
+    String ackTopic = String("chamber/") + netconf.deviceId() + "/update/ack";
+    _mqttClient.publish(ackTopic.c_str(), ackBuffer.c_str(), false);
+
+    publishLog(accepted ? "success" : "warn", "Update",
+               accepted ? "Aggiornamento richiesto"
+                        : "Richiesta aggiornamento rifiutata: lease attivo o clock assente");
+  }
+
   else if (isAutotuneSet) {
     String action = doc["action"] | "";
     String type = doc["type"] | "thermal";
@@ -343,6 +675,13 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       }
     }
   }
+
+  // 6. UNMATCHED TOPIC: drop and log once. Never log payloads (may carry a
+  // token) and never log credentials.
+  else {
+    DEBUG_PRINTF("[MQTT] Dropped message on unmatched topic: %s\n",
+                 sTopic.c_str());
+  }
 }
 
 void MqttManager::publishPresets() {
@@ -350,7 +689,7 @@ void MqttManager::publishPresets() {
     return;
 
   String json = _api->getPresetsJson();
-  String topic = String("chamber/") + DEVICE_ID + "/preset/list";
+  String topic = String("chamber/") + netconf.deviceId() + "/preset/list";
 
   // Publish with retain so clients get the list immediately on connect
   _mqttClient.publish(topic.c_str(), json.c_str(), true);
@@ -359,8 +698,11 @@ void MqttManager::publishPresets() {
 }
 
 void MqttManager::publishPIDParameters() {
-  // Legacy method - calls new versioned method
-  publishPIDStatus(0, "status");
+  // Echo the version the device actually applied. This path runs when the
+  // controller changed by itself (REST, panel, autotune commit); with ver = 0 the
+  // browser compared it against a Date.now() watermark and rejected every such
+  // message, so a tuning change made at the device never reached an open tab.
+  publishPIDStatus(_control ? _control->getLastAppliedVersion() : 0, "status");
 }
 
 void MqttManager::publishPIDStatus(uint64_t clientVer, const char *status) {
@@ -395,11 +737,88 @@ void MqttManager::publishPIDStatus(uint64_t clientVer, const char *status) {
 
   String buffer;
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + DEVICE_ID + "/pid/status";
+  String topic = String("chamber/") + netconf.deviceId() + "/pid/status";
   _mqttClient.publish(topic.c_str(), buffer.c_str(), true); // Retained
 
   DEBUG_PRINTF("[PID] Published status: ver=%llu, fw_seq=%u, status=%s\n",
                clientVer, _control->getFwSeq(), status);
+}
+
+bool MqttManager::consumeRearmRequest(char *idOut, size_t cap) {
+  if (!_rearmPending)
+    return false;
+  _rearmPending = false;
+  if (idOut && cap) {
+    strncpy(idOut, _rearmId, cap - 1);
+    idOut[cap - 1] = '\0';
+  }
+  _rearmId[0] = '\0';
+  return true;
+}
+
+void MqttManager::publishRearmAck(const char *requestId, bool applied,
+                                  const char *reason) {
+  if (!_mqttClient.connected())
+    return;
+  StaticJsonDocument<192> doc;
+  doc["requestId"] = requestId ? requestId : "";
+  doc["applied"] = applied;
+  doc["reason"] = reason ? reason : "";
+  doc["pending_rearm"] = _control ? _control->isAwaitingRearm() : false;
+  String buffer;
+  serializeJson(doc, buffer);
+  String topic = String("chamber/") + netconf.deviceId() + "/rearm/ack";
+  _mqttClient.publish(topic.c_str(), buffer.c_str(), false);
+}
+
+void MqttManager::publishUpdateStatus() {
+  if (!_mqttClient.connected())
+    return;
+  const UpdateState s = updateJournal.state();
+  // Retained, so it is written on every change. The journal only moves on
+  // operator action or during an update, so this is a handful of writes.
+  _lastPublishedUpdateState = s;
+  strncpy(_lastPublishedAvailable, updateManager.availableVersion(),
+          sizeof(_lastPublishedAvailable) - 1);
+
+  StaticJsonDocument<320> doc;
+  doc["state"] = updateStateText(s);
+  doc["release_id"] = updateJournal.releaseId();
+  doc["request_id"] = updateJournal.requestId();
+  doc["reason"] = updateJournal.reason();
+  doc["boot_attempts"] = updateJournal.bootAttempts();
+  doc["lease_expires_at"] = updateJournal.leaseExpiresAt();
+  doc["device_id"] = netconf.deviceId();
+  // What the device's own availability poll found. Read-only for the dashboard:
+  // a release is not offered by the UI, it is reported by the device.
+  doc["available_release"] = updateManager.availableRelease();
+  doc["available_version"] = updateManager.availableVersion();
+  doc["availability_reason"] = updateManager.availabilityReason();
+  doc["installed_version"] = FIRMWARE_VERSION;
+  doc["firmware_version"] = FIRMWARE_VERSION;
+
+  String buffer;
+  serializeJson(doc, buffer);
+  String topic = String("chamber/") + netconf.deviceId() + "/update/status";
+  _mqttClient.publish(topic.c_str(), buffer.c_str(), true);
+}
+
+void MqttManager::publishAck(const char *msgId, const char *kind, bool applied,
+                             const char *reason) {
+  if (!_mqttClient.connected())
+    return;
+  StaticJsonDocument<256> doc;
+  doc["msgId"] = msgId ? msgId : "";
+  doc["kind"] = kind ? kind : "unknown";
+  doc["applied"] = applied;
+  if (reason && reason[0])
+    doc["reason"] = reason;
+  doc["device_id"] = netconf.deviceId();
+  String buffer;
+  serializeJson(doc, buffer);
+  String topic = String("chamber/") + netconf.deviceId() + "/set/ack";
+  // Not retained: an ack is about one command, not the current world state.
+  _mqttClient.publish(topic.c_str(), buffer.c_str(), false);
 }
 
 void MqttManager::publishStatus(float temp, float hum, bool heater,
@@ -415,9 +834,12 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     doc["heater"] = heater;
     doc["humidifier"] = humidifier;
     doc["mode"] = mode;
-    doc["device_id"] = DEVICE_ID;
+    doc["device_id"] = netconf.deviceId();
+    // A remote operator must see the same truth the panel shows: after a reboot
+    // the targets are back and the outputs are not.
+    doc["pending_rearm"] = _control->isAwaitingRearm();
     doc["ip"] = WiFi.localIP().toString();
-    doc["uptime"] = millis() / 1000;
+    doc["uptime"] = uptimeSeconds();
     doc["version"] = FIRMWARE_VERSION;
     doc["sensor"] = "SHT40";
     doc["rssi"] = WiFi.RSSI();
@@ -469,19 +891,15 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
 
     // Autotune Status Integration
     JsonObject atStatus = doc.createNestedObject("autotune");
-    bool humRunning = _control->isHumidityAutotuneRunning();
     bool thermalRunning = autotune.isRunning();
 
-    atStatus["running"] = humRunning || thermalRunning;
-    atStatus["type"] =
-        humRunning ? "humidity" : (thermalRunning ? "thermal" : "none");
+    // Only the thermal side exists; the humidity branch reported a fake 50%.
+    atStatus["running"] = thermalRunning;
+    atStatus["type"] = thermalRunning ? "thermal" : "none";
 
     if (thermalRunning) {
       atStatus["state"] = autotune.getStateString();
       atStatus["progress"] = autotune.getProgress();
-    } else if (humRunning) {
-      atStatus["state"] = String((int)_control->getHumidityAutotuneState());
-      atStatus["progress"] = 50; // Match APIHandler behavior
     } else {
       atStatus["state"] = "Idle";
       atStatus["progress"] = 0;
@@ -489,13 +907,8 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
 
     String buffer;
     serializeJson(doc, buffer);
-    String topic = String("chamber/") + DEVICE_ID + "/status";
+    String topic = String("chamber/") + netconf.deviceId() + "/status";
     _mqttClient.publish(topic.c_str(), buffer.c_str(), true);
-
-    // Heartbeat di disponibilità: inviamo online insieme ai dati per garantire
-    // sincronia
-    String availTopic = String("chamber/") + DEVICE_ID + "/availability";
-    _mqttClient.publish(availTopic.c_str(), "online", true);
   }
 }
 
@@ -509,7 +922,7 @@ void MqttManager::publishLog(const char *level, const char *component,
   doc["message"] = message;
   char buffer[256];
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + DEVICE_ID + "/log";
+  String topic = String("chamber/") + netconf.deviceId() + "/log";
   _mqttClient.publish(topic.c_str(), buffer, false);
 }
 
@@ -525,7 +938,7 @@ void MqttManager::publishMetrics() {
 
   String buffer;
   serializeJson(doc, buffer);
-  String topic = String("chamber/") + DEVICE_ID + "/metrics";
+  String topic = String("chamber/") + netconf.deviceId() + "/metrics";
   _mqttClient.publish(topic.c_str(), buffer.c_str(), false);
 
   DEBUG_PRINTF("[Metrics] Published: writes=%u, errors=%u, crc_errors=%u\n",

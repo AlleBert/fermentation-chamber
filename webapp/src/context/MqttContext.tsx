@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useEffect, useState, useRef, ReactNode } from 'react';
 import mqtt, { MqttClient } from 'mqtt';
 import { logger } from '../utils/logger';
-import { SystemStatus } from '../../../shared/types';
+import { RearmAck, SystemStatus, UpdateStatus } from '../../../shared/types';
+import { BROKER_HOST } from '../api/mqttEndpoint';
 
 // Use SystemStatus directly instead of redefining TelemetryData
 // but alias it for compatibility if needed, or just replace usages.
@@ -18,7 +19,10 @@ interface MqttContextType {
     logs: any[];
     connect: (brokerUrl: string, options: any) => void;
     disconnect: () => void;
-    publish: (topic: string, message: string) => void;
+    publish: (topic: string, message: string) => boolean;
+    updateStatus: UpdateStatus | null;
+    rearmAck: RearmAck | null;
+    requestRearm: (requestId: string) => boolean;
     clearLogs: () => void;
     isConfigured: boolean;
 }
@@ -30,6 +34,8 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const [connectionStatus, setConnectionStatus] = useState<'Connected' | 'Disconnected' | 'Connecting' | 'Error'>('Disconnected');
     const [deviceAvailability, setDeviceAvailability] = useState<'online' | 'offline' | 'unknown'>('unknown');
     const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
+    const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+    const [rearmAck, setRearmAck] = useState<RearmAck | null>(null);
     const [pidParams, setPidParams] = useState<any | null>(null);
     const [presets, setPresets] = useState<any[]>([]);
     const [isConfigured, setIsConfigured] = useState(false);
@@ -37,13 +43,27 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     // Version tracking for PID synchronization to prevent race conditions
     const lastSentPidVersion = useRef<number>(0);
+    // Wall-clock ms of the last PID write this tab sent. The device stamps its
+    // own changes with whatever version it last applied (or 0 before any client
+    // write), so comparing those against a Date.now() watermark rejects every
+    // device-originated change forever. The pending window is the real question:
+    // is there a write of ours still in flight?
+    const lastSentPidAt = useRef<number>(0);
 
     useEffect(() => {
         // Check for saved credentials on mount
         const savedConfig = localStorage.getItem('mqtt_config');
         if (savedConfig) {
             const config = JSON.parse(savedConfig);
-            connect(config.brokerUrl, config.options);
+            // A saved config for any host other than the current broker points
+            // at a retired endpoint (this is exactly the HiveMQ->EMQX case):
+            // restoring it would silently reconnect to a dead server on every
+            // page load and the dashboard would look connected-but-empty.
+            if (config.brokerUrl === BROKER_HOST) {
+                connect(config.brokerUrl, config.options);
+            } else {
+                localStorage.removeItem('mqtt_config');
+            }
         }
     }, []);
 
@@ -79,16 +99,18 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const connect = (brokerUrl: string, options: any) => {
         setConnectionStatus('Connecting');
 
-        // Ensure wss protocol for browser
-        // Helper to clean and format HiveMQ Cloud URL
+        // Ensure wss protocol for browser. The old broker (HiveMQ Cloud) put
+        // secure WebSockets on 8884; EMQX Cloud uses the standard 8084 with
+        // path /mqtt. Hardcoding the transport here is deliberate: the browser
+        // can only speak WSS, so whatever host is passed, the URL is ours to
+        // build.
         let hostname = brokerUrl.trim();
         // Remove protocols
         hostname = hostname.replace(/^wss?:\/\//, '').replace(/^tls:\/\//, '').replace(/\/$/, '');
-        // Remove port if present to avoid duplication (we force 8884)
+        // Remove port if present to avoid duplication (we force 8084)
         hostname = hostname.replace(/:\d+$/, '');
 
-        // Force WSS on port 8884 with /mqtt path (standard for HiveMQ Cloud WebSockets)
-        const url = `wss://${hostname}:8884/mqtt`;
+        const url = `wss://${hostname}:8084/mqtt`;
 
         const newClient = mqtt.connect(url, options);
 
@@ -105,7 +127,9 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 'chamber/+/log',
                 'chamber/+/availability',
                 'chamber/+/preset/list',
-                'chamber/+/pid/status'
+                'chamber/+/pid/status',
+                'chamber/+/update/status',
+                'chamber/+/rearm/ack'
             ]);
         });
 
@@ -121,7 +145,12 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     // RECONCILIATION LOGIC:
                     // 1. If 'boot' is true, firmware restarted - accept unconditionally as the new truth
                     // 2. Otherwise, only accept if version is >= last sent version (ignores old out-of-order messages)
-                    if (pidPayload.boot || pidPayload.ver >= lastSentPidVersion.current) {
+                    const pending = Date.now() - lastSentPidAt.current < 5000;
+                    if (
+                        pidPayload.boot ||
+                        !pending ||
+                        pidPayload.ver >= lastSentPidVersion.current
+                    ) {
                         logger.state('MQTT', `Syncing PID state: version ${pidPayload.ver} is valid.`);
                         setPidParams(pidPayload);
                         // If it's a boot, we might want to reset our local version tracker to match
@@ -133,6 +162,24 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     }
                 } catch (e) {
                     logger.mqtt.error('Failed to parse PID status', e);
+                }
+            } else if (topic.endsWith('/rearm/ack')) {
+                try {
+                    const ack = JSON.parse(payloadStr);
+                    logger.state('MQTT', `Rearm ack: applied=${ack.applied} pending=${ack.pending_rearm} ${ack.reason ?? ''}`);
+                    setRearmAck(ack);
+                } catch (e) {
+                    logger.mqtt.error('Failed to parse rearm ack', e);
+                }
+            } else if (topic.endsWith('/update/status')) {
+                // Must be tested before the plain /status branch: the same
+                // suffix matcher would otherwise merge an update record into
+                // the telemetry object.
+                try {
+                    setUpdateStatus(JSON.parse(payloadStr));
+                    logger.mqtt.inbound('Update Status', JSON.parse(payloadStr));
+                } catch (e) {
+                    logger.mqtt.error('Failed to parse update status', e);
                 }
             } else if (topic.endsWith('/status')) {
                 try {
@@ -195,6 +242,15 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         }
     };
 
+    // Remote re-arm. The device only accepts {"confirm":true}: nothing here can
+    // accidentally close the heater, and the broker credential is what
+    // authorises it (no inbound port on the device is involved).
+    const requestRearm = (requestId: string): boolean =>
+        publish(
+            `chamber/${telemetry?.device_id ?? ''}/rearm/request`,
+            JSON.stringify({ confirm: true, requestId }),
+        );
+
     const publish = (topic: string, message: string) => {
         if (client && client.connected) {
             let finalMessage = message;
@@ -207,8 +263,11 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                     if (!payload.ver) {
                         payload.ver = Date.now();
                     }
-                    // Track the exact version we are sending
+                    // Track the exact version we are sending, and when: the
+                    // pending window is what suppresses our own stale echo, not a
+                    // comparison against wall-clock forever.
                     lastSentPidVersion.current = payload.ver;
+                    lastSentPidAt.current = Date.now();
                     finalMessage = JSON.stringify(payload);
                     logger.pid(`OUTBOUND SYNC: Sending version ${payload.ver}`);
                 } catch (e) {
@@ -223,9 +282,12 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 logger.mqtt.outbound(topic, finalMessage);
             }
             client.publish(topic, finalMessage, { qos: 1 });
-        } else {
-            console.warn('[MQTT OUTBOUND] Cannot publish: client not connected');
+            // Returning the truth is what lets a caller stop claiming success:
+            // the old void return made every toast a lie when the socket was down.
+            return true;
         }
+        console.warn('[MQTT OUTBOUND] Cannot publish: client not connected');
+        return false;
     };
 
     const clearLogs = () => {
@@ -235,7 +297,8 @@ export const MqttProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return (
         <MqttContext.Provider value={{
             client, connectionStatus, deviceAvailability, telemetry, pidParams,
-            presets, logs, connect, disconnect, publish, clearLogs, isConfigured
+            presets, logs, connect, disconnect, publish, clearLogs, isConfigured,
+            updateStatus, rearmAck, requestRearm
         }}>
             {children}
         </MqttContext.Provider>

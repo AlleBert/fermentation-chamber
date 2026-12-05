@@ -8,19 +8,31 @@
 #include "DisplayManager.h"
 #include "HardwareManager.h"
 #include "MqttManager.h"
-#include "NetworkManager.h"
+#include "NetworkLink.h"
+#include "RuntimeConfig.h"
+#include "FirmwareUpdateManager.h"
+#include "FirmwareUpdateTransport.h"
+#include "UpdateJournal.h"
+#include <time.h>
+
+#ifdef ARDUINO_ARCH_ESP32
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
+#endif
 #include "PIDAutotune.h"
+#include "TelemetryGuard.h"
 #include "SafetyManager.h"
 #include "WebSrv.h"
 #include <Arduino.h>
 #include <LittleFS.h>
+#include <esp_task_wdt.h>
 
 
 // Global component instances
 HardwareManager hardware;
 ControlLogic control;
 SafetyManager safety;
-NetworkManager network;
+NetworkLink network;
 APIHandler api(&hardware, &control, &safety);
 WebServerManager webServer(&network, &api);
 MqttManager mqtt(&control, &hardware, &api, &safety);
@@ -33,6 +45,15 @@ float currentHumidity = 0.0f;
 bool heaterOutput = false;
 bool humidifierOutput = false;
 bool systemOperational = false;
+bool fsMounted = false;
+bool fsFormatted = false;
+// Raised by the API sync callback (any task), consumed in loop().
+volatile bool syncRequested = false;
+UpdateJournal updateJournal;
+FirmwareUpdateManager updateManager;
+// Last safety verdict from safety.tick(); persists between loops (tick
+// self-throttles to 1 Hz and returns its last computed result when skipped).
+bool safetyOk = true;
 
 void setup() {
   // Initialize serial communication
@@ -40,16 +61,30 @@ void setup() {
   delay(1000);
 
   // Initialize LittleFS for logging and data
-  if (!LittleFS.begin(true)) {
-    Serial.println("WARNING: LittleFS Mount Failed - System may be unstable");
+  // LittleFS.begin(true) formatted the partition whenever a mount failed: the
+  // presets, the running program and the autotune log were gone, and the only
+  // trace was one serial line nobody was watching. Formatting is now opt-in at
+  // build time, and the outcome is reported.
+  fsMounted = LittleFS.begin(LITTLEFS_FORMAT_ON_FAIL != 0);
+#if LITTLEFS_FORMAT_ON_FAIL
+  fsFormatted = !LittleFS.exists("/.provisioned");
+#endif
+  if (!fsMounted) {
+    Serial.println("ERROR: LittleFS mount failed - NOT formatting; presets and "
+                   "program left untouched");
+  } else if (fsFormatted) {
+    Serial.println("WARNING: LittleFS was formatted - all stored data is gone");
   } else {
     Serial.println("LittleFS mounted successfully");
   }
+  api.setFsStatus(fsMounted, fsFormatted);
 
   DEBUG_PRINTLN("\n\n========================================");
   DEBUG_PRINTLN("  Fermentation Chamber Control System");
   DEBUG_PRINTLN("  ESP32 Firmware v1.0");
   DEBUG_PRINTLN("========================================\n");
+
+  netconf.begin();
 
   // Initialize hardware
   DEBUG_PRINTLN("Step 1/5: Initializing hardware...");
@@ -57,6 +92,14 @@ void setup() {
     DEBUG_PRINTLN(
         "WARNING: Hardware initialization failed! (Continuing anyway)");
   }
+
+  // Seed the loop's view from begin()'s test read. readSensor() bypasses its
+  // rate limiter only on the first call, and begin() already consumed it, so
+  // the first loop() iterations can be skipped while isSensorHealthy() is
+  // already true. Without this the control loop would act on the 0.0 C
+  // placeholder for up to SENSOR_READ_INTERVAL.
+  currentTemperature = hardware.getLastTemperature();
+  currentHumidity = hardware.getLastHumidity();
 
   // Initialize Display
   DEBUG_PRINTLN("Step 2/5: Initializing display...");
@@ -68,6 +111,14 @@ void setup() {
   DEBUG_PRINTLN("Step 3/5: Initializing control logic...");
   BootView::setProgress(30, "Logica di controllo...");
   control.begin();
+
+#ifdef WOKWI_SIM
+  // The simulator has no panel to press and no reachable HTTP port, so the
+  // scenarios would all see a permanently disarmed chamber. This is compiled
+  // only for the wokwi environment; a real build keeps the human gate.
+  control.confirmRearm();
+  DEBUG_PRINTLN("[TEST] auto re-arm (simulation build only)");
+#endif
 
   // Initialize safety manager
   DEBUG_PRINTLN("Step 4/5: Initializing safety manager...");
@@ -82,27 +133,55 @@ void setup() {
   }
   BootView::setProgress(80, "Server Web...");
 
+  // The journal must be loaded BEFORE the broker connects: reconnect() publishes
+  // the retained update/status, and an unloaded journal would announce idle.
+  // ---------------- update path ----------------
+  char manifestUrl[256];
+  snprintf(manifestUrl, sizeof(manifestUrl), UPDATE_MANIFEST_URL,
+           netconf.deviceId());
+  updateManager.begin(&updateJournal, &control, &safety,
+                      createUpdateTransport(manifestUrl),
+                      verifyReleaseSignature, nullptr);
+  updateJournal.load();
+
+  // Coming back up inside CONFIRMING means the previous boot staged an image.
+  // Self-test first; on failure, roll the boot partition back and reboot.
+  if (updateJournal.state() == UpdateState::CONFIRMING) {
+#ifdef ARDUINO_ARCH_ESP32
+    if (!updateManager.resumeAfterReboot()) {
+      DEBUG_PRINTLN("[UPDATE] self-test failed - rolling back to the previous image");
+      const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
+      const esp_partition_t *running = esp_ota_get_running_partition();
+      if (next && esp_ota_set_boot_partition(next) == ESP_OK) {
+        (void)running;
+        delay(200);
+        ESP.restart();
+      }
+    }
+#else
+    updateManager.resumeAfterReboot();
+#endif
+  }
   // Initialize MQTT
   mqtt.begin();
 
   // Initialize PID Autotune
   autotune.begin();
 
+#ifdef TEST_START_PID_AUTOTUNE
+  DEBUG_PRINTLN("[TEST] starting thermal autotune");
+  autotune.startAutotune();
+#endif
+
   BootView::setProgress(100, "Sistema Pronto!");
   delay(500); // Mostra il 100% per un istante
 
   // Connect API trigger to MQTT and WebSocket broadcasts for real-time sync
-  api.onSyncRequired([&]() {
-    mqtt.publishPIDParameters();
-    // Also trigger immediate status publish for setpoints, mode, etc.
-    float t, h;
-    hardware.readSensor(t, h);
-    mqtt.publishStatus(t, h, hardware.getHeaterState(),
-                       hardware.getHumidifierState(),
-                       control.getMode() == MODE_AUTO ? "auto" : "manual");
-    webServer.broadcastUpdate(t, h);
-    DEBUG_PRINTLN("[MAIN] Real-time sync triggered by API change");
-  });
+  // The callback runs on whichever task changed a value: the AsyncTCP network
+  // task via drainQueue(), or the MQTT client task from callback(). Doing I2C,
+  // MQTT and WebSocket work there races the control loop, so it only raises a
+  // flag and loop() performs the publish.
+  api.onSyncRequired([&]() { syncRequested = true; });
 
   // Activate the system
   systemOperational = true;
@@ -112,15 +191,90 @@ void setup() {
   DEBUG_PRINTLN("  System Ready (Waiting for first sensor read)...");
   DEBUG_PRINTLN("========================================\n");
 
-  safety.feedWatchdog();
+  // Hardware task watchdog: the only watchdog that can recover a hung loop.
+  // The previous software watchdog was fed unconditionally and never expired.
+#if ENABLE_TASK_WATCHDOG
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  esp_task_wdt_config_t twdtConfig = {};
+  twdtConfig.timeout_ms = WATCHDOG_TIMEOUT_S * 1000;
+  twdtConfig.idle_core_mask = 0;
+  twdtConfig.trigger_panic = true;
+  esp_err_t wdtResult = esp_task_wdt_reconfigure(&twdtConfig);
+#else
+  esp_err_t wdtResult = esp_task_wdt_init(WATCHDOG_TIMEOUT_S, true);
+#endif
+  if (wdtResult != ESP_OK) {
+    DEBUG_PRINTF("WARNING: task watchdog init returned %d\n", (int)wdtResult);
+  }
+  esp_err_t wdtAdd = esp_task_wdt_add(NULL);
+  if (wdtAdd != ESP_OK && wdtAdd != ESP_ERR_INVALID_ARG) {
+    DEBUG_PRINTF("WARNING: task watchdog add returned %d\n", (int)wdtAdd);
+  }
+  DEBUG_PRINTF("Task watchdog armed: %d s\n", WATCHDOG_TIMEOUT_S);
+#else
+  DEBUG_PRINTLN("Task watchdog disabled (ENABLE_TASK_WATCHDOG 0)");
+#endif
 }
 
 void loop() {
-  // Feed watchdog
-  safety.feedWatchdog();
+  // Feed the hardware task watchdog
+#if ENABLE_TASK_WATCHDOG
+  esp_task_wdt_reset();
+#endif
 
-  // Handle OTA updates
-  network.handleOTA();
+  // 0. Apply HTTP mutations. The AsyncTCP task only parses and queues; control
+  // state, NVS and LittleFS are touched here, on the loop task.
+  if (api.drainQueue() > 0) {
+    const String &rejection = api.lastRejection();
+    if (rejection.length() > 0)
+      mqtt.publishLog("warn", "API", rejection.c_str());
+  }
+
+  // 0b. Perform the real-time sync that a write requested.
+  if (syncRequested) {
+    syncRequested = false;
+    mqtt.publishPIDParameters();
+    const float t = hardware.getLastTemperature();
+    const float h = hardware.getLastHumidity();
+    if (telemetryIsPublishable(hardware.isSensorHealthy(), t, h)) {
+      mqtt.publishStatus(t, h, hardware.getHeaterState(),
+                         hardware.getHumidifierState(),
+                         control.getMode() == MODE_AUTO ? "auto" : "manual");
+    } else {
+      DEBUG_PRINTLN("[MAIN] Sync: no valid measurement yet, status not "
+                    "published");
+    }
+    // Arguments are ignored: the frame is built from api->getStatusJson().
+    webServer.broadcastUpdate(t, h);
+    DEBUG_PRINTLN("[MAIN] Real-time sync triggered by API change");
+  }
+
+  // 0c. Drive the update state machine.
+  updateManager.update(millis(), (uint32_t)time(nullptr));
+
+  // Maintenance gate: while an image is being fetched, staged or awaiting
+  // confirmation, the actuators are held off. Writing flash next to a 230 V load
+  // that is switching is not a combination to leave to chance.
+  const UpdateState ustate = updateManager.state();
+  const bool updating = ustate == UpdateState::DOWNLOADING ||
+                        ustate == UpdateState::VERIFYING ||
+                        ustate == UpdateState::STAGED ||
+                        ustate == UpdateState::REBOOTING ||
+                        ustate == UpdateState::CONFIRMING;
+
+  // 0d. Remote re-arm (MQTT). Same semantics as the 3 s hold on the panel: the
+  // latch and the disarm flag are cleared, the targets are kept, and the
+  // integrators are dropped so the chamber does not restart with stale wind-up.
+  char rearmId[32] = {0};
+  if (mqtt.consumeRearmRequest(rearmId, sizeof(rearmId))) {
+    const bool wasWaiting = control.isAwaitingRearm() || safety.isEmergencyShutdown();
+    control.resetControlState();
+    control.confirmRearm();
+    safety.resetEmergency();
+    mqtt.publishRearmAck(rearmId, true,
+                         wasWaiting ? "riarmato da remoto" : "gia attivo");
+    DEBUG_PRINTLN("[MAIN] Riarmo remoto applicato");
+  }
 
   // 1. Update Hardware Manager
   hardware.update();
@@ -129,36 +283,40 @@ void loop() {
   bool newReading = hardware.readSensor(currentTemperature, currentHumidity);
 
   // 3. Process safety and control logic
-  if (systemOperational && hardware.isSensorHealthy()) {
-    bool safetyOk =
-        safety.checkSafety(currentTemperature, currentHumidity, true);
+  // safety.tick() self-throttles to SAFETY_INTERVAL_MS and is called
+  // unconditionally every loop; it returns its last computed result when a
+  // call is skipped. The real sensor-health flag is passed so the sensor-fault
+  // branch is live. safetyOk persists between loops.
+  safetyOk = safety.tick(currentTemperature, currentHumidity,
+                         hardware.isSensorHealthy(), millis());
 
-    if (safetyOk && !safety.isEmergencyShutdown()) {
-      // Update autotune
-      autotune.update(currentTemperature);
+  if (updating) {
+    heaterOutput = false;
+    humidifierOutput = false;
+    hardware.setHeater(false);
+    hardware.setHumidifier(false);
+    safety.updateHeaterRuntime(false);
+    safety.updateHumidifierRuntime(false);
+  } else if (systemOperational && safetyOk && !safety.isEmergencyShutdown()) {
+    // Update autotune
+    autotune.update(currentTemperature);
 
-      // Check for autotune override
-      bool overrideState;
-      if (autotune.getHeaterOverride(overrideState)) {
-        control.setAutotuneOverride(true, overrideState);
-      } else {
-        control.setAutotuneOverride(false);
-      }
-
-      control.update(currentTemperature, currentHumidity, heaterOutput,
-                     humidifierOutput);
-      hardware.setHeater(heaterOutput);
-      hardware.setHumidifier(humidifierOutput);
-      safety.updateHeaterRuntime(heaterOutput);
-      safety.updateHumidifierRuntime(humidifierOutput);
+    // Check for autotune override
+    bool overrideState;
+    if (autotune.getHeaterOverride(overrideState)) {
+      control.setAutotuneOverride(true, overrideState);
     } else {
-      hardware.setHeater(false);
-      hardware.setHumidifier(false);
-      safety.updateHeaterRuntime(false);
-      safety.updateHumidifierRuntime(false);
+      control.setAutotuneOverride(false);
     }
+
+    control.update(currentTemperature, currentHumidity, heaterOutput,
+                   humidifierOutput);
+    hardware.setHeater(heaterOutput);
+    hardware.setHumidifier(humidifierOutput);
+    safety.updateHeaterRuntime(heaterOutput);
+    safety.updateHumidifierRuntime(humidifierOutput);
   } else {
-    // SYSTEM OFF or SENSOR ERROR
+    // SYSTEM OFF, SENSOR ERROR, or safety not OK
     heaterOutput = false;
     humidifierOutput = false;
     hardware.setHeater(false);
@@ -179,17 +337,41 @@ void loop() {
   // 4. Update Web Server, MQTT & Display
   webServer.update(currentTemperature, currentHumidity);
 
+  const bool latched = safety.isEmergencyShutdown();
+  String latchReason = latched ? safety.getLastError() : String("");
   display.setData(currentTemperature, currentHumidity,
                   control.getTemperatureSetpoint(),
                   control.getHumiditySetpoint(), heaterOutput, humidifierOutput,
                   systemOperational, network.isConnected(),
-                  control.getMode() == MODE_AUTO ? "auto" : "manual");
+                  control.getMode() == MODE_AUTO ? "auto" : "manual", latched,
+                  latchReason.c_str());
   display.update();
 
+  // The panel only raises the request; clearing the latch stays here, where
+  // the actuators are actually driven. LongPressReset rate-limits it to one per
+  // 10 s, so a held finger cannot re-arm repeatedly.
+  if (display.consumeSafetyResetRequest()) {
+    DEBUG_PRINTLN("[MAIN] Riarmo richiesto dal pannello");
+    control.resetControlState();
+    control.confirmRearm();
+    safety.resetEmergency();
+    mqtt.publishLog("warn", "Safety",
+                    "Emergenza azzerata dal pannello");
+    // Anti-goal: the chamber must not re-energize itself. resetEmergency()
+    // clears the latch only; the operator still has to turn the system back on
+    // and re-issue the setpoints.
+  }
+
   mqtt.update();
-  mqtt.publishStatus(currentTemperature, currentHumidity, heaterOutput,
-                     humidifierOutput,
-                     control.getMode() == MODE_AUTO ? "auto" : "manual");
+  // Publish the hardware cache, the same source isSensorHealthy() describes,
+  // and skip until a real measurement backs it: the topic is retained, so a
+  // 0.0 placeholder published once would be served to every new subscriber.
+  const float lastT = hardware.getLastTemperature();
+  const float lastH = hardware.getLastHumidity();
+  if (telemetryIsPublishable(hardware.isSensorHealthy(), lastT, lastH)) {
+    mqtt.publishStatus(lastT, lastH, heaterOutput, humidifierOutput,
+                       control.getMode() == MODE_AUTO ? "auto" : "manual");
+  }
 
   delay(10);
 }

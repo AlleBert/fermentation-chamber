@@ -45,14 +45,21 @@ void DisplayManager::begin() {
   // Imposta font di base
   tft.setTextFont(1);
 
-  // Prepara lo sprite per i numeri
-  _spr.createSprite(200, 60);
-
-  // Prepara lo sprite per l'header
-  _headSpr.createSprite(300, 32);
-
-  // Prepara lo sprite per i controlli card (footer)
-  _ctrlSpr.createSprite(220, 80);
+  // Prepara gli sprite. Un'allocazione fallita non e' un crash (TFT_eSPI esce
+  // subito quando il buffer non c'e'), ma una zona che non si aggiorna piu':
+  // va detto, perche' e' l'unico indizio che il heap era finito.
+  if (_spr.createSprite(200, 60) == nullptr ||
+      _headSpr.createSprite(300, 32) == nullptr ||
+      _ctrlSpr.createSprite(220, 80) == nullptr) {
+    // Not a crash: every TFT_eSprite draw returns early while !_created. The
+    // cost is a region that keeps the pixels it had and never refreshes, which
+    // an operator would read as a stale sensor value. Say so once, at boot.
+    _spritesUsable = false;
+    DEBUG_PRINTLN("WARNING: display sprite allocation failed - the card value "
+                  "and footer areas will NOT refresh");
+  } else {
+    _spritesUsable = true;
+  }
 
   tft.fillScreen(CLR_CREAM);
   DEBUG_PRINTLN("Display, Touch e Sprite inizializzati.");
@@ -60,7 +67,8 @@ void DisplayManager::begin() {
 
 void DisplayManager::setData(float temp, float hum, float targetTemp,
                              float targetHum, bool heater, bool humidifier,
-                             bool systemOn, bool wifi, const char *mode) {
+                             bool systemOn, bool wifi, const char *mode,
+                             bool emergency, const char *reason) {
   bool isFirstRun = (_headerH == 0);
 
   // Calcolo altezze dinamiche se non ancora fatto
@@ -73,14 +81,20 @@ void DisplayManager::setData(float temp, float hum, float targetTemp,
 
   // Aggiorna solo se necessario per performance
   // Il cambio di systemOn viene gestito chirurgicamente nel blocco successivo
+  bool emergencyChanged = (emergency != _emergency);
+  bool reasonChanged = emergency && strcmp(reason, _emergencyReason) != 0;
   bool forceRedraw = isFirstRun || (strcmp(mode, _mode) != 0);
 
   // Check if program state changed BEFORE entering the update block
   bool programActive = control.isProgramActive();
   bool programChanged = (programActive != _programActive);
 
+  // The actuator state and the latch used to be outside the redraw gate, so a
+  // heater that switched did not reach the panel until something else changed.
   if (forceRedraw || temp != _temp || hum != _hum || targetTemp != _tTemp ||
-      targetHum != _tHum || wifi != _wifi || programChanged) {
+      targetHum != _tHum || wifi != _wifi || programChanged ||
+      emergencyChanged || reasonChanged || heater != _heater ||
+      humidifier != _humidifier) {
 
     bool tempChanged = (temp != _temp || targetTemp != _tTemp ||
                         systemOn != _systemOn || forceRedraw);
@@ -110,14 +124,23 @@ void DisplayManager::setData(float temp, float hum, float targetTemp,
     _heater = heater;
     _humidifier = humidifier;
     _wifi = wifi;
+    _emergency = emergency;
+    if (reason && reason[0]) {
+      strncpy(_emergencyReason, reason, sizeof(_emergencyReason) - 1);
+      _emergencyReason[sizeof(_emergencyReason) - 1] = '\0';
+    } else {
+      _emergencyReason[0] = '\0';
+    }
 
     if (forceRedraw || programChanged) {
       DEBUG_PRINTF("--- DEBUG: Display redraw triggered. forceRedraw: %d, "
                    "programChanged: %d, active: %d ---\n",
                    forceRedraw, programChanged, programActive);
       drawDashboard(true);
-    } else if (wifiChanged) {
+    } else if (wifiChanged || emergencyChanged) {
       drawHeader();
+      if (emergencyChanged)
+        drawEmergencyBanner();
     }
 
     // Unifichiamo la logica: le card vengono aggiornate sempre qui
@@ -155,12 +178,96 @@ void DisplayManager::update() {
 
   if (timeinfo.tm_min != _lastMinute) {
     drawHeader();
+    if (_emergency)
+      drawEmergencyBanner();
   }
 
-  if (getTouch(x, y)) {
-    handleTouch(x, y);
-    delay(150);
+  // The old code did delay(150) here. update() runs on the same task as the
+  // control loop, so every touch stole 150 ms from it; a timestamp costs none.
+  unsigned long nowMs = millis();
+  bool pressed = getTouch(x, y);
+
+  if (!pressed) {
+    _rearmHold.update(false, nowMs);
+    _nextTouchMs = nowMs + 50;
+    return;
   }
+
+  // While the latch is up, the master button is not a toggle: the heater must
+  // not be able to come back on with a brush of a finger. The region becomes
+  // the re-arm gesture instead, and it needs a 3 s hold.
+  if (( _emergency || control.isAwaitingRearm()) && inPowerRegion(x, y)) {
+    if (_rearmHold.update(true, nowMs)) {
+      _safetyResetRequest = true;
+      DEBUG_PRINTLN("[DISP] Riarmo di emergenza richiesto (hold 3s)");
+    }
+    return;
+  }
+  _rearmHold.update(false, nowMs);
+
+  if (nowMs < _nextTouchMs)
+    return;
+  _nextTouchMs = nowMs + 250;
+
+  handleTouch(x, y);
+}
+
+bool DisplayManager::inPowerRegion(uint16_t x, uint16_t y) const {
+  // Mirrors the geometry drawFooter() paints and handleTouch() dispatches on.
+  int powerW = control.isProgramActive() ? 280 : 120;
+  int powerX = (480 - powerW) / 2;
+  int footerTopY = 320 - _footerH;
+  int powerY = footerTopY + (_footerH - 36) / 2;
+  return x > powerX && x < powerX + powerW && y > powerY && y < powerY + 36;
+}
+
+void DisplayManager::drawEmergencyBanner() {
+  const bool awaiting = control.isAwaitingRearm();
+  // Nothing outstanding: clear the band, otherwise the old banner stays painted
+  // on the panel after a successful re-arm.
+  if (!_emergency && !awaiting) {
+    if (_bannerShown) {
+      tft.fillRect(0, _headerH, 480, 30, CLR_CREAM);
+      _bannerShown = false;
+    }
+    return;
+  }
+  _bannerShown = true;
+
+  if (!_emergency) {
+    // Reboot re-arm prompt. Same physical gesture as clearing a latch, because
+    // it is the same question: is a human standing here, meaning this?
+    tft.fillRect(0, _headerH, 480, 30, CLR_SAND);
+    tft.setTextColor(CLR_GRAY_800);
+    tft.setTextDatum(ML_DATUM);
+    tft.setFreeFont(&FreeSansBold9pt7b);
+    tft.drawString("PREMI 3s PER RIATTIVARE", 10, _headerH + 15, 1);
+    tft.setFreeFont(&FreeSans9pt7b);
+    int used = tft.textWidth("PREMI 3s PER RIATTIVARE", 1);
+    tft.drawString("target ripristinati, uscite spente", 10 + used + 14,
+                   _headerH + 15, 1);
+    tft.setTextDatum(TL_DATUM);
+    return;
+  }
+
+  // Full-width red bar under the header: the latch has to be impossible to miss
+  // on a panel that sits on the chamber, and it has to say what to do about it.
+  int y = _headerH;
+  tft.fillRect(0, y, 480, 30, CLR_ERROR);
+  tft.setTextColor(CLR_WHITE);
+  tft.setTextDatum(ML_DATUM);
+  char line[96];
+  snprintf(line, sizeof(line), "EMERGENZA: %s",
+           _emergencyReason[0] ? _emergencyReason : "sistema bloccato");
+  // The reason can carry a temperature with a degree sign; clip rather than let
+  // it run under the instruction text.
+  line[sizeof(line) - 1] = '\0';
+  tft.setFreeFont(&FreeSansBold9pt7b);
+  tft.drawString(line, 10, y + 15, 1);
+  int used = tft.textWidth(line, 1);
+  tft.setFreeFont(&FreeSans9pt7b);
+  tft.drawString("Tieni 3s per riarmare", 10 + used + 14, y + 15, 1);
+  tft.setTextDatum(TL_DATUM);
 }
 
 void DisplayManager::drawDashboard(bool force) {
@@ -169,6 +276,7 @@ void DisplayManager::drawDashboard(bool force) {
   }
   drawFooter();
   drawHeader();
+  drawEmergencyBanner();
   // Le card vengono gestite dalla logica granulare in setData
 }
 
@@ -509,11 +617,9 @@ void DisplayManager::handleTouch(uint16_t x, uint16_t y) {
     // volta).
   }
 
-  // 4. Toggle WiFi / Status Dot (Header Area)
-  if (x > 440 && x < 480 && y < _headerH) {
-    _wifi = !_wifi; // Solo per test visivo
-    drawStatusDot(460, _headerH / 2, _wifi);
-  }
+  // There is deliberately no affordance here for the status dot: it used to
+  // flip _wifi on tap "for visual testing", which showed an operator a
+  // connection the device does not have.
 }
 
 void DisplayManager::calibrateTouch() {

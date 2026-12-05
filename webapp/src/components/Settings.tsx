@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { apiClient } from '../api/client';
 import { TriangleAlert, Brain } from 'lucide-react';
-import { useToast } from '../context/ToastContext';
 import { PIDControlCard } from './PIDControlCard';
+import { UpdatePanel } from './UpdatePanel';
 import type { SystemStatus } from '../../../shared/types';
 
 interface SettingsProps {
@@ -10,42 +9,7 @@ interface SettingsProps {
 }
 
 export function Settings({ status }: SettingsProps) {
-    const { showToast } = useToast();
-    const [loading, setLoading] = useState(false);
-
     const [guardianLevel, setGuardianLevel] = useState(0);
-
-
-    const handleOTAUpdate = async (file: File) => {
-        setLoading(true);
-        const formData = new FormData();
-        formData.append('update', file);
-
-        try {
-            // Using apiClient directly if it exports the axios instance, 
-            // otherwise we'll need to adjust based on current client.ts
-            const response = await apiClient.instance.post('/api/ota', formData, {
-                headers: { 'Content-Type': 'multipart/form-data' },
-                onUploadProgress: (progressEvent: any) => {
-                    const percentCompleted = Math.round((progressEvent.loaded * 100) / (progressEvent.total || 1));
-                    const progressBar = document.getElementById('ota-progress');
-                    if (progressBar) progressBar.style.width = `${percentCompleted}%`;
-                }
-            });
-
-            if (response.data.success) {
-                showToast('Aggiornamento avviato. Sistema in riavvio...', 'success');
-            } else {
-                showToast(response.data.message || 'Errore durante l\'aggiornamento', 'error');
-            }
-        } catch (error) {
-            console.error('OTA Update failed:', error);
-            showToast('Connessione persa o errore durante l\'aggiornamento. Verifica lo stato tra un minuto.', 'warning');
-        } finally {
-            setLoading(false);
-        }
-    };
-
 
     const handleGuardianToggle1 = () => {
         if (guardianLevel === 0) setGuardianLevel(1);
@@ -59,6 +23,7 @@ export function Settings({ status }: SettingsProps) {
 
     return (
         <div className="settings">
+            <UpdatePanel />
             <h1 className="page-title">Impostazioni Avanzate</h1>
             <p className="page-subtitle">Configurazione sistema</p>
 
@@ -123,80 +88,6 @@ export function Settings({ status }: SettingsProps) {
                     {/* PID/Humidity Control Card */}
                     <div className="card-container">
                         <PIDControlCard status={status} />
-                    </div>
-
-                    {/* Firmware Update Section */}
-                    <div className="settings-section">
-                        <h2>Aggiornamento Firmware</h2>
-                        <p style={{
-                            fontSize: 'var(--font-size-sm)',
-                            color: 'var(--color-gray-400)',
-                            marginBottom: 'var(--space-5)',
-                            lineHeight: '1.6'
-                        }}>
-                            Carica un nuovo file <code>firmware.bin</code> per aggiornare il sistema via WiFi.
-                            <br />
-                            <span style={{ color: 'var(--color-warning)', fontWeight: 600 }}>
-                                Nota: L'aggiornamento è possibile solo se collegati direttamente all'IP:
-                                {status?.ip ? (
-                                    <a href={`http://${status.ip}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-primary)', marginLeft: '4px', textDecoration: 'underline' }}>
-                                        {status.ip}
-                                    </a>
-                                ) : ' (non rilevato)'}
-                            </span>
-                        </p>
-
-                        <div className="ota-upload-area" style={{
-                            padding: 'var(--space-5)',
-                            border: '2px dashed var(--color-gray-200)',
-                            borderRadius: 'var(--radius-lg)',
-                            backgroundColor: 'white',
-                            textAlign: 'center'
-                        }}>
-                            <input
-                                type="file"
-                                id="ota-file"
-                                accept=".bin"
-                                style={{ display: 'none' }}
-                                onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    if (file) handleOTAUpdate(file);
-                                }}
-                            />
-
-                            {loading && (
-                                <div style={{ marginBottom: 'var(--space-4)' }}>
-                                    <div className="progress-bg" style={{
-                                        height: '8px',
-                                        backgroundColor: 'var(--color-gray-100)',
-                                        borderRadius: '4px',
-                                        overflow: 'hidden'
-                                    }}>
-                                        <div className="progress-bar" id="ota-progress" style={{
-                                            height: '100%',
-                                            width: '0%',
-                                            backgroundColor: 'var(--color-primary)',
-                                            transition: 'width 0.3s'
-                                        }}></div>
-                                    </div>
-                                    <p style={{ fontSize: '12px', marginTop: '8px', color: 'var(--color-gray-500)' }}>
-                                        Caricamento in corso...
-                                    </p>
-                                </div>
-                            )}
-
-                            <label
-                                htmlFor="ota-file"
-                                className={`btn ${loading ? 'btn-disabled' : 'btn-primary'}`}
-                                style={{
-                                    cursor: loading ? 'not-allowed' : 'pointer',
-                                    display: 'inline-block',
-                                    padding: '12px 24px'
-                                }}
-                            >
-                                {loading ? 'Aggiornamento in corso...' : 'Seleziona Firmware (.bin)'}
-                            </label>
-                        </div>
                     </div>
 
                     {/* Safety Limits Section */}

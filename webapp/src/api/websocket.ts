@@ -1,7 +1,8 @@
 // WebSocket Client for real-time updates
 // Handles WebSocket connection with auto-reconnect
 
-import type { WebSocketUpdate } from '../../../shared/types';
+import type { WebSocketMessage, WebSocketUpdate } from '../../../shared/types';
+import { getApiToken } from './client';
 import { logger } from '../utils/logger';
 
 type UpdateCallback = (data: WebSocketUpdate['data']) => void;
@@ -22,6 +23,10 @@ class WebSocketClient {
 
         this.ws.onopen = () => {
             logger.state('WS', 'Connected');
+            // The device sends nothing until the socket proves the token
+            // (WebSrv.cpp). Without this the dashboard would show a permanently
+            // stale reading instead of live telemetry.
+            this.authenticate();
             if (this.reconnectTimer) {
                 clearTimeout(this.reconnectTimer);
                 this.reconnectTimer = null;
@@ -30,7 +35,12 @@ class WebSocketClient {
 
         this.ws.onmessage = (event) => {
             try {
-                const message = JSON.parse(event.data) as WebSocketUpdate;
+                const message = JSON.parse(event.data) as WebSocketMessage;
+                if (message.type === 'auth') {
+                    const ok = message.ok === true;
+                    logger.state('WS', ok ? 'Authenticated' : 'Auth rejected - check the API token');
+                    return;
+                }
                 if (message.type === 'update') {
                     this.callbacks.forEach(callback => callback(message.data));
                 }
@@ -49,6 +59,20 @@ class WebSocketClient {
         };
     }
 
+    private authenticate() {
+        const token = getApiToken();
+        if (!token) {
+            logger.state('WS', 'No API token stored - live updates will be refused');
+            return;
+        }
+        this.ws?.send(JSON.stringify({ type: 'auth', token }));
+    }
+
+    /** Re-send the token after the operator saves a new one. */
+    reauthenticate() {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) this.authenticate();
+    }
+
     private scheduleReconnect() {
         if (this.reconnectTimer) return;
 
@@ -56,6 +80,12 @@ class WebSocketClient {
             this.reconnectTimer = null;
             this.connect();
         }, this.reconnectDelay);
+    }
+
+    /** Drop and re-open, e.g. after the operator saves a different token. */
+    reconnect() {
+        this.disconnect();
+        this.connect();
     }
 
     disconnect() {
