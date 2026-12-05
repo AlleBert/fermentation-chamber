@@ -2566,6 +2566,35 @@ TEST(net_config_clear_restores_the_compiled_build) {
   CHECK(!cfg.overriding());
 }
 
+TEST(mqtt_callback_must_parse_const_to_keep_the_buffer_readable) {
+  // Field bug: MqttManager::callback parsed the payload twice. ArduinoJson
+  // parses a NON-const char* in place and rewrites the buffer (a probe showed
+  // jsonBuffer reduced to "confirm"), so the second parse of the rearm/update
+  // branches always failed InvalidInput and the chamber silently ignored
+  // valid, authenticated commands. The fix is to parse through const.
+  const char *msg = "{\"confirm\":true,\"requestId\":\"oc\"}";
+  const size_t len = strlen(msg);
+
+  char inPlace[64];
+  memcpy(inPlace, msg, len + 1);
+  DynamicJsonDocument d1(512);
+  CHECK(deserializeJson(d1, inPlace) == DeserializationError::Ok);
+  // The trap, pinned: the non-const parse leaves the buffer unparseable.
+  StaticJsonDocument<192> d2;
+  CHECK(deserializeJson(d2, inPlace, len) != DeserializationError::Ok);
+
+  // The fix, pinned: a const parse copies strings instead, buffer pristine.
+  char copySafe[64];
+  memcpy(copySafe, msg, len + 1);
+  DynamicJsonDocument d3(512);
+  CHECK(deserializeJson(d3, static_cast<const char *>(copySafe)) ==
+        DeserializationError::Ok);
+  CHECK(memcmp(copySafe, msg, len + 1) == 0);
+  StaticJsonDocument<192> d4;
+  CHECK(deserializeJson(d4, copySafe, len) == DeserializationError::Ok);
+  CHECK(d4["confirm"].as<bool>());
+}
+
 TEST(release_public_key_is_embedded_and_canonical) {
   // The device and the signer must agree on this string. If they drift, every
   // release is refused at the device and no error message says why.
