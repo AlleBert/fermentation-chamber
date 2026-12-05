@@ -504,3 +504,16 @@ Follow-up (2026-12-05, USB flash on real hardware - first time this firmware ran
   outright (mbedTLS stops at the first unparseable cert, dropping needed roots); reduced to 6,
   ordered DigiCert-first so a GitHub CA issue can never silence the broker. Live-verified
   chain on the endpoint. esp32dev+wokwi SUCCESS, gitleaks 0, pushed, CI green.
+
+Follow-up (2026-12-05 evening, hardware TLS session): GitHub-release OTA is BLOCKED on
+  core 2.x, not by our code. Chain of evidence: suspendTls freed 105KB and EMQX+github.com
+  both verified; the redirect target release-assets.githubusercontent.com (LE Generation Y:
+  leaf <- YR1 <- RootYR-cross-by-X1) failed X509; byte-pinning the cross broke the shared
+  bundle (6 roots => EMQX alloc failure => chamber offline); stock mbedtls-2.28.8 built on
+  this PC verifies the same chain with X1 alone. Conclusion: the forked mbedTLS/RSA-4096-MPI
+  path cannot complete GenY chains. Bundle restored to the 2 DigiCert roots the broker needs;
+  chamber re-verified online (1.0.5, re-arm ack applied). DEPLOYMENT.md gained a
+  "Known limitation" section with the two exit paths (mbedtls-3.x core, or boring-chain host).
+  Also fixed tonight: missing network.update() call in loop (recovery AP / NTP re-arm were
+  dead code), FAILED-without-lease-release (30-min retry lockout), redirect following, WDT
+  feed in the image pump, 16KB loop stack, reset-reason boot print, NoMemory JSON arenas.
