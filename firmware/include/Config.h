@@ -61,7 +61,7 @@
 // whole hardening branch, so a flashed device reported the same version before
 // and after an update: there was no way to tell from the status payload whether
 // a flash had actually taken.
-#define FIRMWARE_VERSION "1.0.5"
+#define FIRMWARE_VERSION "1.1.0"
 
 // ============================================
 // MQTT Configuration (HiveMQ Cloud)
@@ -259,8 +259,7 @@
 // GitHub credential, so a PRIVATE repository makes this whole path dead (404).
 // The asset in the release MUST be named manifest-<deviceId>.json to match.
 #define UPDATE_MANIFEST_URL                                                              \
-  "https://github.com/AlleBert/fermentation-chamber/releases/latest/download/"           \
-  "manifest-%s.json"
+  "https://fermentation-chamber-ota.vercel.app/manifest-%s.json"
 #endif
 #ifndef UPDATE_LEASE_SECONDS
 #define UPDATE_LEASE_SECONDS 1800 // s - how long a request stays honoured
