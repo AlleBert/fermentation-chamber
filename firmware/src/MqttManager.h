@@ -18,6 +18,17 @@ public:
               SafetyManager *safety);
   void begin();
   void update();
+
+  // This board has 320 KB of DRAM and no PSRAM, and mbedTLS wants two 16 KB
+  // record buffers per live TLS session: an MQTT session plus a GitHub update
+  // fetch cannot coexist (the update handshake died with
+  // "SSL - Memory allocation failed" at 59 KB free heap). The update transport
+  // therefore borrows the memory: suspendTls() drops the broker session for
+  // the duration of one fetch/install pass, resumeTls() lets the normal
+  // reconnect logic bring it back. The retained availability LWT blips
+  // offline/online once per update - cheaper than an update that never works.
+  void suspendTls();
+  void resumeTls();
   void loop();
 
   bool isConnected();
@@ -66,6 +77,7 @@ private:
   bool _isFirstPublishPostBoot;
   UpdateState _lastPublishedUpdateState = UpdateState::IDLE;
   char _lastPublishedAvailable[24] = {0};
+  bool _tlsSuspended = false;
   bool _rearmPending = false;
   char _rearmId[32] = {0};
 

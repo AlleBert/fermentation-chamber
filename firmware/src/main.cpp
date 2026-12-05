@@ -59,6 +59,12 @@ void setup() {
   // Initialize serial communication
   Serial.begin(SERIAL_BAUD_RATE);
   delay(1000);
+#ifdef ARDUINO_ARCH_ESP32
+  // One line, and it is the difference between "the board rebooted" and
+  // "the board rebooted because the loop task stack overflowed". Every
+  // field mystery reboot starts by reading this back.
+  DEBUG_PRINTF("[BOOT] reset reason: %d\n", (int)esp_reset_reason());
+#endif
 
   // Initialize LittleFS for logging and data
   // LittleFS.begin(true) formatted the partition whenever a mount failed: the
@@ -248,6 +254,15 @@ void loop() {
     webServer.broadcastUpdate(t, h);
     DEBUG_PRINTLN("[MAIN] Real-time sync triggered by API change");
   }
+
+  // 0b½. Service the radio: SNTP re-arm, recovery-AP start/stop and reconnect
+  // attempts all live in NetworkLink::update(). This call was missing once in
+  // the field and every symptom was downstream of it: the portal never opened
+  // after two minutes of association failures, a boot-time SNTP miss left the
+  // clock at 1970 forever (so the update lease refused every request), and
+  // recovery after the router came back depended on luck at boot instead of
+  // the loop. If the loop returns early somewhere above, this is why.
+  network.update();
 
   // 0c. Drive the update state machine.
   updateManager.update(millis(), (uint32_t)time(nullptr));

@@ -114,6 +114,14 @@ bool UpdateJournal::transition(UpdateState to, const char *releaseId,
     return true;
 
   _state = to;
+  if (to == UpdateState::FAILED)
+    // A dead attempt must not hold the chamber out of a retry for the whole
+    // lease TTL: the operator fixes the network/manifest and asks again
+    // immediately. Replays of the failed request still die on the lease-less
+    // fresh state (a new request needs a new id+release anyway), and the real
+    // anti-install guard was never the lease — it is the signature, the size,
+    // the digest and version monotonicity.
+    releaseLease();
   return save();
 }
 

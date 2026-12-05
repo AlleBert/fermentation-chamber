@@ -2189,6 +2189,21 @@ TEST(journal_recovers_after_reboot_mid_update) {
   CHECK(booted.bootAttempts() == 1);
 }
 
+TEST(failed_attempt_releases_the_lease_for_immediate_retry) {
+  // Field bug: the first update attempt failed (clock/redirect), and every
+  // retry for the next 30 minutes was refused because the dead attempt still
+  // held its lease. A FAILED journal must be retryable immediately.
+  g_nvs.reset();
+  UpdateJournal j;
+  j.load();
+  const uint32_t now = 1764000000u;
+  CHECK(j.acquireLease("req-1", "1.1.0", now, 1800));
+  j.transition(UpdateState::FAILED, "1.1.0", "manifest fetch failed");
+  CHECK(!j.leaseLive(now + 1));
+  // A different request now gets its lease without waiting out the TTL.
+  CHECK(j.acquireLease("req-2", "1.2.0", now + 2, 1800));
+}
+
 TEST(duplicate_request_is_refused_while_lease_is_live) {
   g_nvs.reset();
   UpdateJournal j;

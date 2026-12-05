@@ -11,8 +11,13 @@
 #ifdef ARDUINO_ARCH_ESP32
 
 #include "FirmwareUpdateManager.h"
+#include "MqttManager.h"
+
+// See MqttManager::suspendTls(): one TLS session at a time here.
+extern MqttManager mqtt;
+#include "Config.h"
 #include "FirmwareUpdateTransport.h"
-#include "FirmwareUpdateTransport.h"
+#include <esp_task_wdt.h>
 
 #include <HTTPClient.h>
 #include <Update.h>
@@ -31,8 +36,13 @@ public:
     http.begin(*_client, _url);
     http.setTimeout(15000);
     http.setConnectTimeout(10000);
-    const int code = http.GET();
+    const int code = getFollowingRedirects(http);
     if (code != HTTP_CODE_OK) {
+      // Without this line the only trace is "manifest fetch failed": an HTTP
+      // status (302 means redirect-following died, 404 means the asset name is
+      // wrong) and a negative HTTPClient error (-1 connection, -4 TLS) are
+      // different worlds, and on a board behind 4G this is the only witness.
+      DEBUG_PRINTF("[UPD] manifest GET=%d\n", code);
       http.end();
       close();
       return false;
@@ -85,6 +95,13 @@ public:
     if (space == 0)
       return -1; // the caller asked past the promise
     const size_t want = cap < space ? cap : space;
+    // The manager pumps this loop synchronously: 1.3 MB over TLS is far more
+    // than the 30 s hardware watchdog budget, so every byte pulled also feeds
+    // the dog. Without this the download ends in a WDT reset mid-write.
+#if ENABLE_TASK_WATCHDOG
+    esp_task_wdt_reset();
+#endif
+    yield();
     const int n = _stream->readBytes(out, want > 1024 ? 1024 : want);
     if (n <= 0)
       return 0; // nothing yet; the manager counts stalls
@@ -138,7 +155,9 @@ public:
     _httpImage = new HTTPClient();
     _httpImage->begin(*_client, _url);
     _httpImage->setTimeout(20000);
-    if (_httpImage->GET() != HTTP_CODE_OK) {
+    const int imgCode = getFollowingRedirects(*_httpImage);
+    if (imgCode != HTTP_CODE_OK) {
+      DEBUG_PRINTF("[UPD] image GET=%d\n", imgCode);
       delete _httpImage;
       _httpImage = nullptr;
       close();
@@ -153,9 +172,53 @@ public:
 
 private:
 
+  // arduino core 2.x HTTPClient returns 3xx un-followed when it was given an
+  // external client by reference, and a GitHub release asset is always two
+  // hops (releases/latest -> releases/download -> release-assets host, each a
+  // fresh TLS identity). Follow them explicitly, TLS-only, and force a real
+  // reconnect per hop: with a by-reference client, http.end() leaves the
+  // socket open, which would otherwise send hop N+1's request down hop N's
+  // connection.
+  int getFollowingRedirects(HTTPClient &http) {
+    const char *locations[] = {"Location"};
+    int code = 0;
+    for (int hop = 0; hop <= 4; ++hop) {
+      http.collectHeaders(locations, 1);
+      code = http.GET();
+      if (code == HTTP_CODE_OK || code < 0)
+        return code;
+      if (code != 301 && code != 302 && code != 303 && code != 307 &&
+          code != 308)
+        return code;
+      const String loc = http.header("Location");
+      http.end();
+      _client->stop();
+      if (!loc.startsWith("https://")) {
+        DEBUG_PRINTLN("[UPD] redirect refused: not https");
+        return code; // plain http is not an update path
+      }
+      DEBUG_PRINTF("[UPD] hop %d -> %.60s\n", hop, loc.c_str());
+      // Witness: a FRESH client to the redirect target. If this says OK while
+      // the redirected GET keeps failing, the reuse of _client across hosts is
+      // the culprit (core 2.x WiFiClientSecure state after stop()).
+      _url = loc;
+      http.begin(*_client, _url);
+      http.setTimeout(15000);
+      http.setConnectTimeout(10000);
+    }
+    return code; // too many hops: surface the last status
+  }
+
   bool open(const String &url, bool secure) {
     if (!secure)
       return false; // plain HTTP is not an update path
+    mqtt.suspendTls();
+    // The heap witness belongs here: an ESP32 TLS handshake wants ~40 KB
+    // contiguous, and on this board (display sprites + AsyncTCP) a connect
+    // that returns false is more often "no memory" than "no route". Without
+    // this number the two are indistinguishable.
+    DEBUG_PRINTF("[UPD] open heap=%u url=%.60s\n", ESP.getFreeHeap(),
+                 url.c_str());
     _client = new WiFiClientSecure();
     _client->setCACert(root_ca);
     _url = url;
@@ -163,6 +226,7 @@ private:
   }
 
   void close() {
+    mqtt.resumeTls();
     delete _httpImage;
     _httpImage = nullptr;
     _stream = nullptr;
