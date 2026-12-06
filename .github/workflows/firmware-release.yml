@@ -118,7 +118,7 @@ jobs:
             --version "${{ inputs.version }}" \
             --min-version "${{ inputs.minVersion }}" \
             --chip esp32 \
-            --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ inputs.tag }}/firmware.bin" \
+            --url "https://fermentation-chamber-ota.vercel.app/firmware-${{ inputs.deviceId }}.bin" \
             --key "$RELEASE_SIGNING_KEY" \
             --ttl-days "${{ inputs.ttlDays }}" \
             --out dist/manifest.json
@@ -148,6 +148,31 @@ jobs:
           # in Config.h). The signed file is produced as dist/manifest.json, so the
           # asset must be renamed before upload or every device 404s forever.
           cp dist/manifest.json "dist/manifest-${{ inputs.deviceId }}.json"
+
+      - name: Deploy the OTA files to Vercel
+        if: ${{ !inputs.dry_run }}
+        # The device pulls manifest-<id>.json and firmware-<id>.bin from the
+        # static Vercel project: *.vercel.app chains to GTS Root R1, which the
+        # firmware trusts; GitHub's release-assets host serves a Let's Encrypt
+        # Generation Y chain this core's mbedTLS cannot verify (tested on
+        # silicon, 2026-12-05). The GitHub release below stays for humans and
+        # as an immutable archive; VERCEL_TOKEN is scoped to the project.
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ]; then
+            echo "::error::VERCEL_TOKEN/VERCEL_ORG_ID missing in firmware-release; the device cannot reach this release"
+            exit 1
+          fi
+          rm -rf ota-stage && mkdir -p ota-stage/.vercel
+          cp "dist/manifest-${{ inputs.deviceId }}.json" ota-stage/
+          cp firmware/.pio/build/esp32dev/firmware.bin "ota-stage/firmware-${{ inputs.deviceId }}.bin"
+          printf '{"projectId":"prj_Ya8e4uacxaVHM3l3aImrIRD6vBBn","orgId":"%s"}\n' "$VERCEL_ORG_ID" > ota-stage/.vercel/project.json
+          (cd ota-stage && npx --yes vercel deploy --prod --yes --token "$VERCEL_TOKEN")
+          curl -fsS -m 20 "https://fermentation-chamber-ota.vercel.app/manifest-${{ inputs.deviceId }}.json" | grep -q '"releaseId": "${{ inputs.releaseId }}"'
+          echo "downloaded sha:" && curl -fsS -m 60 "https://fermentation-chamber-ota.vercel.app/firmware-${{ inputs.deviceId }}.bin" | sha256sum
+          sha256sum "ota-stage/firmware-${{ inputs.deviceId }}.bin"
 
       - name: Publish the release
         if: ${{ !inputs.dry_run }}
