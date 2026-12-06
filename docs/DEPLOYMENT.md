@@ -444,58 +444,97 @@ Edit `firmware/include/Config.h`:
 
 ---
 
-## Known limitation: GitHub release OTA is blocked on this core (2026-12-05)
-
-Verified on real hardware: the device reaches the manifest URL but the fetch
-dies at `release-assets.githubusercontent.com`, the host every GitHub release
-download now redirects to. That host serves Let's Encrypt's new "Generation Y"
-chain (leaf <- YR1 <- Root YR, cross-signed by ISRG Root X1), and the core-2.x
-arduino-esp32 mbedTLS cannot complete it: the cross-signed YR cannot live in
-the shared `root_ca` bundle (past ~5 roots even the broker handshake fails to
-allocate), and without it the chain terminates only by RSA-4096 hardware-MPI
-verification this SoC does not finish. Stock mbedTLS 2.28 on a PC verifies the
-same chain with only X1 trusted - the chain is correct; this is a platform
-limitation, not a manifest bug. The signed release pipeline itself works end
-to end (dry-run verified, v1.0.5 published, manifest anonymous-downloadable
-and device-shaped).
-
-Everything else is unaffected: broker telemetry, control, remote re-arm, NVS
-provisioning all verified live against EMQX. Until this is resolved, updates
-are USB (`pio run -e esp32dev -t uploadfs -t upload`), and the manifest URL /
-lease / journal machinery stays exercised but unconsumed.
-
-Two real fixes, in order of preference:
-
-1. Move the device build to a core with mbedtls 3.x (the pioarduino fork, or
-   espressif32 @ 9.x): TLS 1.3, GenY roots in the default bundle. Re-validate
-   partition offsets, the merged-image checks and the whole safety suite after
-   such a move - the platform pin exists for a reason (see AGENTS.md).
-2. Serve manifest + image from a host with a boring certificate chain
-   (RSA-2048 DigiCert/Sectigo, no cross-signed 4096 roots). The ECDSA signature
-   travels inside the manifest, so host trust is not device trust - but with
-   the "one OTA method" rule this would replace GitHub releases, not join them.
-
 ## 🔄 Updating
 
-### Firmware updates: USB only
+### Firmware updates: signed OTA, device pull
 
-There is **no over-the-network firmware update**. The controller runs no
-network flash listener and its web UI has no firmware upload: the listener that
-accepted a flash from anyone on the LAN (UDP port 8266) and the upload form
-that used to be on the settings page have both been removed. Neither path
-checked the image it wrote, on a device that switches a 230 V heater.
+The controller updates itself over HTTPS. Nothing accepts an inbound image: the
+old UDP 8266 listener and the settings-page upload form are gone, and no
+replacement was added. The device is the only party that starts an update, and
+it installs nothing the release key has not signed.
 
-Until a signed, device-initiated update mechanism exists, the **only** way to
-change the firmware is over USB:
+Two paths, in order of use:
+
+1. **Device pull** (normal, no cable, works from anywhere): request it on the
+   broker.
+2. **USB** (recovery only, cable on the board): `pio run -e esp32dev -t upload`
+   (add `-t uploadfs` when the web UI changed).
+
+#### Cutting a release
+
+1. Bump `FIRMWARE_VERSION` in `firmware/include/Config.h` and merge it to `main`
+   (that file is on the human-review gate).
+2. Actions -> *Firmware release* -> *Run workflow* with the same `version`,
+   `deviceId` (`chamber-001`), a `releaseId`, a `tag` (`v1.1.2`) and
+   `dry_run: false`. The workflow builds `esp32dev`, signs
+   `manifest-<deviceId>.json` with the environment's `RELEASE_SIGNING_KEY_PEM`,
+   deploys manifest + `firmware-<deviceId>.bin` to the Vercel OTA project,
+   verifies the public URLs, and publishes the GitHub release as a human
+   archive.
+3. Trigger the pull. MQTT only: the LAN HTTP API deliberately has no update
+   endpoint, so a stolen dashboard token cannot flash a device that switches a
+   230 V heater.
 
 ```bash
-cd firmware
-pio run -e esp32dev -t upload
+mosquitto_pub -h <broker> -p 8883 --cafile <ca.pem> \
+  -u <user> -P <password> \
+  -t chamber/chamber-001/update/request \
+  -m '{"requestId":"<unique-id>","releaseId":"1.1.2"}'
 ```
 
-The settings page no longer uploads anything. A page that still shows a
-firmware upload form is an old copy of the web UI: rebuild it and reflash the
-filesystem (`pio run -e esp32dev -t uploadfs`).
+`requestId` and `releaseId` are both mandatory; the request also takes a lease,
+so a request that arrives while the device is offline expires instead of
+installing days later. Progress and outcome are published on
+`chamber/chamber-001/update/status`.
+
+#### What the device checks before writing anything
+
+Manifest schema, target device id, chip, ECDSA P-256 / SHA-256 signature against
+`RELEASE_PUBLIC_KEY_PEM` (compiled in, empty by default: with no key nothing
+installs), `minVersion`, strict version monotonicity, image size and SHA-256,
+and the request lease. Only then does it write the inactive slot, record the
+attempt in `UpdateJournal` (NVS key `upd`), reboot, self-test, and confirm or
+roll back on its own (three boot-attempt leases). There is no way to downgrade.
+
+#### Why the OTA host is Vercel, not GitHub releases
+
+GitHub releases redirect downloads to `release-assets.githubusercontent.com`,
+which serves Let's Encrypt's "Generation Y" chain
+(leaf <- YR1 <- Root YR, cross-signed by ISRG Root X1). The core-2.x mbedTLS in
+this build cannot verify it: the cross-signed YR cannot join the shared
+`root_ca` bundle (past ~5 anchors even the broker handshake fails to allocate),
+and without it the chain terminates in RSA-4096 verification this SoC does not
+finish. Stock mbedTLS 2.28 on a PC verifies the same chain with only X1 trusted,
+so the chain is fine and the platform is not.
+
+`*.vercel.app` chains to GTS Root R1, one self-signed anchor the device already
+carries, so the manifest and image are served from the static project
+`fermentation-chamber-ota`:
+
+```text
+UPDATE_MANIFEST_URL = https://fermentation-chamber-ota.vercel.app/manifest-%s.json
+image url           = https://fermentation-chamber-ota.vercel.app/firmware-<deviceId>.bin
+```
+
+Moving hosts costs no security: trust lives in the ECDSA signature inside the
+manifest, not in the TLS host; TLS only has to be verifiable at all.
+
+`root_ca` is exactly three anchors and must stay that small: DigiCert Global
+Root G2 and DigiCert Global Root CA (EMQX broker) plus the self-signed GTS Root
+R1 (Vercel). Every extra root is parse memory in the handshake that this board
+does not have.
+
+Secrets the pipeline needs, in the `firmware-release` environment:
+`RELEASE_SIGNING_KEY_PEM`, `VERCEL_TOKEN` (scoped to the `alleberts-projects`
+team, Developer role) and `VERCEL_ORG_ID`
+(`team_FrFZeLwhTtjaWfPDavSBEqa4`). Without the Vercel pair the deploy step fails
+before publishing anything, so a release cannot quietly exist only on GitHub.
+
+**Do not upgrade the core to get GitHub releases back.** Tried on silicon
+(2026-12-05): `espressif32@9.0.0` (framework 4.40000) and `pioarduino 61.04`
+both compile and flash, and both fail every TLS handshake on classic ESP32 -
+including a `setInsecure()` probe - with `UNKNOWN ERROR CODE (0080) : UNKNOWN
+ERROR CODE (000D)` and healthy heap. Stay on `espressif32@7.1.3`.
 
 ### Update Webapp Only
 
