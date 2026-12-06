@@ -142,16 +142,25 @@ jobs:
             firmware/.pio/build/esp32dev/firmware.bin
             dist/manifest.json
 
-      - name: Publish the release
-        if: ${{ !inputs.dry_run }}
+      - name: Name the manifest for the target device
         run: |
           # The device fetches manifest-<deviceId>.json by name (UPDATE_MANIFEST_URL
           # in Config.h). The signed file is produced as dist/manifest.json, so the
           # asset must be renamed before upload or every device 404s forever.
           cp dist/manifest.json "dist/manifest-${{ inputs.deviceId }}.json"
-      - uses: softprops/action-gh-release@v2
+
+      - name: Publish the release
+        if: ${{ !inputs.dry_run }}
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
+          # A dry run that publishes a release is the failure mode this file exists
+          # to prevent; the first version of this fix lost the gate when the cp step
+          # was split out, and a v1.0.5 release went live from dry_run=true. Every
+          # step that can touch the outside world gets its own condition, and
+          # fail_on_unmatched_files means a missing manifest aborts instead of
+          # publishing a firmware.bin no device can verify.
+          fail_on_unmatched_files: true
           files: |
             firmware/.pio/build/esp32dev/firmware.bin
             dist/manifest-${{ inputs.deviceId }}.json
