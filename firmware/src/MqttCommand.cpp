@@ -85,7 +85,9 @@ CommandKind parseCommand(const char *json, size_t len, Command &out) {
   if (json == nullptr || len == 0)
     return CommandKind::NONE;
 
-  DynamicJsonDocument doc(2048);
+  // Payload-sized arena; 2 KB fixed allocations fail on the tight heap the
+  // display leaves behind.
+  DynamicJsonDocument doc(len + 1024);
   DeserializationError error = deserializeJson(doc, json, len);
   if (error)
     return CommandKind::NONE; // `out` untouched

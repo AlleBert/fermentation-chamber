@@ -53,7 +53,11 @@ void NetworkLink::onConnected() {
   // clock falls back to 1970 - and the only way to get either back was a
   // reboot.
   DEBUG_PRINTLN("Initializing NTP...");
-  configTime(0, 0, NTP_SERVER);
+  // Multiple servers: the ESP32 SNTP client resolves the name once at init, and
+  // a DNS-less attempt at boot (this runs seconds after the association) can
+  // leave it starved forever. Backup servers, plus the re-arm in update(), make
+  // the clock self-healing instead of "manifest fetch failed" forever.
+  configTime(0, 0, NTP_SERVER, "time.google.com", "time.windows.com");
   setenv("TZ", TZ_INFO, 1);
   tzset();
 
@@ -68,6 +72,23 @@ void NetworkLink::onConnected() {
 
 void NetworkLink::update() {
   const bool up = (WiFi.status() == WL_CONNECTED);
+
+  // Clock watchdog: everything time-based (update lease, manifest expiry, log
+  // stamps) assumes a synced clock, and on this ISP a failed first SNTP
+  // exchange never retried on its own. While the clock is still pre-2020,
+  // re-arm the client once a minute - configTime/sntp_init re-resolves the
+  // servers, which is exactly what a boot-time DNS miss needs.
+  {
+    static uint32_t lastArmed = 0;
+    const uint32_t now = (uint32_t)time(nullptr);
+    if (up && now < 1577836800u /* 2020-01-01 */ &&
+        (uint32_t)(millis() - lastArmed) > 60000) {
+      lastArmed = millis();
+      DEBUG_PRINTF("[NET] clock not synced (epoch=%lu), re-arming SNTP\n",
+                   (unsigned long)now);
+      configTime(0, 0, NTP_SERVER, "time.google.com", "time.windows.com");
+  }
+  }
 
   if (up) {
     if (_apActive) {

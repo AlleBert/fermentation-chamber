@@ -444,6 +444,37 @@ Edit `firmware/include/Config.h`:
 
 ---
 
+## Known limitation: GitHub release OTA is blocked on this core (2026-12-05)
+
+Verified on real hardware: the device reaches the manifest URL but the fetch
+dies at `release-assets.githubusercontent.com`, the host every GitHub release
+download now redirects to. That host serves Let's Encrypt's new "Generation Y"
+chain (leaf <- YR1 <- Root YR, cross-signed by ISRG Root X1), and the core-2.x
+arduino-esp32 mbedTLS cannot complete it: the cross-signed YR cannot live in
+the shared `root_ca` bundle (past ~5 roots even the broker handshake fails to
+allocate), and without it the chain terminates only by RSA-4096 hardware-MPI
+verification this SoC does not finish. Stock mbedTLS 2.28 on a PC verifies the
+same chain with only X1 trusted - the chain is correct; this is a platform
+limitation, not a manifest bug. The signed release pipeline itself works end
+to end (dry-run verified, v1.0.5 published, manifest anonymous-downloadable
+and device-shaped).
+
+Everything else is unaffected: broker telemetry, control, remote re-arm, NVS
+provisioning all verified live against EMQX. Until this is resolved, updates
+are USB (`pio run -e esp32dev -t uploadfs -t upload`), and the manifest URL /
+lease / journal machinery stays exercised but unconsumed.
+
+Two real fixes, in order of preference:
+
+1. Move the device build to a core with mbedtls 3.x (the pioarduino fork, or
+   espressif32 @ 9.x): TLS 1.3, GenY roots in the default bundle. Re-validate
+   partition offsets, the merged-image checks and the whole safety suite after
+   such a move - the platform pin exists for a reason (see AGENTS.md).
+2. Serve manifest + image from a host with a boring certificate chain
+   (RSA-2048 DigiCert/Sectigo, no cross-signed 4096 roots). The ECDSA signature
+   travels inside the manifest, so host trust is not device trust - but with
+   the "one OTA method" rule this would replace GitHub releases, not join them.
+
 ## 🔄 Updating
 
 ### Firmware updates: USB only
