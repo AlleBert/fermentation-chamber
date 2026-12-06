@@ -84,6 +84,23 @@ jobs:
       - name: Generate ephemeral build secrets
         run: node tools/gen-secrets.js --ephemeral
 
+      # The manifest advertises inputs.version, the device trusts that field and
+      # refuses anything not strictly newer than what it boots. A dispatch whose
+      # version disagrees with the compiled FIRMWARE_VERSION would publish an
+      # image that reports a different number than the manifest promised: after
+      # the install the device believes it is on the old version, and every
+      # later manifest for the promised number is refused as "not newer".
+      # Cheap check now, unbootable-looking release later.
+      - name: Verify the source version matches the dispatch
+        run: |
+          want="${{ inputs.version }}"
+          have=$(sed -n 's/^#define FIRMWARE_VERSION "\(.*\)"/\1/p' firmware/include/Config.h)
+          echo "dispatch=$want Config.h=$have"
+          if [ "$have" != "$want" ]; then
+            echo "::error::firmware/include/Config.h says $have but the dispatch asks for $want"
+            exit 1
+          fi
+
       - name: Build release image
         working-directory: firmware
         run: pio run -e esp32dev
