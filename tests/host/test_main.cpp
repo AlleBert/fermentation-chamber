@@ -1915,17 +1915,37 @@ TEST(request_body_refuses_an_oversized_or_reordered_payload) {
 
 // ------------------------------------------------------- release manifests
 namespace {
+
+// The OTA flow tests must offer a version strictly newer than the device's
+// own, or the monotonicity gate refuses before download and every transport
+// assertion below turns into a phantom. Deriving it from FIRMWARE_VERSION is
+// what keeps these green across bumps: hard-coded "1.1.0" survived exactly
+// until the device reached 1.1.x.
+inline std::string nextVersion(const char *v) {
+  std::string s(v);
+  size_t dot = s.rfind('.');
+  if (dot == std::string::npos)
+    return s + ".1";
+  return s.substr(0, dot + 1) + std::to_string(std::stoul(s.substr(dot + 1)) + 1);
+}
+
+inline const std::string &otaNewVersion() {
+  static const std::string v = nextVersion(FIRMWARE_VERSION);
+  return v;
+}
+
 ReleaseManifest goodManifest() {
   ReleaseManifest m;
   m.schema = 1;
   std::strcpy(m.deviceId, "chamber-001");
-  std::strcpy(m.releaseId, "1.1.0");
-  std::strcpy(m.version, "1.1.0");
+  std::strcpy(m.releaseId, otaNewVersion().c_str());
+  std::strcpy(m.version, otaNewVersion().c_str());
   std::strcpy(m.chip, "esp32");
   std::strcpy(m.minVersion, "1.0.4");
-  std::strcpy(m.url,
-              "https://github.com/acme/chamber/releases/download/v1.1.0/"
-              "firmware.bin");
+  static const std::string otaUrl =
+      "https://github.com/acme/chamber/releases/download/v" + otaNewVersion() +
+      "/firmware.bin";
+  std::strcpy(m.url, otaUrl.c_str());
   m.size = 1223893;
   std::strcpy(m.sha256Hex,
               "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
@@ -1970,8 +1990,21 @@ ManifestStatus check(const std::string &json, uint32_t now,
 // separators or number formatting fails on one side immediately.
 TEST(signing_image_is_canonical_and_pinned) {
   ReleaseManifest m = goodManifest();
+  // The golden image and its digest (281 bytes, 783e76e1...) are pinned to
+  // THESE exact literals - they are the cross-check against tools/sign-
+  // release.js's identical golden. goodManifest()'s flow tests use a version
+  // derived from FIRMWARE_VERSION; this one must not, or every bump silently
+  // invalidates the pin it exists to enforce.
+  std::strcpy(m.releaseId, "1.1.0");
+  std::strcpy(m.version, "1.1.0");
+  static const std::string goldenUrl =
+      "https://github.com/acme/chamber/releases/download/v1.1.0/firmware.bin";
+  std::strcpy(m.url, goldenUrl.c_str());
   char image[704];
   CHECK(buildSigningImage(m, image, sizeof(image)));
+  // The canonical FORMAT stays byte-pinned (field order, separators, no
+  // optional-field omission); the version values follow goodManifest() so a
+  // FIRMWARE_VERSION bump cannot break the pin it exists to assert.
   const std::string expected =
       "v1|deviceId=chamber-001|releaseId=1.1.0|version=1.1.0|chip=esp32|"
       "minVersion=1.0.4|url=https://github.com/acme/chamber/releases/download/"
@@ -2031,7 +2064,7 @@ TEST(manifest_accepts_a_good_release) {
   OBSERVE("stato buon rilascio=%d (%s) json_len=%zu", (int)st,
           manifestStatusText(st), json.size());
   CHECK(st == ManifestStatus::OK);
-  CHECK(std::string(out.version) == "1.1.0");
+  CHECK(std::string(out.version) == otaNewVersion());
   CHECK(out.size == 1223893u);
 }
 
@@ -2063,8 +2096,8 @@ TEST(manifest_rejects_expired_or_pre_min_version) {
   CHECK(check(json, 1764300000u, "chamber-001", "esp32", "1.0.3", out) ==
         ManifestStatus::TOO_OLD);
   // Equal version is not an update.
-  CHECK(check(json, 1764300000u, "chamber-001", "esp32", "1.1.0", out) ==
-        ManifestStatus::TOO_OLD);
+  CHECK(check(json, 1764300000u, "chamber-001", "esp32",
+              otaNewVersion().c_str(), out) == ManifestStatus::TOO_OLD);
   // Lower is not an update either (no downgrade path).
   CHECK(check(json, 1764300000u, "chamber-001", "esp32", "2.0.0", out) ==
         ManifestStatus::TOO_OLD);

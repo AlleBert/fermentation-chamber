@@ -61,7 +61,7 @@
 // whole hardening branch, so a flashed device reported the same version before
 // and after an update: there was no way to tell from the status payload whether
 // a flash had actually taken.
-#define FIRMWARE_VERSION "1.1.0"
+#define FIRMWARE_VERSION "1.1.1"
 
 // ============================================
 // MQTT Configuration (HiveMQ Cloud)
