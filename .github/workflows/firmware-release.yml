@@ -118,7 +118,7 @@ jobs:
             --version "${{ inputs.version }}" \
             --min-version "${{ inputs.minVersion }}" \
             --chip esp32 \
-            --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ inputs.tag }}/firmware.bin" \
+            --url "https://fermentation-chamber-ota.vercel.app/firmware-${{ inputs.deviceId }}.bin" \
             --key "$RELEASE_SIGNING_KEY" \
             --ttl-days "${{ inputs.ttlDays }}" \
             --out dist/manifest.json
@@ -142,16 +142,50 @@ jobs:
             firmware/.pio/build/esp32dev/firmware.bin
             dist/manifest.json
 
-      - name: Publish the release
-        if: ${{ !inputs.dry_run }}
+      - name: Name the manifest for the target device
         run: |
           # The device fetches manifest-<deviceId>.json by name (UPDATE_MANIFEST_URL
           # in Config.h). The signed file is produced as dist/manifest.json, so the
           # asset must be renamed before upload or every device 404s forever.
           cp dist/manifest.json "dist/manifest-${{ inputs.deviceId }}.json"
-      - uses: softprops/action-gh-release@v2
+
+      - name: Deploy the OTA files to Vercel
+        if: ${{ !inputs.dry_run }}
+        # The device pulls manifest-<id>.json and firmware-<id>.bin from the
+        # static Vercel project: *.vercel.app chains to GTS Root R1, which the
+        # firmware trusts; GitHub's release-assets host serves a Let's Encrypt
+        # Generation Y chain this core's mbedTLS cannot verify (tested on
+        # silicon, 2026-12-05). The GitHub release below stays for humans and
+        # as an immutable archive; VERCEL_TOKEN is scoped to the project.
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ]; then
+            echo "::error::VERCEL_TOKEN/VERCEL_ORG_ID missing in firmware-release; the device cannot reach this release"
+            exit 1
+          fi
+          rm -rf ota-stage && mkdir -p ota-stage/.vercel
+          cp "dist/manifest-${{ inputs.deviceId }}.json" ota-stage/
+          cp firmware/.pio/build/esp32dev/firmware.bin "ota-stage/firmware-${{ inputs.deviceId }}.bin"
+          printf '{"projectId":"prj_Ya8e4uacxaVHM3l3aImrIRD6vBBn","orgId":"%s"}\n' "$VERCEL_ORG_ID" > ota-stage/.vercel/project.json
+          (cd ota-stage && npx --yes vercel deploy --prod --yes --token "$VERCEL_TOKEN")
+          curl -fsS -m 20 "https://fermentation-chamber-ota.vercel.app/manifest-${{ inputs.deviceId }}.json" | grep -q '"releaseId": "${{ inputs.releaseId }}"'
+          echo "downloaded sha:" && curl -fsS -m 60 "https://fermentation-chamber-ota.vercel.app/firmware-${{ inputs.deviceId }}.bin" | sha256sum
+          sha256sum "ota-stage/firmware-${{ inputs.deviceId }}.bin"
+
+      - name: Publish the release
+        if: ${{ !inputs.dry_run }}
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
+          # A dry run that publishes a release is the failure mode this file exists
+          # to prevent; the first version of this fix lost the gate when the cp step
+          # was split out, and a v1.0.5 release went live from dry_run=true. Every
+          # step that can touch the outside world gets its own condition, and
+          # fail_on_unmatched_files means a missing manifest aborts instead of
+          # publishing a firmware.bin no device can verify.
+          fail_on_unmatched_files: true
           files: |
             firmware/.pio/build/esp32dev/firmware.bin
             dist/manifest-${{ inputs.deviceId }}.json
