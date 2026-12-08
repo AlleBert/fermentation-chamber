@@ -12,6 +12,9 @@
 #include "RuntimeConfig.h"
 #include "FirmwareUpdateManager.h"
 #include "FirmwareUpdateTransport.h"
+#ifdef TLS_PROBE_TEST
+#include "TlsProbe.h"
+#endif
 #include "UpdateJournal.h"
 #include <time.h>
 
@@ -168,6 +171,11 @@ void setup() {
     updateManager.resumeAfterReboot();
 #endif
   }
+#ifdef TLS_PROBE_TEST
+  // Diagnostic env: this never returns, so the broker is never contacted and no
+  // actuator can be energized by a probe build.
+  runTlsProbe();
+#endif
   // Initialize MQTT
   mqtt.begin();
 
