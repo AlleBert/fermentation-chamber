@@ -52,6 +52,7 @@ Verification (a test suite does exist):
 | Web UI assets | rebuild via `npm run deploy` before `pio run -e esp32dev -t uploadfs` |
 | A status payload field | `firmware/src/APIHandler.cpp`, `firmware/src/MqttManager.cpp`, `shared/types.ts`, `shared/api-contract.json` (`GET /api/status` **and** the `topics` section) — `node tools/check-contract.js` fails otherwise |
 | An MQTT topic | `firmware/src/MqttManager.cpp` and `shared/api-contract.json` `topics` |
+| A `root_ca` anchor | `node tools/check-ca-bundle.js` (no RSA > 2048 on this core); `firmware/src/TlsProbe.cpp` re-measures it on silicon via `pio run -e tlsprobe -t upload` |
 | A manifest field | `firmware/src/ReleaseManifest.cpp`, `tools/sign-release.js`, and the pinned golden image/digest in both |
 
 ## Adding a new API endpoint

@@ -89,6 +89,11 @@ jobs:
       - name: Manifest canonicalization self-test
         run: node ../tools/sign-release.js --self-test
 
+      # An anchor with a key this core cannot verify looks like a dead network on
+      # the device and costs an afternoon; it is a one-line check at build time.
+      - name: CA bundle fits the core
+        run: node ../tools/check-ca-bundle.js
+
       # The .env parser once turned `WIFI_SSID="X" // Change this` into a macro and
       # shipped a device that could never join anything. That is what this guards.
       - name: Secrets generator self-test

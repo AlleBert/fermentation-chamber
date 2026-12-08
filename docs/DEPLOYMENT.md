@@ -496,37 +496,53 @@ and the request lease. Only then does it write the inactive slot, record the
 attempt in `UpdateJournal` (NVS key `upd`), reboot, self-test, and confirm or
 roll back on its own (three boot-attempt leases). There is no way to downgrade.
 
-#### Why the OTA host is Vercel, not GitHub releases
+#### Why the OTA host is Vercel, and why the bundle anchors on an intermediate
 
-GitHub releases redirect downloads to `release-assets.githubusercontent.com`,
-which serves Let's Encrypt's "Generation Y" chain
-(leaf <- YR1 <- Root YR, cross-signed by ISRG Root X1). The core-2.x mbedTLS in
-this build cannot verify it: the cross-signed YR cannot join the shared
-`root_ca` bundle (past ~5 anchors even the broker handshake fails to allocate),
-and without it the chain terminates in RSA-4096 verification this SoC does not
-finish. Stock mbedTLS 2.28 on a PC verifies the same chain with only X1 trusted,
-so the chain is fine and the platform is not.
+This (pre-DSA) ESP32 cannot complete an RSA-4096 signature verification. It fails
+as `X509 - Certificate verification failed` about 120 ms into the handshake,
+**with 47 KB of contiguous heap free**, so it reads like a bad CA bundle or a
+dead network. Measured on the board on 2026-12-08 with `pio run -e tlsprobe -t
+upload` (see `firmware/src/TlsProbe.cpp`):
 
-`*.vercel.app` chains to GTS Root R1, one self-signed anchor the device already
-carries, so the manifest and image are served from the static project
-`fermentation-chamber-ota`:
+| anchor | chain | result |
+| --- | --- | --- |
+| GTS Root R1 (RSA-4096) | `*.vercel.app <- WR1 <- R1` | verify FAILED, 3/3, ~120 ms |
+| GTS WR1 (RSA-2048) | same | **trusted, GET 200, 3/3** |
+| GTS WE1 (ECDSA) | `unpkg.com <- WE1 <- R4` | trusted, GET 200 |
+| none (`setInsecure`) | same | trusted, GET 200 |
+
+The RSA-4096 case had *more* free memory than every passing case, which is what
+rules out a heap explanation. The same wall is why GitHub release assets were
+never reachable from this device: their Let's Encrypt "Generation Y" chain also
+terminates in an RSA-4096 root, and no bundle size fixes that.
+
+So `root_ca` holds three anchors, all RSA-2048 or smaller:
 
 ```text
-UPDATE_MANIFEST_URL = https://fermentation-chamber-ota.vercel.app/manifest-%s.json
-image url           = https://fermentation-chamber-ota.vercel.app/firmware-<deviceId>.bin
+DigiCert Global Root G2   - the EMQX broker
+DigiCert Global Root CA   - the broker's alternate chain
+GTS WR1                   - *.vercel.app, the OTA files
 ```
 
-Moving hosts costs no security: trust lives in the ECDSA signature inside the
-manifest, not in the TLS host; TLS only has to be verifiable at all.
+WR1 is an **intermediate**, not a root, and that is deliberate: mbedTLS stops
+walking the chain as soon as it finds a parent in the trusted list, so pinning
+the key that signs the leaf means the 4096-bit root key is never used. The cost
+is a trust-boundary trade, not a security hole:
 
-`root_ca` is exactly three anchors and must stay that small: DigiCert Global
-Root G2 and DigiCert Global Root CA (EMQX broker) plus the self-signed GTS Root
-R1 (Vercel). Every extra root is parse memory in the handshake that this board
-does not have.
+- firmware authenticity still comes only from the ECDSA manifest signature,
+  verified before a byte reaches an app slot; TLS moves bytes, it does not
+  authorize them;
+- if Google rotates WR1, the update fetch breaks visibly (`manifest fetch
+  failed`) and is recoverable over USB - it can never install the wrong thing.
+
+`node tools/check-ca-bundle.js` fails CI if an anchor bigger than RSA-2048 is
+added, because on this core that is a correctness bug, not a style choice.
 
 Secrets the pipeline needs, in the `firmware-release` environment:
 `RELEASE_SIGNING_KEY_PEM`, `VERCEL_TOKEN` (scoped to the `alleberts-projects`
-team, Developer role) and `VERCEL_ORG_ID`
+team, Developer role - note that `vercel tokens create` refuses to run for a
+team-owned project from the CLI, so it has to be made at vercel.com/account/tokens)
+and `VERCEL_ORG_ID`
 (`team_FrFZeLwhTtjaWfPDavSBEqa4`). Without the Vercel pair the deploy step fails
 before publishing anything, so a release cannot quietly exist only on GitHub.
 
