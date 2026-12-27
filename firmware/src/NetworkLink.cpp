@@ -37,6 +37,15 @@ bool NetworkLink::connect() {
     DEBUG_PRINT(".");
   }
 
+  // The power-save mode arduino-esp32 leaves enabled by default (WIFI_PS_MIN_MODEM)
+  // sleeps the station between DTIM beacons. On this network (TIM-09640480) that
+  // costs the association ~20 s after every boot: BEACON_TIMEOUT fired at 12-22 s
+  // into each update attempt, killing even a 485-byte manifest fetch, while short
+  // idle MQTT keepalives looked healthy. Turning it off is the documented remedy
+  // for missed beacons behind domestic routers, and it costs a few mA on a device
+  // that is permanently mains-powered.
+  WiFi.setSleep(false);
+
   DEBUG_PRINTLN("\nWiFi connected!");
   DEBUG_PRINT("IP Address: ");
   DEBUG_PRINTLN(WiFi.localIP());
