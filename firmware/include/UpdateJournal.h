@@ -42,6 +42,17 @@ public:
   static const size_t kIdLen = 32;
   static const size_t kReasonLen = 64;
 
+  // The lowest epoch this device is allowed to treat as "I have a clock".
+  // 1700000000 = 2023-11-14, the day before this project's first release: an
+  // ESP32 that never reached SNTP reports seconds since boot (13, 42, ...), not
+  // zero, so `epoch == 0` is not a usable test - and a lease timed against that
+  // number expires the instant the real time arrives, which is how a request the
+  // operator already got accepted:true for silently cancels itself on the next
+  // boot. Every epoch comparison goes through here so the three places that
+  // need it (journal, boot window, ack) cannot drift apart.
+  static const uint32_t kMinValidEpoch = 1700000000u;
+  static bool clockIsValid(uint32_t epoch) { return epoch >= kMinValidEpoch; }
+
   bool load();
   bool save();
 

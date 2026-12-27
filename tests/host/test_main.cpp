@@ -2315,14 +2315,39 @@ public:
     return !failEnd;
   }
   void abortImage() override { aborted = true; }
+  bool imageDigestHex(char *out, size_t cap) override {
+    if (failDigest || cap < 65)
+      return false;
+    memcpy(out, digestHex.c_str(), digestHex.size() + 1);
+    return true;
+  }
+  bool markBootable() override {
+    if (failBoot)
+      return false;
+    bootable = true;
+    return true;
+  }
+  bool beginAttempt() override {
+    reserved = true;
+    // fetches at this instant is the ordering proof: the reservation must happen
+    // before the first HTTPS request, not after it.
+    orderAgainstFetches = fetches;
+    return !failReserve;
+  }
   uint32_t bytesWritten() const override { return written; }
 
   std::string manifest;
   bool failManifest = false, failBegin = false, failWrite = false,
        failEnd = false, overflow = false;
   uint32_t stallAt = 0, failAt = 0, declared = 0, written = 0, produced = 0;
-  int fetches = 0;
-  bool began = false, ended = false, aborted = false;
+  int fetches = 0, orderAgainstFetches = -1;
+  bool began = false, ended = false, aborted = false, reserved = false,
+       failReserve = false, bootable = false, failDigest = false,
+       failBoot = false;
+  // goodManifest()'s sha256Hex, so the existing flow tests still reach STAGED.
+  // The two digest tests below are what prove it is actually compared.
+  std::string digestHex =
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 };
 
 struct Harness {
@@ -2446,6 +2471,172 @@ TEST(update_stages_then_rolls_back_when_the_self_test_fails) {
 // after the network is up, before the broker connects - and a request that
 // arrives outside it has to be carried there by a reboot. The journal already
 // survives reboots; this only decides when the bytes move.
+// A lease is the only thing that survives the reboot between "an operator asked
+// for this" and "the fetch runs", and it is timed. Before this guard the journal
+// accepted nowEpoch=13 (SNTP had not landed yet, but the broker was already up),
+// acked accepted:true, and then cancelled itself as "lease expired before
+// download" on the next boot, once the clock was real. An ack that a later boot
+// silently voids is worse than a refusal: the operator believes an update is
+// running. `nowEpoch == 0` was not enough - a clock that never synced reads
+// seconds-since-boot, not zero.
+// The MQTT publish paths are the only place a silent failure becomes permanent:
+// a retained topic keeps whatever was last written and greets every future
+// subscriber with it. This measures the real update/status document (all fields
+// populated, reason at its full length) against the JsonDocument the firmware
+// allocates, so an overflow is a build failure here instead of a dashboard that
+// shows nothing on the day an update goes wrong.
+TEST(retained_status_payload_fits) {
+  char reason[64];
+  for (int i = 0; i < 63; ++i)
+    reason[i] = 'x';
+  reason[63] = 0;
+  DynamicJsonDocument probe(1024);
+  probe["state"] = "awaiting a clean TLS window (reboot)";
+  probe["release_id"] = otaNewVersion().c_str();
+  probe["request_id"] = "ota-1798385596359-abcdefghij";
+  probe["reason"] = reason;
+  probe["boot_attempts"] = 3;
+  probe["lease_expires_at"] = 1798387398u;
+  probe["device_id"] = "chamber-001";
+  probe["available_release"] = otaNewVersion().c_str();
+  probe["available_version"] = "10.99.100";
+  probe["availability_reason"] = reason;
+  probe["installed_version"] = FIRMWARE_VERSION;
+  probe["firmware_version"] = FIRMWARE_VERSION;
+  std::string out;
+  serializeJson(probe, out);
+  // Keep in sync with MqttManager::publishUpdateStatus.
+  CHECK(out.size() < 640);
+}
+
+TEST(journal_refuses_a_lease_without_a_clock) {
+  UpdateJournal j;
+  CHECK(j.acquireLease("req-1", otaNewVersion().c_str(), 13u, 600) == false);
+  CHECK(j.leaseLive(13u) == false);
+  // The same request a real epoch later is accepted.
+  CHECK(j.acquireLease("req-1", otaNewVersion().c_str(), 1764300000u, 600));
+  CHECK(j.leaseLive(1764300000u));
+}
+
+TEST(update_request_without_a_clock_is_refused) {
+  Harness h(1764300000u);
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), 42u, 600) == false);
+  CHECK(h.journal.state() == UpdateState::IDLE);
+  CHECK(h.transport.fetches == 0);
+}
+
+// The device cannot allocate the Updater's page buffer after a TLS handshake
+// (measured on silicon: post-handshake malloc(4096) == NULL with a 38.9 KB
+// largest free block reported). The manager therefore reserves the writer before
+// it lets the transport touch the network; this pins that order, because a
+// refactor that moves the reservation below fetchManifest still passes every
+// other test and only fails on real hardware, hours away from a keyboard.
+TEST(update_reserves_the_writer_before_any_https) {
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.transport.reserved);
+  CHECK(h.transport.orderAgainstFetches == 0); // before ANY byte of HTTPS
+  CHECK(h.transport.fetches == 1);
+}
+
+TEST(update_aborts_cleanly_when_the_writer_cannot_be_reserved) {
+  // Nothing may go near the network if the slot cannot be opened: the download
+  // would have nowhere to land, and 1.3 MB of it would still be paid for. The
+  // failed attempt must also not sit on its lease - the next boot is a fresh
+  // chance at the heap.
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  h.transport.failReserve = true;
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.transport.fetches == 0);
+  CHECK(!h.transport.began);
+  CHECK(h.transport.written == 0);
+  CHECK(h.mgr.state() == UpdateState::FAILED);
+  CHECK(!h.journal.leaseLive(h.now));
+}
+
+// The sha256 in the manifest is inside the signed image, so it is the one thing a
+// host cannot change without the release key. Until the transport reported a
+// digest and the manager compared it, the string was parsed, length-checked and
+// then never used: the failure reason said "sha256 mismatch" while no code
+// computed a hash. These tests are the difference between that claim and the
+// gate: an image whose bytes differ must land in flash and STAY unbootable.
+TEST(update_refuses_to_boot_a_slot_whose_digest_differs) {
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  h.transport.digestHex =
+      "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.transport.began);   // bytes did reach the slot
+  CHECK(h.transport.ended);   // and the sequence was closed
+  CHECK(!h.transport.bootable); // but otadata was never pointed at it
+  CHECK(h.mgr.state() == UpdateState::FAILED);
+  CHECK(!h.journal.leaseLive(h.now));
+}
+
+TEST(update_boots_only_after_a_matching_digest) {
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.transport.bootable);
+  CHECK(h.mgr.state() == UpdateState::STAGED);
+}
+
+TEST(update_never_bootable_when_the_digest_cannot_be_read) {
+  // A transport that cannot report what it wrote must not be trusted to have
+  // written the right thing.
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  h.transport.failDigest = true;
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(!h.transport.bootable);
+  CHECK(h.mgr.state() == UpdateState::FAILED);
+}
+
+TEST(digest_compare_is_case_insensitive_and_exact_length) {
+  const char *hex =
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  CHECK(FirmwareUpdateManager::digestsMatch(hex, hex));
+  // Uppercase from a different tool is the same digest, not a mismatch.
+  CHECK(FirmwareUpdateManager::digestsMatch(
+      "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF", hex));
+  CHECK(FirmwareUpdateManager::digestsMatch(hex,
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee") == false);
+  // 63 nibbles is a truncated digest, not a match with a missing character.
+  CHECK(FirmwareUpdateManager::digestsMatch(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde",
+            hex) == false);
+  CHECK(FirmwareUpdateManager::digestsMatch("", hex) == false);
+  CHECK(FirmwareUpdateManager::digestsMatch(nullptr, hex) == false);
+}
+
+TEST(update_rejected_manifest_releases_the_slot_and_never_writes) {
+  // The invariant that matters for a bad signature: the reservation is handed
+  // back, no byte is written to the slot, and the device goes to FAILED (which
+  // releases the lease) rather than leaving an update half-prepared.
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.begin(&h.journal, &h.control, &h.safety, &h.transport,
+             [](const uint8_t *, size_t, const char *, void *) { return false; },
+             nullptr);
+  h.mgr.update(1000, h.now);
+  CHECK(h.transport.fetches == 1);
+  CHECK(h.transport.reserved);
+  CHECK(h.transport.aborted);
+  CHECK(!h.transport.began);
+  CHECK(h.transport.written == 0);
+  CHECK(h.mgr.state() == UpdateState::FAILED);
+  CHECK(!h.journal.leaseLive(h.now));
+}
+
+
 TEST(update_waits_for_a_clean_tls_window) {
   Harness h(1764300000u);
   h.transport.manifest = manifestJson(goodManifest());

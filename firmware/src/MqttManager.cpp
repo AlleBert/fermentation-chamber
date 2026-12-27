@@ -37,8 +37,18 @@ extern DisplayManager display;
 //     visible, recoverable failure (re-flash over USB), never a silent one;
 //   - WR1 is valid until 2029 and *.vercel.app chains through it today.
 //
-//   DigiCert Global Root G2 + DigiCert Global Root CA - the EMQX broker.
-//   GTS WR1                                    - *.vercel.app, the OTA files.
+//   DigiCert Global Root G2 - the EMQX broker (measured chain: leaf <- Encrypt
+//       Everywhere DV TLS CA - G2 <- Global Root G2, all RSA-2048).
+//   GTS WR1                 - *.vercel.app, the OTA files.
+//
+// Two anchors, not three. The broker's alternate DigiCert Global Root CA chain
+// was dropped on purpose and by measurement: this board negotiates one TLS
+// session at a time with ~55 KB of largest free block, and every parsed anchor
+// is held for the whole handshake. With three anchors the update fetch died in
+// the boot window with -16 BIGNUM / X509 allocation failures; with WR1 and G2 it
+// verified (env:tlsprobe, 2026-12-27). If EMQX ever serves the older chain the
+// broker handshake fails loudly (no telemetry, no remote re-arm) and the anchor
+// goes back - which is a visible failure, not a silent one.
 // tools/check-ca-bundle.js fails CI if an anchor with a bigger key sneaks in.
 const char *root_ca = R"EOF(
 -----BEGIN CERTIFICATE-----
@@ -62,28 +72,6 @@ Fdtom/DzMNU+MeKNhJ7jitralj41E6Vf8PlwUHBHQRFXGU7Aj64GxJUTFy8bJZ91
 8rGOmaFvE7FBcf6IKshPECBV1/MUReXgRPTqh5Uykw7+U0b6LJ3/iyK5S9kJRaTe
 pLiaWN0bfVKfjllDiIGknibVb63dDcY3fe0Dkhvld1927jyNxF1WW6LZZm6zNTfl
 MrY=
------END CERTIFICATE-----
------BEGIN CERTIFICATE-----
-MIIDrzCCApegAwIBAgIQCDvgVpBCRrGhdWrJWZHHSjANBgkqhkiG9w0BAQUFADBh
-MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3
-d3cuZGlnaWNlcnQuY29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBD
-QTAeFw0wNjExMTAwMDAwMDBaFw0zMTExMTAwMDAwMDBaMGExCzAJBgNVBAYTAlVT
-MRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5j
-b20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBSb290IENBMIIBIjANBgkqhkiG
-9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4jvhEXLeqKTTo1eqUKKPC3eQyaKl7hLOllsB
-CSDMAZOnTjC3U/dDxGkAV53ijSLdhwZAAIEJzs4bg7/fzTtxRuLWZscFs3YnFo97
-nh6Vfe63SKMI2tavegw5BmV/Sl0fvBf4q77uKNd0f3p4mVmFaG5cIzJLv07A6Fpt
-43C/dxC//AH2hdmoRBBYMql1GNXRor5H4idq9Joz+EkIYIvUX7Q6hL+hqkpMfT7P
-T19sdl6gSzeRntwi5m3OFBqOasv+zbMUZBfHWymeMr/y7vrTC0LUq7dBMtoM1O/4
-gdW7jVg/tRvoSSiicNoxBN33shbyTApOB6jtSj1etX+jkMOvJwIDAQABo2MwYTAO
-BgNVHQ8BAf8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUA95QNVbR
-TLtm8KPiGxvDl7I90VUwHwYDVR0jBBgwFoAUA95QNVbRTLtm8KPiGxvDl7I90VUw
-DQYJKoZIhvcNAQEFBQADggEBAMucN6pIExIK+t1EnE9SsPTfrgT1eXkIoyQY/Esr
-hMAtudXH/vTBH1jLuG2cenTnmCmrEbXjcKChzUyImZOMkXDiqw8cvpOp/2PV5Adg
-06O/nVsJ8dWO41P0jmP6P6fbtGbfYmbW0W5BjfIttep3Sp+dWOIrWcBAI+0tKIJF
-PnlUkiaY4IBIqDfv8NZ5YBberOgOzW6sRBc4L0na4UU+Krk2U886UAb3LujEV0ls
-YSEY1QSteDwsOoBrp+uvFRTp2InBuThs4pFsiv9kuXclVzDAGySj4dzp30d8tbQk
-CAUw7C29C79Fv1C5qfPrmAESrciIxpg0X40KPMbp1ZWVbd4=
 -----END CERTIFICATE-----
 -----BEGIN CERTIFICATE-----
 MIIFCzCCAvOgAwIBAgIQf9niwtIEigR0tieibQhopzANBgkqhkiG9w0BAQsFADBH
@@ -597,8 +585,15 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
       return;
     }
     const uint32_t nowEpoch = (uint32_t)time(nullptr);
+    // Say it out loud before touching the journal: a device whose SNTP reply has
+    // not landed yet reports seconds since boot, and a lease timed against that
+    // number is a request that will cancel itself after the reboot this flow
+    // causes. The operator gets a refusal they can retry in two seconds, not an
+    // ack that lies.
+    const bool clockOk = UpdateJournal::clockIsValid(nowEpoch);
     const bool accepted =
-        updateManager.request(requestId, releaseId, nowEpoch, UPDATE_LEASE_SECONDS);
+        clockOk && updateManager.request(requestId, releaseId, nowEpoch,
+                                        UPDATE_LEASE_SECONDS);
     if (!accepted)
       DEBUG_PRINTF("[UPD] refused: now=%lu lease_exp=%lu holder=[%s] state=%d\n",
                    (unsigned long)nowEpoch,
@@ -610,16 +605,20 @@ void MqttManager::callback(char *topic, byte *payload, unsigned int length) {
     ack["releaseId"] = releaseId;
     ack["accepted"] = accepted;
     ack["reason"] =
-        accepted ? "lease granted"
-                 : "lease vivo di un'altra richiesta, o clock non sincronizzato";
+        accepted
+            ? "lease granted"
+            : (clockOk ? "lease vivo di un'altra richiesta"
+                       : "clock not synced yet - retry in a few seconds");
     String ackBuffer;
     serializeJson(ack, ackBuffer);
     String ackTopic = String("chamber/") + netconf.deviceId() + "/update/ack";
     _mqttClient.publish(ackTopic.c_str(), ackBuffer.c_str(), false);
 
     publishLog(accepted ? "success" : "warn", "Update",
-               accepted ? "Aggiornamento richiesto"
-                        : "Richiesta aggiornamento rifiutata: lease attivo o clock assente");
+               accepted
+                   ? "Aggiornamento richiesto"
+                   : (clockOk ? "Richiesta aggiornamento rifiutata: lease attivo"
+                              : "Richiesta aggiornamento rifiutata: orologio non sincronizzato"));
   }
 
   else if (isAutotuneSet) {
@@ -759,7 +758,12 @@ void MqttManager::publishUpdateStatus() {
   strncpy(_lastPublishedAvailable, updateManager.availableVersion(),
           sizeof(_lastPublishedAvailable) - 1);
 
-  StaticJsonDocument<320> doc;
+  // Same retained-payload rule as publishStatus, and here the cause is a size
+  // that was simply too small: all eleven fields plus the id/reason strings need
+  // ~340 bytes, so serializeJson overflowed and update/status carried "{}" from
+  // then on - the one topic an operator watches during an update. Measured
+  // length on the board: ~300; 640 leaves room for the reason strings to grow.
+  StaticJsonDocument<640> doc;
   doc["state"] = updateStateText(s);
   doc["release_id"] = updateJournal.releaseId();
   doc["request_id"] = updateJournal.requestId();
@@ -885,6 +889,15 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
 
     String buffer;
     serializeJson(doc, buffer);
+    // /status is RETAINED. A DynamicJsonDocument that failed to allocate
+    // serializes to "{}", and a truncated one to whatever fit - either way that
+    // payload is then handed to every future subscriber, including a dashboard
+    // that will render "no data" forever if the heap stays tight. Publish only
+    // something that can actually describe the device.
+    if (buffer.length() < 128) {
+      DEBUG_PRINTLN("[MQTT] payload status incompleto, non pubblico (retained)");
+      return;
+    }
     String topic = String("chamber/") + netconf.deviceId() + "/status";
     _mqttClient.publish(topic.c_str(), buffer.c_str(), true);
   }

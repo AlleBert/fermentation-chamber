@@ -26,6 +26,16 @@
 class UpdateTransport {
 public:
   virtual ~UpdateTransport() {}
+  // Reserve everything the slot writer needs, BEFORE the first byte of HTTPS.
+  //
+  // On the device this is the Updater's 4096-byte page buffer, and the ordering
+  // is not stylistic: after one TLS handshake exists, internal DRAM can no longer
+  // produce a contiguous 4 KB block even though the allocator reports a 38.9 KB
+  // largest free block (measured 2026-12-27 - pre-handshake malloc(8192) succeeds,
+  // post-handshake malloc(4096) returns NULL, psram=0, integrity ok). So the
+  // reservation has to happen while the heap is still unfragmented, which is
+  // before the manifest is even fetched. A host fake has no such constraint.
+  virtual bool beginAttempt() { return true; }
   // Fetch and return the raw manifest JSON. Returns false on any transport
   // error; the caller treats an unparsable body as BAD_JSON, not as a retry.
   virtual bool fetchManifest(char *buf, size_t cap, size_t &len) = 0;
@@ -48,8 +58,17 @@ public:
   // of the declared length.
   virtual int readChunk(uint8_t *out, size_t cap) = 0;
   virtual bool writeChunk(const uint8_t *buf, size_t len) = 0;
-  // Verify the running hash against the manifest and mark the slot bootable.
+  // Finish the slot: flush any partial block and close the OTA sequence. Does NOT
+  // make the slot bootable - that is the manager's decision, after the digest
+  // below has been checked against the signed manifest.
   virtual bool endImage() = 0;
+  // Lowercase hex SHA-256 of every byte that reached the slot, written into
+  // out[65]. The manager compares it with the manifest's sha256 and only then
+  // calls markBootable(). Putting the comparison here (rather than inside the
+  // transport) is what makes the check testable without a socket or a flash chip.
+  virtual bool imageDigestHex(char *out, size_t cap) = 0;
+  // Point otadata at the staged slot. Called only for a verified image.
+  virtual bool markBootable() = 0;
   virtual void abortImage() = 0;
   virtual uint32_t bytesWritten() const = 0;
 };
@@ -104,6 +123,12 @@ public:
   bool selfTest();
 
   bool checkAvailability(uint32_t nowEpoch);
+
+  // True when `computed` is the same SHA-256 as `expected`: 64 hex nibbles,
+  // case-insensitive, no early exit on mismatch. Exposed for the host suite - it
+  // is the gate between "bytes in flash" and "device boots from them".
+  static bool digestsMatch(const char *computed, const char *expected);
+  static char lowerNibble(char c);
 
 private:
   static bool s_isQuiescent(UpdateState s) {

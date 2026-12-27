@@ -261,6 +261,15 @@
 #define UPDATE_MANIFEST_URL                                                              \
   "https://fermentation-chamber-ota.vercel.app/manifest-%s.json"
 #endif
+#ifndef UPDATE_MIN_RSSI
+// dBm. Below this the board does not even reboot to fetch an image: measured on
+// the chamber's link (-68 to -72 dBm), a 1.3 MB TLS download died 12 s in with
+// BEACON_TIMEOUT at ~6 kB/s. Rebooting into that repeatedly burns the request's
+// lease and takes the chamber down for nothing; refusing and saying so is
+// recoverable, and the operator can bring the device closer to the router.
+#define UPDATE_MIN_RSSI -75
+#endif
+
 #ifndef UPDATE_LEASE_SECONDS
 #define UPDATE_LEASE_SECONDS 1800 // s - how long a request stays honoured
 #endif

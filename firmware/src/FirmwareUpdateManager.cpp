@@ -78,6 +78,31 @@ const char *FirmwareUpdateManager::deferralReason(uint32_t nowEpoch) const {
   return "";
 }
 
+bool FirmwareUpdateManager::digestsMatch(const char *computed, const char *expected) {
+  // Exact length, case-insensitive nibbles, and no early return: a digest
+  // comparison that stops at the first difference tells an attacker how far they
+  // got, and one that uses strcmp silently fails on the uppercase hex some
+  // tools emit. Both mistakes look like "it works" until they don't.
+  if (computed == nullptr || expected == nullptr)
+    return false;
+  int diff = 0;
+  size_t i = 0;
+  for (; i < 64; ++i) {
+    const char a = lowerNibble(computed[i]);
+    const char b = lowerNibble(expected[i]);
+    if (a == '\0' || b == '\0')
+      return false;
+    diff |= (a ^ b);
+  }
+  if (computed[i] != '\0' || expected[i] != '\0')
+    return false;
+  return diff == 0;
+}
+
+char FirmwareUpdateManager::lowerNibble(char c) {
+  return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+}
+
 void FirmwareUpdateManager::notifyTlsSessionStarted() { _tlsSessionSeen = true; }
 
 // Called by every path that opens a TLS session of our own. The window is
@@ -155,6 +180,15 @@ void FirmwareUpdateManager::stepPending(uint32_t nowEpoch) {
   char body[1600];
   size_t len = 0;
 
+  // Reserve before the network: one TLS session per boot is all this board can
+  // afford, and the writer's page buffer cannot be allocated after it. See
+  // UpdateTransport::beginAttempt.
+  if (!_transport->beginAttempt()) {
+    _journal->transition(UpdateState::FAILED, _journal->releaseId(),
+                         "cannot reserve the flash writer");
+    return;
+  }
+
   _journal->transition(UpdateState::DOWNLOADING, _journal->releaseId(),
                        "fetching manifest");
   markTlsSessionUsed();
@@ -168,6 +202,10 @@ void FirmwareUpdateManager::stepPending(uint32_t nowEpoch) {
       body, len, nowEpoch, netconf.deviceId(), UPDATE_CHIP_ID, FIRMWARE_VERSION,
       _manifest, _verifySignature, _verifyCtx);
   if (st != ManifestStatus::OK) {
+    // Hand the reservation and the session back: nothing will be written in this
+    // attempt, and an open esp_ota sequence with a page buffer held would
+    // otherwise sit there until an unrelated retry, possibly hours later.
+    _transport->abortImage();
     _journal->transition(UpdateState::FAILED, _journal->releaseId(),
                          manifestStatusText(st));
     return;
@@ -176,6 +214,7 @@ void FirmwareUpdateManager::stepPending(uint32_t nowEpoch) {
   _haveManifest = true;
   _journal->transition(UpdateState::VERIFYING, _manifest.releaseId,
                        "manifest signed and addressed to this device");
+
   stepDownloading();
 }
 
@@ -252,7 +291,31 @@ void FirmwareUpdateManager::stepDownloading() {
   if (!_transport->endImage()) {
     _transport->abortImage();
     _journal->transition(UpdateState::FAILED, _manifest.releaseId,
-                         "sha256 mismatch or end() failed");
+                         "slot write failed");
+    return;
+  }
+
+  // The manifest's own field is the reference: it is covered by the signature, so
+  // an attacker who changes it has to break ECDSA-P256 first. Comparing here, in
+  // code the host suite drives, rather than inside the transport is the point -
+  // "we check the hash" has been the wording since this file existed, and until
+  // now nothing ever computed one over the downloaded bytes.
+  char digest[65] = {0};
+  if (!_transport->imageDigestHex(digest, sizeof(digest))) {
+    _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                         "image digest unavailable");
+    return;
+  }
+  if (!digestsMatch(digest, _manifest.sha256Hex)) {
+    // The slot holds bytes, otadata does NOT point at them: an unverified image is
+    // inert, and it stays that way until a matching one arrives.
+    _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                         "image sha256 mismatch");
+    return;
+  }
+  if (!_transport->markBootable()) {
+    _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                         "boot partition not switched");
     return;
   }
 

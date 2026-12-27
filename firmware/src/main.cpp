@@ -190,15 +190,21 @@ void setup() {
   if (updateManager.state() == UpdateState::PENDING ||
       updateManager.state() == UpdateState::DEFERRED) {
     const unsigned long t0 = millis();
-    while ((uint32_t)time(nullptr) < 1700000000u && millis() - t0 < 6000) {
+    while (!UpdateJournal::clockIsValid((uint32_t)time(nullptr)) &&
+           millis() - t0 < 6000) {
       network.update();  // SNTP completes on the WiFi task; service it
       delay(50);
     }
-    if ((uint32_t)time(nullptr) < 1700000000u)
+    if (!UpdateJournal::clockIsValid((uint32_t)time(nullptr)))
       DEBUG_PRINTLN("[UPD] no clock in the boot window - keeping the request");
   }
-  if ((uint32_t)time(nullptr) >= 1700000000u)
+  if (UpdateJournal::clockIsValid((uint32_t)time(nullptr))) {
+    // The UI server is deliberately NOT stopped to free heap for the handshake:
+    // measured on the board, server.up maxblock=59380, server.down
+    // maxblock=59380 - AsyncTCP holds nothing worth having. Killing it would cost
+    // the local panel's HTTP API for the duration of the update and buy 124 bytes.
     updateManager.update(millis(), (uint32_t)time(nullptr));
+  }
 
   // Initialize MQTT
   mqtt.begin();
@@ -306,10 +312,20 @@ void loop() {
   // so the dashboard shows why the device is about to vanish.
   if (updateManager.rebootForFetch() &&
       updateManager.deferralReason((uint32_t)time(nullptr))[0] == '\0') {
-    DEBUG_PRINTLN("[UPD] rebooting into the clean TLS window");
-    mqtt.publishUpdateStatus();
-    delay(400);
-    ESP.restart();
+    // The link has to hold for the whole image, and the fetch cannot be resumed:
+    // one TLS session per boot is all this board has. Starting it on a signal
+    // that has already been measured dropping mid-download would consume the
+    // lease and reboot the chamber for nothing.
+    const int rssi = WiFi.RSSI();
+    if (rssi != 0 && rssi < UPDATE_MIN_RSSI) {
+      DEBUG_PRINTF("[UPD] rssi=%d below UPDATE_MIN_RSSI - not rebooting yet\n",
+                   rssi);
+    } else {
+      DEBUG_PRINTLN("[UPD] rebooting into the clean TLS window");
+      mqtt.publishUpdateStatus();
+      delay(400);
+      ESP.restart();
+    }
   }
 
   // Maintenance gate: while an image is being fetched, staged or awaiting
