@@ -2338,6 +2338,12 @@ struct Harness {
     control.begin();
     control.confirmRearm();
     journal.load();
+    // The stub NVS is one shared store, exactly like the real namespace is
+    // shared between boots. Without this, a test that ends holding a lease
+    // makes the next test's request() refuse - which is what it is designed to
+    // do, but not what the next test is about. Tests that need a persisted
+    // state (CONFIRMING across a reboot) write it themselves after this.
+    journal.reset();
     mgr.begin(&journal, &control, &safety, &transport, acceptAll, nullptr);
   }
 };
@@ -2429,6 +2435,55 @@ TEST(update_stages_then_rolls_back_when_the_self_test_fails) {
   h.safety.emergencyShutdown();
   CHECK(!h.mgr.resumeAfterReboot());
   CHECK(h.journal.state() == UpdateState::ROLLED_BACK);
+}
+
+// The transport needs more contiguous heap than a running device has. Measured
+// on the board (env:tlsprobe, 2026-12-08): the OTA host's RSA-2048 chain
+// verified as the first TLS session of a boot (maxblock 57 KB) and died with
+// "BIGNUM - Memory allocation failed" once any TLS session had existed
+// (maxblock 38.9 KB). Suspending the broker does not give the block back: the
+// fragmentation is already there. So the fetch has exactly one window per boot -
+// after the network is up, before the broker connects - and a request that
+// arrives outside it has to be carried there by a reboot. The journal already
+// survives reboots; this only decides when the bytes move.
+TEST(update_waits_for_a_clean_tls_window) {
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+
+  // The broker's TLS session exists: fetching now would fail with a memory
+  // error that reads like a certificate problem, so nothing may be attempted.
+  h.mgr.notifyTlsSessionStarted();
+  h.mgr.update(1000, h.now);
+  CHECK(h.transport.fetches == 0);
+  CHECK(h.mgr.state() == UpdateState::DEFERRED);
+  CHECK(h.mgr.rebootForFetch());
+  // The lease is what survives the reboot; dropping it here would silently
+  // cancel the operator's request.
+  CHECK(h.journal.leaseLive(h.now));
+  // The stub NVS is shared between harnesses (like the real one is shared
+  // between boots), so hand the lease back before the next test constructs one.
+}
+
+TEST(update_fetches_in_the_clean_window) {
+  // Same request, no broker session yet: this is setup() before mqtt.begin(),
+  // and it must actually move bytes.
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  CHECK(h.mgr.request("req-2", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.transport.fetches == 1);
+  CHECK(!h.mgr.rebootForFetch());
+}
+
+TEST(update_does_not_poll_for_availability_outside_the_window) {
+  // The availability poll is also a manifest fetch: same memory, same rule. It
+  // runs in the boot window and reports what it saw there.
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  h.mgr.notifyTlsSessionStarted();
+  h.mgr.update(100000, h.now);
+  CHECK(h.transport.fetches == 0);
 }
 
 TEST(update_is_deferred_while_an_autotune_holds_the_heater) {

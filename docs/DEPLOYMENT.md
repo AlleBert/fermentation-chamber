@@ -487,6 +487,30 @@ so a request that arrives while the device is offline expires instead of
 installing days later. Progress and outcome are published on
 `chamber/chamber-001/update/status`.
 
+#### When the fetch actually runs
+
+The device does not do HTTPS inside `loop()`. It cannot: the first TLS handshake
+of a boot is the only one whose chain verification fits in the heap (47 KB
+needed, 38.9 KB left afterwards - see the table below), and tearing the broker
+session down does not give the block back. So an update is delivered in four
+steps, two of them reboots:
+
+1. `update/request` is journalled (NVS) with its lease and acked
+   `accepted:true`. Nothing is fetched.
+2. `loop()` notices the window is closed and reboots - but only once the chamber
+   is quiescent, using the same `deferralReason()` gate that already refuses an
+   install during a program, an autotune or a safety latch.
+3. `setup()` waits up to 6 s for SNTP (a manifest is validated against
+   `issuedAt`/`expiresAt`, and an unsynced clock would fail a good release), then
+   fetches the manifest and streams the image **before** `mqtt.begin()`.
+4. Staged -> reboot into the inactive slot -> self-test -> confirm or roll back.
+
+A request whose fetch already failed once in the same boot does not ask for
+another reboot: a reboot cannot fix a wrong release, and a reboot loop would take
+the chamber down with it. The chamber comes back disarmed after any of this,
+which is the standing post-reboot rule and not a cost of this design - re-arm
+from the dashboard (`Riattiva`) or the panel.
+
 #### What the device checks before writing anything
 
 Manifest schema, target device id, chip, ECDSA P-256 / SHA-256 signature against
@@ -511,10 +535,18 @@ upload` (see `firmware/src/TlsProbe.cpp`):
 | GTS WE1 (ECDSA) | `unpkg.com <- WE1 <- R4` | trusted, GET 200 |
 | none (`setInsecure`) | same | trusted, GET 200 |
 
-The RSA-4096 case had *more* free memory than every passing case, which is what
-rules out a heap explanation. The same wall is why GitHub release assets were
-never reachable from this device: their Let's Encrypt "Generation Y" chain also
-terminates in an RSA-4096 root, and no bundle size fixes that.
+Two separate facts are in that table, and only the board could separate them:
+
+- An **RSA-4096 signature verification does not complete on this core at all**.
+  The R1-anchored attempt returned `X509 - Certificate verification failed` in
+  ~120 ms with more contiguous heap free than any passing case had. This is the
+  same wall that made GitHub release assets unreachable: their Let's Encrypt
+  "Generation Y" chain also terminates in an RSA-4096 root. No amount of memory
+  and no bundle size fixes it.
+- The RSA-2048 chain that *does* verify still needs roughly **47 KB of contiguous
+  heap**, and after the first TLS handshake of a boot this board has 38.9 KB left
+  for the rest of that boot. That failure reads `BIGNUM - Memory allocation
+  failed` and is the reason for the fetch window below.
 
 So `root_ca` holds three anchors, all RSA-2048 or smaller:
 

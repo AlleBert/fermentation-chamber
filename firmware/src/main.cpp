@@ -176,6 +176,30 @@ void setup() {
   // actuator can be energized by a probe build.
   runTlsProbe();
 #endif
+  // ---------------- the clean TLS window ----------------
+  // setup() is the only place this boot can afford an HTTPS fetch, and it is
+  // also the only place it has a chance to: measured on the board, the OTA
+  // host's chain needs ~47 KB of contiguous heap to verify and the first TLS
+  // session of a boot leaves 38.9 KB permanently. That is why a request that
+  // arrives later is carried here by a reboot instead of being attempted in
+  // loop(). See docs/DEPLOYMENT.md and env:tlsprobe for the numbers.
+  //
+  // The clock first: a manifest is validated against issuedAt/expiresAt, and an
+  // unsynced SNTP would fail a perfectly good release (and release the lease,
+  // which is the difference between "retry me" and "give up").
+  if (updateManager.state() == UpdateState::PENDING ||
+      updateManager.state() == UpdateState::DEFERRED) {
+    const unsigned long t0 = millis();
+    while ((uint32_t)time(nullptr) < 1700000000u && millis() - t0 < 6000) {
+      network.update();  // SNTP completes on the WiFi task; service it
+      delay(50);
+    }
+    if ((uint32_t)time(nullptr) < 1700000000u)
+      DEBUG_PRINTLN("[UPD] no clock in the boot window - keeping the request");
+  }
+  if ((uint32_t)time(nullptr) >= 1700000000u)
+    updateManager.update(millis(), (uint32_t)time(nullptr));
+
   // Initialize MQTT
   mqtt.begin();
 
@@ -274,6 +298,19 @@ void loop() {
 
   // 0c. Drive the update state machine.
   updateManager.update(millis(), (uint32_t)time(nullptr));
+
+  // A request that arrived after the boot window closed: the journal already
+  // holds it and its lease, so a reboot is the whole delivery mechanism. Only
+  // once the chamber is quiescent (deferralReason is empty for the same reasons
+  // an in-place install would refuse), and after the status has been published
+  // so the dashboard shows why the device is about to vanish.
+  if (updateManager.rebootForFetch() &&
+      updateManager.deferralReason((uint32_t)time(nullptr))[0] == '\0') {
+    DEBUG_PRINTLN("[UPD] rebooting into the clean TLS window");
+    mqtt.publishUpdateStatus();
+    delay(400);
+    ESP.restart();
+  }
 
   // Maintenance gate: while an image is being fetched, staged or awaiting
   // confirmation, the actuators are held off. Writing flash next to a 230 V load

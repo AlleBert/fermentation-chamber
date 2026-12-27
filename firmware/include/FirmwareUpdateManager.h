@@ -69,6 +69,19 @@ public:
   // is known, time(nullptr).
   void update(unsigned long nowMs, uint32_t nowEpoch);
 
+  // Once a TLS session has existed this boot, the heap can no longer hold
+  // another handshake: the OTA host's RSA-2048 chain needs ~47 KB contiguous and
+  // a device with a broker session in its history has 38.9 KB (measured on
+  // silicon - env:tlsprobe). Tearing the session down does not give the block
+  // back, so the only reliable fetch window is before the broker connects. Call
+  // this from the TLS owner when a handshake succeeds.
+  void notifyTlsSessionStarted();
+  void markTlsSessionUsed();
+
+  // A pending request that cannot be served in this boot: main() reboots (when
+  // the chamber is quiescent), and setup() runs the fetch in the clean window.
+  bool rebootForFetch() const { return _rebootForFetch; }
+
   // Read-only availability: the newest manifest the device could install, from
   // its own periodic poll. The dashboard shows this and never infers it.
   const char *availableRelease() const { return _availableRelease; }
@@ -121,6 +134,11 @@ private:
   bool _availabilityKnown = false;
   uint8_t _chunk[1024];
   bool _haveManifest = false;
+  bool _tlsSessionSeen = false;
+  // A request that already failed a fetch this boot must not ask for another
+  // reboot: see update().
+  bool _attemptedThisBoot = false;
+  bool _rebootForFetch = false;
 };
 
 // Defined in main.cpp so the MQTT and HTTP surfaces reach the same machine

@@ -100,6 +100,7 @@ struct Probe {
   const char *label;
   const char *host;
   const char *path;
+  uint16_t port;
   const char *ca;  // nullptr => use the shipped root_ca
   bool insecure;
 };
@@ -122,13 +123,19 @@ void splitManifestUrl() {
 }
 
 const Probe kProbes[] = {
-    // The regression that matters most first: the bundle is shared with the
-    // broker handshake, and a root that is too big to verify here would take
-    // telemetry and remote re-arm down with it.
-    {"broker with the shipped bundle", netconf.broker(), "/", nullptr, false},
-    {"OTA host with the shipped bundle", otaHost, otaPath, nullptr, false},
-    {"OTA host, RSA-4096 root anchor (must FAIL)", otaHost, otaPath,
-     CA_RSA_4096_ROOT, false},
+    // Production order, because that is what the device does: a broker TLS
+    // session exists, and has been re-established, long before an update is
+    // ever requested. Measured 2026-12-08: the OTA host verified 3 of 3 when it
+    // was the first TLS session of a boot, and failed -9984 in the field ~7
+    // minutes after boot with the broker in between. If order (or what the
+    // broker leaves behind) is what matters, it shows up here.
+    {"1. broker (DigiCert) with the shipped bundle", netconf.broker(), "/", 8883,
+     nullptr, false},
+    {"2. OTA host with the shipped bundle, after the broker", otaHost, otaPath,
+     443, nullptr, false},
+    {"3. OTA host again", otaHost, otaPath, 443, nullptr, false},
+    {"4. OTA host, RSA-4096 root anchor (documented failure)", otaHost, otaPath,
+     443, CA_RSA_4096_ROOT, false},
 };
 
 const char *flagName(uint32_t f) {
@@ -167,7 +174,7 @@ void runOne(const Probe &p) {
                 MBEDTLS_VERSION_STRING);
 
   const unsigned long t0 = millis();
-  if (!client.connect(p.host, 443)) {
+  if (!client.connect(p.host, p.port)) {
     client.lastError(errbuf, sizeof(errbuf));
     Serial.printf("[PROBE]   HANDSHAKE FAIL after %lu ms: %s\n",
                   (unsigned long)(millis() - t0), errbuf);
@@ -179,6 +186,10 @@ void runOne(const Probe &p) {
                 flagName(flags));
   client.printNegotiated();
 
+  if (p.port != 443) {  // the broker speaks MQTT, not HTTP
+    client.stop();
+    return;
+  }
   HTTPClient http;
   http.begin(client, String("https://") + p.host + p.path);
   http.setTimeout(15000);

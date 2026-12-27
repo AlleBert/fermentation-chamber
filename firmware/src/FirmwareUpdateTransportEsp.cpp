@@ -217,8 +217,12 @@ private:
     // contiguous, and on this board (display sprites + AsyncTCP) a connect
     // that returns false is more often "no memory" than "no route". Without
     // this number the two are indistinguishable.
-    DEBUG_PRINTF("[UPD] open heap=%u url=%.60s\n", ESP.getFreeHeap(),
-                 url.c_str());
+    // maxblock, not just heap: an X509 failure on a board with 90 KB of free
+    // heap is a chain problem, but the same code returning the same error at
+    // 30 KB of largest free block is an allocator problem. Those need opposite
+    // fixes, and this is the only place the distinction is ever visible.
+    DEBUG_PRINTF("[UPD] open heap=%u maxblock=%u url=%.60s\n",
+                 ESP.getFreeHeap(), ESP.getMaxAllocHeap(), url.c_str());
     _client = new WiFiClientSecure();
     _client->setCACert(root_ca);
     _url = url;

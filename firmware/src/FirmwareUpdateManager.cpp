@@ -13,6 +13,7 @@ const uint16_t kMaxEmptyReads = 120; // ~2 minutes of silence
 } // namespace
 
 bool FirmwareUpdateManager::checkAvailability(uint32_t nowEpoch) {
+  markTlsSessionUsed();
   char body[1600];
   size_t len = 0;
   ReleaseManifest candidate;
@@ -77,14 +78,29 @@ const char *FirmwareUpdateManager::deferralReason(uint32_t nowEpoch) const {
   return "";
 }
 
+void FirmwareUpdateManager::notifyTlsSessionStarted() { _tlsSessionSeen = true; }
+
+// Called by every path that opens a TLS session of our own. The window is
+// consumed by the first handshake of the boot whichever host it was for: after
+// the availability poll the install fetch is no longer affordable, which is why
+// a pending request deliberately skips the poll (PENDING is not quiescent).
+void FirmwareUpdateManager::markTlsSessionUsed() { _tlsSessionSeen = true; }
+
 void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
   if (!_journal || !_transport)
     return;
 
+  // Outside the clean window no HTTPS is attempted at all: neither the
+  // availability poll nor the install fetch. The failure mode is not "slow", it
+  // is a BIGNUM allocation error that surfaces as a certificate problem, and a
+  // request that dies that way looks like a broken release to whoever is
+  // reading the dashboard.
+  const bool windowClosed = _tlsSessionSeen;
+
   // Availability poll. Read-only: it fetches the manifest the device would
   // install and validates it, without touching a slot. Without this the
   // dashboard would have to guess whether an update exists.
-  if ((s_isQuiescent(_journal->state())) &&
+  if (!windowClosed && s_isQuiescent(_journal->state()) &&
       (uint32_t)(nowMs - _lastAvailabilityMs) >= UPDATE_POLL_INTERVAL_MS) {
     _lastAvailabilityMs = nowMs;
     checkAvailability(nowEpoch);
@@ -108,10 +124,29 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
     return; // keep the lease; retry on the next poll
   }
 
+  if (windowClosed) {
+    // Keep the lease, ask for a reboot, and let the boot-time fetch do the
+    // work. Cancelled would be a lie: the operator asked for this release.
+    // A request already attempted this boot does NOT ask again: a host that
+    // returns 404 or a manifest that fails to verify would otherwise reboot the
+    // chamber forever, and a reboot cannot fix a wrong release.
+    if (_attemptedThisBoot) {
+      _rebootForFetch = false;
+      _journal->transition(UpdateState::DEFERRED, _journal->releaseId(),
+                           "awaiting a clean TLS window (already attempted)");
+      return;
+    }
+    _rebootForFetch = true;
+    _journal->transition(UpdateState::DEFERRED, _journal->releaseId(),
+                         "awaiting a clean TLS window (reboot)");
+    return;
+  }
+
   if (s == UpdateState::DEFERRED)
     _journal->transition(UpdateState::PENDING, _journal->releaseId(),
                          "conditions clear");
 
+  _attemptedThisBoot = true;
   stepPending(nowEpoch);
 }
 
@@ -122,6 +157,7 @@ void FirmwareUpdateManager::stepPending(uint32_t nowEpoch) {
 
   _journal->transition(UpdateState::DOWNLOADING, _journal->releaseId(),
                        "fetching manifest");
+  markTlsSessionUsed();
   if (!_transport->fetchManifest(body, sizeof(body), len)) {
     _journal->transition(UpdateState::FAILED, _journal->releaseId(),
                          "manifest fetch failed");

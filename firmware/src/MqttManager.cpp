@@ -291,6 +291,10 @@ boolean MqttManager::reconnect() {
     // telemetry stream, so the state is retained on its own topic.
     publishUpdateStatus();
 
+    // The broker now owns a TLS session, and with it the contiguous heap this
+    // board needs for its next handshake. From here on the update machine must
+    // not attempt HTTPS; see FirmwareUpdateManager::notifyTlsSessionStarted.
+    updateManager.notifyTlsSessionStarted();
     publishLog("success", "MQTT", "Connesso al Broker");
     // Availability reflects the broker connection, not the sensor: the device
     // is reachable before the first valid measurement, and waiting for one
