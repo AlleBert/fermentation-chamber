@@ -97,6 +97,9 @@ public:
   void notifyTlsSessionStarted();
   void markTlsSessionUsed();
 
+  // A verified image is sitting in the inactive slot with otadata pointing at it:
+  // main() must reboot, but only once the chamber is quiescent.
+  bool rebootToApply() const { return _rebootToApply; }
   // A pending request that cannot be served in this boot: main() reboots (when
   // the chamber is quiescent), and setup() runs the fetch in the clean window.
   bool rebootForFetch() const { return _rebootForFetch; }
@@ -137,6 +140,10 @@ private:
            s == UpdateState::ROLLED_BACK;
   }
   void stepPending(uint32_t nowEpoch);
+  // Whether a staged image may be booted into right now: unlike a request, this
+  // is not gated on the lease (the bytes are already verified and the slot is
+  // already selected), only on the chamber not being busy.
+  bool applyBlocked() const;
   void stepDownloading();
   void stepVerifying();
 
@@ -160,9 +167,11 @@ private:
   uint8_t _chunk[1024];
   bool _haveManifest = false;
   bool _tlsSessionSeen = false;
-  // A request that already failed a fetch this boot must not ask for another
-  // reboot: see update().
-  bool _attemptedThisBoot = false;
+  // The request that already consumed this boot's one TLS session. Used to refuse
+  // rebooting again for the SAME request while still honouring a new one - see
+  // update() and docs/DEPLOYMENT.md.
+  char _lastAttemptedId[32] = {0};
+  bool _rebootToApply = false;
   bool _rebootForFetch = false;
 };
 

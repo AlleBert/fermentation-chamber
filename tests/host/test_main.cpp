@@ -2637,6 +2637,90 @@ TEST(update_rejected_manifest_releases_the_slot_and_never_writes) {
 }
 
 
+// The per-boot brake I wrote earlier today was wrong in a way only a real radio
+// could show: after one failed attempt the device refused to reboot again for the
+// REST of that boot, so a download killed by a transient beacon loss left the
+// lease live, every new request was refused with "lease vivo di un'altra
+// richiesta", and the update could not be retried for 30 minutes. The brake has
+// to be per REQUEST (a request that already failed is not worth another reboot),
+// not per boot (a new operator intent is).
+// STAGED was a dead end: update() returned early for any state that was not
+// PENDING or DEFERRED, so a fully verified image sat in the inactive slot with
+// otadata pointing at it and nothing ever rebooted into it. The update "succeeded"
+// on the dashboard forever while the device kept running the old firmware. These
+// two tests are the reboot-into-the-staged-slot step and the safety condition on
+// it: an empty chamber can reboot instantly, a running program cannot be
+// interrupted to apply a firmware update.
+TEST(update_reboots_into_a_staged_slot) {
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.mgr.state() == UpdateState::STAGED);
+  h.mgr.update(2000, h.now);
+  CHECK(h.mgr.state() == UpdateState::REBOOTING);
+  CHECK(h.mgr.rebootToApply());
+}
+
+TEST(update_waits_for_a_quiescent_chamber_at_every_step) {
+  // Two gates, one test. Before staging, a running program defers the whole
+  // install (no 1.3 MB download for a chamber that cannot be interrupted). After
+  // staging, the same program must hold the REBOOT - the bytes are already there,
+  // but the heater is in the middle of an 8 hour fermentation and otadata is not
+  // going to fire a restart under it.
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  CHECK(h.control.startProgram("Pane", 26.0f, 75.0f, 480));
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.mgr.state() == UpdateState::DEFERRED);
+  CHECK(h.transport.fetches == 0);
+
+  h.control.stopProgram();
+  h.mgr.update(2000, h.now);
+  CHECK(h.mgr.state() == UpdateState::STAGED);
+
+  // A program started after staging must still be respected.
+  CHECK(h.control.startProgram("Yogurt", 30.0f, 70.0f, 300));
+  h.mgr.update(3000, h.now);
+  CHECK(h.mgr.state() == UpdateState::STAGED);
+  CHECK(!h.mgr.rebootToApply());
+
+  h.control.stopProgram();
+  h.mgr.update(4000, h.now);
+  CHECK(h.mgr.state() == UpdateState::REBOOTING);
+  CHECK(h.mgr.rebootToApply());
+}
+
+
+TEST(update_retries_a_new_request_after_a_failed_attempt) {
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  h.transport.failManifest = true;
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, h.now);  // clean window: the attempt runs and fails
+  CHECK(h.transport.fetches == 1);
+  CHECK(h.mgr.state() == UpdateState::FAILED);
+  CHECK(!h.journal.leaseLive(h.now));
+
+  // The broker session now exists, so a retry has to come from a reboot.
+  h.mgr.notifyTlsSessionStarted();
+
+  // Replaying the SAME request that just failed gains nothing: the heap is no
+  // cleaner and the release is no different. Refuse to churn.
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(2000, h.now);
+  CHECK(!h.mgr.rebootForFetch());
+  h.journal.reset();
+
+  // A new request is a new decision by an operator who may well have fixed
+  // something (moved the device, changed the channel): it gets a reboot.
+  CHECK(h.mgr.request("req-2", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(3000, h.now);
+  CHECK(h.mgr.rebootForFetch());
+  CHECK(h.journal.leaseLive(h.now));
+}
+
 TEST(update_waits_for_a_clean_tls_window) {
   Harness h(1764300000u);
   h.transport.manifest = manifestJson(goodManifest());

@@ -153,6 +153,16 @@ void setup() {
                       verifyReleaseSignature, nullptr);
   updateJournal.load();
 
+  // Coming up in REBOOTING means this is the first boot of a freshly staged
+  // image: mark it unconfirmed BEFORE the self-test, so a crash in the test (or a
+  // watchdog reset on a bad image) is charged against the boot budget on the next
+  // boot rather than looking like a clean one.
+  if (updateJournal.state() == UpdateState::REBOOTING) {
+    updateJournal.transition(UpdateState::CONFIRMING, updateJournal.releaseId(),
+                             "first boot of the staged image");
+    DEBUG_PRINTF("[UPDATE] booting unconfirmed release %s\n",
+                 updateJournal.releaseId());
+  }
   // Coming back up inside CONFIRMING means the previous boot staged an image.
   // Self-test first; on failure, roll the boot partition back and reboot.
   if (updateJournal.state() == UpdateState::CONFIRMING) {
@@ -310,6 +320,16 @@ void loop() {
   // once the chamber is quiescent (deferralReason is empty for the same reasons
   // an in-place install would refuse), and after the status has been published
   // so the dashboard shows why the device is about to vanish.
+  // A verified image is staged and the chamber is quiescent: boot into it. The
+  // status is published first because this topic is retained, and an operator
+  // watching the update would otherwise see the last state freeze mid-air.
+  if (updateManager.rebootToApply()) {
+    DEBUG_PRINTLN("[UPDATE] staged image verified - rebooting to apply");
+    mqtt.publishUpdateStatus();
+    delay(400);
+    ESP.restart();
+  }
+
   if (updateManager.rebootForFetch() &&
       updateManager.deferralReason((uint32_t)time(nullptr))[0] == '\0') {
     // The link has to hold for the whole image, and the fetch cannot be resumed:

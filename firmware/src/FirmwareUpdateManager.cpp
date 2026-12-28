@@ -132,6 +132,23 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
   }
 
   const UpdateState s = _journal->state();
+
+  // Applying a staged image. Without this branch the machine stopped at STAGED:
+  // the download ran, the signature and digest verified, otadata was switched,
+  // and the device kept booting the old firmware while the dashboard said "slot
+  // written, reboot pending" forever. The reboot waits for a quiescent chamber -
+  // an 8 hour program is not interrupted to apply a firmware update - but it is
+  // NOT gated on the lease: the bytes are already verified and the slot already
+  // selected, so expiring a timer must not strand them.
+  if (s == UpdateState::STAGED) {
+    if (applyBlocked())
+      return;
+    _journal->transition(UpdateState::REBOOTING, _journal->releaseId(),
+                         "rebooting into the staged slot");
+    _rebootToApply = true;
+    return;
+  }
+
   if (s != UpdateState::PENDING && s != UpdateState::DEFERRED)
     return;
 
@@ -152,13 +169,17 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
   if (windowClosed) {
     // Keep the lease, ask for a reboot, and let the boot-time fetch do the
     // work. Cancelled would be a lie: the operator asked for this release.
-    // A request already attempted this boot does NOT ask again: a host that
-    // returns 404 or a manifest that fails to verify would otherwise reboot the
-    // chamber forever, and a reboot cannot fix a wrong release.
-    if (_attemptedThisBoot) {
+    // Per REQUEST, not per boot. Rebooting for a request that already failed in
+    // this boot would loop the chamber on a bad release, which a reboot cannot
+    // fix. But refusing every later request for the rest of the boot was the bug:
+    // a download killed by a transient beacon loss left the new request parked as
+    // DEFERRED with a live lease, and the operator could not retry for the whole
+    // TTL. A different requestId is a new decision and gets a new reboot.
+    if (_lastAttemptedId[0] != '\0' &&
+        strcmp(_journal->requestId(), _lastAttemptedId) == 0) {
       _rebootForFetch = false;
       _journal->transition(UpdateState::DEFERRED, _journal->releaseId(),
-                           "awaiting a clean TLS window (already attempted)");
+                           "already attempted this boot (new request to retry)");
       return;
     }
     _rebootForFetch = true;
@@ -171,7 +192,9 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
     _journal->transition(UpdateState::PENDING, _journal->releaseId(),
                          "conditions clear");
 
-  _attemptedThisBoot = true;
+  if (const char *rid = _journal->requestId())
+    strncpy(_lastAttemptedId, rid, sizeof(_lastAttemptedId) - 1);
+  _lastAttemptedId[sizeof(_lastAttemptedId) - 1] = '\0';
   stepPending(nowEpoch);
 }
 
@@ -321,6 +344,18 @@ void FirmwareUpdateManager::stepDownloading() {
 
   _journal->transition(UpdateState::STAGED, _manifest.releaseId,
                        "slot written, reboot pending");
+}
+
+bool FirmwareUpdateManager::applyBlocked() const {
+  if (!_journal)
+    return true;
+  if (_safety && _safety->isEmergencyShutdown())
+    return true;
+  if (_control && _control->isProgramActive())
+    return true;
+  if (_control && _control->isAutotuneOverride())
+    return true;
+  return false;
 }
 
 bool FirmwareUpdateManager::selfTest() {
