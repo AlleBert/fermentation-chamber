@@ -540,6 +540,22 @@ Three consequences, each of them measured after being guessed wrong:
    not be retried at all. A new `update/request` is a new human decision and gets a
    new reboot.
 
+6. **A journal restored mid-transfer is reconciled, not obeyed.** `DOWNLOADING`
+   and `VERIFYING` describe a live transfer; after a reset there is no socket, no
+   TLS session and no partial write anyone will finish. Left alone that state owns
+   the lease, and every later request is refused for the whole TTL - reached by
+   accident when a USB flash landed 2 s into a download: thirteen refusals in one
+   second, `state=3`, update machine dead for 30 minutes. `update()` now fails such
+   a journal (`reset during download`), releases the lease, and accepts a new
+   request immediately. A power cut during an update is an ordinary event for a
+   device on a household socket, so this is not a corner case.
+
+Two clock rules, both from the same night: `setup()` waits up to 25 s for SNTP
+before using its window (6 s was not enough - `epoch=10` was observed twice, the
+window was skipped and the request just parked), and `loop()` will not reboot for a
+fetch while the clock is still invalid, because a reboot whose boot cannot see the
+clock skips the window and asks for the same reboot again.
+
 `UpdateJournal::kMinValidEpoch` (2023-11-14) is the single floor for "this device
 has a clock". An ESP32 before SNTP reads seconds since boot (`epoch=13` was
 observed), so a lease taken then expires the moment the real time arrives: the

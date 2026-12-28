@@ -2693,6 +2693,43 @@ TEST(update_waits_for_a_quiescent_chamber_at_every_step) {
 }
 
 
+// Observed on the board by accident: a USB flash landed 2 s into a download, and
+// the rebooted device came up with the journal restored as DOWNLOADING with a live
+// lease. Nothing services that state (update() only acts on PENDING/DEFERRED), so
+// every later request was refused - "state=3", thirteen times in one second, for
+// the whole 30-minute TTL. A power cut during an update is not an exotic case for
+// a device plugged into a household socket, and a wedged update machine is worse
+// than a failed one.
+TEST(update_recovers_a_journal_left_mid_download) {
+  Harness h(1764300000u);
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  // Stand in for a reset mid-pump: the state was persisted, the transfer died.
+  CHECK(h.journal.transition(UpdateState::DOWNLOADING, otaNewVersion().c_str(),
+                             "streaming image"));
+  CHECK(h.journal.leaseLive(h.now));
+
+  h.mgr.update(1000, h.now);
+  CHECK(h.mgr.state() == UpdateState::FAILED);
+  CHECK(!h.journal.leaseLive(h.now));
+  CHECK(h.transport.began == false);
+
+  // The machine is usable again immediately, not after the TTL expires.
+  CHECK(h.mgr.request("req-2", otaNewVersion().c_str(), h.now, 600));
+  h.transport.manifest = manifestJson(goodManifest());
+  h.mgr.update(2000, h.now);
+  CHECK(h.transport.fetches == 1);
+}
+
+TEST(update_recovers_a_journal_left_mid_verify) {
+  Harness h(1764300000u);
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  CHECK(h.journal.transition(UpdateState::VERIFYING, otaNewVersion().c_str(),
+                             "hash check"));
+  h.mgr.update(1000, h.now);
+  CHECK(h.mgr.state() == UpdateState::FAILED);
+  CHECK(!h.journal.leaseLive(h.now));
+}
+
 TEST(update_retries_a_new_request_after_a_failed_attempt) {
   Harness h(1764300000u);
   h.transport.manifest = manifestJson(goodManifest());

@@ -140,6 +140,19 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
   // an 8 hour program is not interrupted to apply a firmware update - but it is
   // NOT gated on the lease: the bytes are already verified and the slot already
   // selected, so expiring a timer must not strand them.
+  // Reconcile the journal with reality. DOWNLOADING and VERIFYING describe a
+  // transfer in flight, and after a reset there is no transfer: no socket, no
+  // TLS session, no partial write that anyone will ever finish. Left alone, that
+  // state owns the lease and every new request is refused for the whole TTL
+  // (observed on the board when a flash landed mid-download: thirteen refusals in
+  // a second, "state=3", and the update machine unreachable for 30 minutes).
+  // Failing it here costs a retry and keeps the chamber's update path alive.
+  if ((s == UpdateState::DOWNLOADING || s == UpdateState::VERIFYING) && !_pumping) {
+    _journal->transition(UpdateState::FAILED, _journal->releaseId(),
+                         "reset during download");
+    return;
+  }
+
   if (s == UpdateState::STAGED) {
     if (applyBlocked())
       return;
@@ -195,7 +208,9 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
   if (const char *rid = _journal->requestId())
     strncpy(_lastAttemptedId, rid, sizeof(_lastAttemptedId) - 1);
   _lastAttemptedId[sizeof(_lastAttemptedId) - 1] = '\0';
+  _pumping = true;
   stepPending(nowEpoch);
+  _pumping = false;
 }
 
 void FirmwareUpdateManager::stepPending(uint32_t nowEpoch) {

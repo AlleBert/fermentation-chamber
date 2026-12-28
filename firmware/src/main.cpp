@@ -199,11 +199,16 @@ void setup() {
   // which is the difference between "retry me" and "give up").
   if (updateManager.state() == UpdateState::PENDING ||
       updateManager.state() == UpdateState::DEFERRED) {
+    // Long enough to actually matter: SNTP on this network has been observed
+    // landing 10-20 s after association, and setup() ran with epoch=10 twice,
+    // which skipped the whole window and left the request parked. 25 s is cheap
+    // here - the chamber is disarmed after a reboot regardless, and this wait only
+    // happens when an update is pending.
     const unsigned long t0 = millis();
     while (!UpdateJournal::clockIsValid((uint32_t)time(nullptr)) &&
-           millis() - t0 < 6000) {
+           millis() - t0 < 25000) {
       network.update();  // SNTP completes on the WiFi task; service it
-      delay(50);
+      delay(100);
     }
     if (!UpdateJournal::clockIsValid((uint32_t)time(nullptr)))
       DEBUG_PRINTLN("[UPD] no clock in the boot window - keeping the request");
@@ -330,8 +335,14 @@ void loop() {
     ESP.restart();
   }
 
-  if (updateManager.rebootForFetch() &&
-      updateManager.deferralReason((uint32_t)time(nullptr))[0] == '\0') {
+  // Without the clock check this is a reboot loop: the boot window needs a valid
+  // epoch to fetch, and if SNTP had not landed when setup() ran, the window was
+  // skipped, loop() then sees a closed TLS window and asks for the very reboot
+  // whose boot just failed for the same reason. Observed on the device: three
+  // reboots, request r1-3 parked, no ack ever delivered.
+  const uint32_t nowEpoch = (uint32_t)time(nullptr);
+  if (updateManager.rebootForFetch() && UpdateJournal::clockIsValid(nowEpoch) &&
+      updateManager.deferralReason(nowEpoch)[0] == '\0') {
     // The link has to hold for the whole image, and the fetch cannot be resumed:
     // one TLS session per boot is all this board has. Starting it on a signal
     // that has already been measured dropping mid-download would consume the

@@ -172,6 +172,10 @@ private:
   // update() and docs/DEPLOYMENT.md.
   char _lastAttemptedId[32] = {0};
   bool _rebootToApply = false;
+  // True only while this call stack is inside the fetch/pump. A restored journal
+  // saying DOWNLOADING with _pumping false can only mean the transfer died with
+  // the previous boot - see update()'s reconciliation.
+  bool _pumping = false;
   bool _rebootForFetch = false;
 };
 
