@@ -517,9 +517,28 @@ Three consequences, each of them measured after being guessed wrong:
    `deferralReason()` gate that refuses an install during a program, an autotune or
    a safety latch), and `setup()` fetches and stages **before** `mqtt.begin()`.
    Two reboots per update; the chamber is disarmed afterwards either way, which is
-   the standing post-reboot rule, not a cost of this design. A request that already
-   failed a fetch in this boot stops asking for the reboot - a reboot cannot fix a
-   wrong release, and without that brake a 404 would reboot-loop the chamber.
+   the standing post-reboot rule, not a cost of this design.
+
+4. **`STAGED` must be left behind deliberately.** It existed only as a state until
+   2026-12-28: `update()` returned early for any state that was not PENDING or
+   DEFERRED, so a fully downloaded, signature-verified, digest-verified image sat
+   in the inactive slot with otadata pointing at it while the device kept booting
+   the old firmware and the dashboard read "slot written, reboot pending" forever.
+   Now the next `loop()` moves `STAGED -> REBOOTING` once the chamber is quiescent
+   (`applyBlocked()`: emergency, program, autotune) and reboots. That gate is
+   deliberately NOT keyed on the lease - the bytes are already verified and the
+   slot already selected, so an expiring timer must not strand them. The first boot
+   of the new image maps `REBOOTING -> CONFIRMING` *before* the self-test, so a
+   crash or watchdog reset inside the test is charged against the boot budget
+   instead of looking clean; then `SUCCEEDED` or `ROLLED_BACK`.
+5. **The reboot brake is per requestId, not per boot.** A request that already
+   failed a fetch does not earn a second reboot (a reboot cannot fix a wrong
+   release, and without that brake a 404 would reboot-loop the chamber). Keying it
+   to the boot was tonight's bug: after one attempt died on a transient radio drop,
+   every later request parked as DEFERRED behind a live 30-minute lease - nine
+   consecutive `lease vivo di un'altra richiesta` refusals - and the update could
+   not be retried at all. A new `update/request` is a new human decision and gets a
+   new reboot.
 
 `UpdateJournal::kMinValidEpoch` (2023-11-14) is the single floor for "this device
 has a clock". An ESP32 before SNTP reads seconds since boot (`epoch=13` was
