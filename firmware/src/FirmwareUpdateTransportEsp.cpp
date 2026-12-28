@@ -164,6 +164,13 @@ public:
                      (unsigned long)(millis() - _started));
         return -1;
       }
+      // An empty read has to MEAN a period without data. Returning instantly
+      // would let the manager's kMaxEmptyReads budget burn in milliseconds and
+      // report "download stalled" on a connection that was merely between TLS
+      // records - which is exactly what this did once, at 1295648 bytes with the
+      // link healthy. 100 ms per empty read gives 120 of them ~12 s of real
+      // silence, and the watchdog is fed on every call either way.
+      delay(100);
       return 0;
     }
     size_t ask = (size_t)pending < want ? (size_t)pending : want;

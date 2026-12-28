@@ -341,11 +341,78 @@ void runOne(const Probe &p) {
 }
 }  // namespace
 
+// Same bytes, same server, same TLS session, no flash write at all. This is the
+// discriminator between the two remaining explanations for every update download
+// dying with BEACON_TIMEOUT ~10 s in at -73 dBm: the radio cannot carry sustained
+// traffic from this spot, or esp_ota_write's cache-disabled windows starve the
+// WiFi driver. If this completes, the fix belongs to the write path; if it dies
+// the same way, no amount of firmware will help and the device needs to be closer
+// to the router.
+void runBulkDownloadProbe() {
+  extern const char *root_ca;
+  ProbeClient client;
+  client.setCACert(root_ca);
+  HTTPClient http;
+  const char *host = "fermentation-chamber-ota.vercel.app";
+  const char *path = "/firmware-chamber-001.bin";
+  Serial.printf("\n[BULK] %s%s heap=%u maxblock=%u\n", host, path,
+                (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  if (!client.connect(host, 443)) {
+    char err[128];
+    client.lastError(err, sizeof(err));
+    Serial.printf("[BULK] handshake FAIL: %s\n", err);
+    return;
+  }
+  Serial.println("[BULK] handshake OK");
+  http.begin(client, String("https://") + host + path);
+  http.setReuse(true);
+  http.setTimeout(20000);
+  const int code = http.GET();
+  const int total = http.getSize();
+  Serial.printf("[BULK] GET -> %d, len=%d\n", code, total);
+  if (code != HTTP_CODE_OK || total <= 0) {
+    http.end();
+    client.stop();
+    return;
+  }
+  static uint8_t sink[1024];
+  WiFiClient *st = http.getStreamPtr();
+  int got = 0;
+  const unsigned long t0 = millis();
+  unsigned long lastPrint = t0;
+  while (got < total && client.connected() && millis() - t0 < 180000) {
+    const int n = st->readBytes(sink, sizeof(sink));
+    if (n <= 0) {
+      if (!st->available() && !client.connected()) {
+        Serial.printf("[BULK] link died at %d/%d bytes (%lu ms)\n", got, total,
+                      (unsigned long)(millis() - t0));
+        break;
+      }
+      delay(50);
+      continue;
+    }
+    got += n;
+    if (millis() - lastPrint > 5000) {
+      lastPrint = millis();
+      Serial.printf("[BULK] %d/%d bytes, heap=%u maxblock=%u\n", got, total,
+                    (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+    }
+  }
+  const unsigned long ms = millis() - t0;
+  Serial.printf("[BULK] done: %d/%d in %lu ms (%lu kB/s), connected=%d\n", got,
+                total, (unsigned long)ms,
+                ms ? (unsigned long)(got / (ms / 1000 ? ms / 1000 : 1)) / 1024 : 0,
+                (int)client.connected());
+  http.end();
+  client.stop();
+}
+
 void runTlsProbe() {
   splitManifestUrl();
   Serial.println("\n==================== TLS PROBE ====================");
   Serial.println("[PROBE] never connects to the broker, never touches a relay");
   for (const Probe &p : kProbes) runOne(p);
+  runBulkDownloadProbe();
   Serial.println("================== PROBE DONE ===================");
   for (;;) delay(1000);
 }

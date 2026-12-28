@@ -1,4 +1,5 @@
 #include "NetworkLink.h"
+#include <esp_wifi.h>
 #include <ESPmDNS.h>
 
 NetworkLink::NetworkLink() : lastReconnectAttempt(0) {}
