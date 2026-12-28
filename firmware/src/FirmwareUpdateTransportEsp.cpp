@@ -100,9 +100,19 @@ public:
   bool beginAttempt() override {
     if (_otaOpen)
       return true;
-    _part = esp_ota_get_next_update_partition(nullptr);
-    if (_part == nullptr) {
-      DEBUG_PRINTLN("[UPD] no inactive app partition");
+    // Ask for the slot AFTER the one we are running, never "the next one" from
+    // the partition table head. With otadata empty (it was erased by hand here
+    // during bring-up) esp_ota_get_next_update_partition(NULL) returned ota_0 -
+    // the partition the device was booting from - and esp_ota_begin accepted it.
+    // An update that overwrites the running image is not an A/B update any more:
+    // a power cut halfway through leaves no bootable slot at all, on a device
+    // nobody can reach without a screwdriver. Refuse instead.
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    _part = esp_ota_get_next_update_partition(running);
+    if (_part == nullptr || (running != nullptr && _part == running)) {
+      DEBUG_PRINTF("[UPD] no safe inactive slot (running=%s)\n",
+                   running != nullptr ? running->label : "?");
+      _part = nullptr;
       return false;
     }
     const esp_err_t err = esp_ota_begin(_part, OTA_SIZE_UNKNOWN, &_ota);

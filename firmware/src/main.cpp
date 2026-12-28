@@ -169,10 +169,14 @@ void setup() {
 #ifdef ARDUINO_ARCH_ESP32
     if (!updateManager.resumeAfterReboot()) {
       DEBUG_PRINTLN("[UPDATE] self-test failed - rolling back to the previous image");
-      const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
+      // Roll back only into a partition that is not the one currently booting:
+      // with otadata empty, esp_ota_get_next_update_partition(nullptr) can answer
+      // with the running slot, and that "rollback" reboots into the same broken
+      // image while the boot-attempt budget quietly counts down to nothing.
       const esp_partition_t *running = esp_ota_get_running_partition();
-      if (next && esp_ota_set_boot_partition(next) == ESP_OK) {
-        (void)running;
+      const esp_partition_t *next = esp_ota_get_next_update_partition(running);
+      if (next != nullptr && next != running &&
+          esp_ota_set_boot_partition(next) == ESP_OK) {
         delay(200);
         ESP.restart();
       }
