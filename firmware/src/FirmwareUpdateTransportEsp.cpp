@@ -50,7 +50,7 @@ public:
     }
     const int available = _http.getSize();
     if (available < 0 || (size_t)available + 1 > cap) {
-      close();
+      release();
       return false; // unknown length or too large for the caller's buffer
     }
     WiFiClient *stream = _http.getStreamPtr();
@@ -65,7 +65,7 @@ public:
       got += (size_t)n;
     }
     if (got != (size_t)available) {
-      close();
+      release();
       return false;
     }
     buf[got] = '\0';
@@ -315,12 +315,13 @@ public:
   }
 
   void abortImage() override {
-    failSequence();
     _open = false;
     _written = 0;
-    if (_stream)
+    if (_stream) {
       _stream->stop();
-    close();
+      _stream = nullptr;
+    }
+    release();
   }
 
   uint32_t bytesWritten() const override { return _written; }
@@ -351,7 +352,7 @@ public:
     const int imgCode = getFollowingRedirects(_http);
     if (imgCode != HTTP_CODE_OK) {
       DEBUG_PRINTF("[UPD] image GET=%d\n", imgCode);
-      close();
+      release();
       return false;
     }
     _stream = _http.getStreamPtr();
@@ -444,19 +445,28 @@ private:
                  (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   }
 
+  // Tears the HTTPS side down only - deliberately NOT the flash sequence.
+  // endImage() closes the session while the esp_ota handle is still open and being
+  // finalised, and aborting it from here is what made a fully downloaded image
+  // report "slot write failed": failSequence() cancelled the handle and freed the
+  // SHA context that the rest of endImage() then went on to use. Paths that
+  // abandon the attempt call release() instead.
   void close() {
     mqtt.resumeTls();
-    // A reservation that never became a write (unreachable host, refused
-    // manifest) is handed back: it holds a page buffer and an open esp_ota
-    // sequence, and the next attempt should meet a clean allocator.
-    if (_otaOpen && !_open)
-      failSequence();
     _http.end();
     _stream = nullptr;
     delete _client;
     _client = nullptr;
     DEBUG_PRINTF("[UPD] update path closed: heap=%u maxblock=%u\n",
                  (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  }
+
+  // Full abandonment: flash sequence and TLS session both gone. Used by every
+  // failure path, so a half-written slot can never be left bootable or hold an
+  // open esp_ota handle across an unrelated retry.
+  void release() {
+    failSequence();
+    close();
   }
 
   String _url;
