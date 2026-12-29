@@ -869,7 +869,11 @@ bool APIHandler::handleStopProgram(String &responseMsg) {
 }
 
 String APIHandler::getConfigJson() {
-  StaticJsonDocument<512> doc;
+  // 512 was already close: ssid 32 + broker 128 + mqtt_user 64 + device_id 32 plus
+  // the key names and booleans. Overflow here would not error - serializeJson just
+  // stops early - and a truncated config view is exactly the kind of silent
+  // partial payload that made update/status useless when it mattered.
+  StaticJsonDocument<768> doc;
   doc["ssid"] = netconf.ssid();
   doc["wifi_password_set"] = netconf.wifiPassword()[0] != '\0';
   doc["broker"] = netconf.broker();
@@ -877,6 +881,10 @@ String APIHandler::getConfigJson() {
   doc["mqtt_user"] = netconf.mqttUser();
   doc["mqtt_password_set"] = netconf.mqttPassword()[0] != '\0';
   doc["device_id"] = netconf.deviceId();
+  // Presence only, never the value: this endpoint is readable and the token is the
+  // write-authorization secret as well as the recovery AP passphrase. Same rule as
+  // wifi_password_set / mqtt_password_set.
+  doc["api_token_set"] = netconf.apiTokenStored();
   doc["provisioned"] = netconf.storedProvisioned();
   doc["overriding_build"] = netconf.overriding();
   doc["firmware_version"] = FIRMWARE_VERSION;
@@ -936,6 +944,19 @@ bool APIHandler::handleSaveConfig(uint8_t *data, size_t len,
   if ((s = doc["mqttPassword"] | nullptr)) {
     strncpy(c.mqttPassword, s, sizeof(c.mqttPassword) - 1);
     c.mqttPassword[sizeof(c.mqttPassword) - 1] = '\0';
+  }
+  if ((s = doc["apiToken"] | nullptr)) {
+    // Write-only, and deliberately irremovable: an empty value here would drop the
+    // device back onto whatever token the installed binary was compiled with, which
+    // on a CI-built release is a throwaway nobody knows. Rotation means setting a
+    // new one, not clearing it.
+    if (!*s || !RuntimeConfig::validApiToken(s)) {
+      responseMsg = "API token non valido (32-64 caratteri, senza spazi o "
+                    "virgolette)";
+      return false;
+    }
+    strncpy(c.apiToken, s, sizeof(c.apiToken) - 1);
+    c.apiToken[sizeof(c.apiToken) - 1] = '\0';
   }
   if ((s = doc["deviceId"] | nullptr)) {
     if (*s && !RuntimeConfig::validDeviceId(s)) {

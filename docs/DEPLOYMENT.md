@@ -760,6 +760,39 @@ Three ways to provision, in order of convenience:
   `GET /api/config` — which never returns a password, only whether one is set.
 - USB reflash, which should no longer be necessary for a network change.
 
+**The admin token is provisioned too.** `API_TOKEN` authorizes every write to the
+local API *and* is the WPA2 passphrase of `CHAMBER-SETUP-<last4>`, so it lives in
+`net_cfg` like the other credentials: `netconf.apiToken()` prefers NVS and falls back
+to the compiled macro. This is not cosmetic. `tools/gen-secrets.js --ephemeral` gives
+CI a random token by design, so without the NVS layer the first GitHub-built release
+would rewrite the recovery passphrase of every installed device to a string nobody
+recorded - a device that keeps working perfectly until the day its network wobbles
+and there is no way back in except driving there with a cable.
+
+A device provisioned before that field existed has no stored token, so check it once
+per device:
+
+```bash
+TOKEN=*** -c "
+import re; print(re.search(r'API_TOKEN\\s+\"([^\"]*)\"', open('firmware/include/secrets.h').read()).group(1))")
+curl -s -H "X-Api-Token: $TOKEN" http://<device-ip>/api/config | grep -o '"api_token_set":[a-z]*'
+# false -> store it (write-only field, never returned by any read endpoint):
+curl -s -X POST -H "Content-Type: application/json" -H "X-Api-Token: $TOKEN" \
+     -d "{\"apiToken\":\"$TOKEN\"}" http://<device-ip>/api/config
+```
+
+`api_token_set: true` means the value is in NVS and survives every future update.
+The field is rotatable and deliberately **not clearable** through the API: clearing
+it would fall back to whatever the installed binary was compiled with, which is the
+failure this exists to remove. Verified on the chamber by flashing a build whose
+compiled token was a random throwaway: writes still authorized with the stored token
+(HTTP 200) and the throwaway one was rejected (HTTP 401).
+
+One client note: `POST /api/config` answers **501** to a body sent without
+`Content-Length` (e.g. Node's bare `http.request` with `write()`), because the body
+assembler refuses streams whose total length is unknown rather than guessing. Send a
+normal `curl -d`/`fetch` string body.
+
 **Remote re-arm.** After any reboot the chamber restores its targets and keeps the
 outputs off until a human confirms. Three ways to confirm, now:
 

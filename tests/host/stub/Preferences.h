@@ -16,6 +16,9 @@
 #include <map>
 #include <string>
 
+// Defined in firmware/include/RuntimeConfig.h; included by stubs.cpp.
+struct NetConfig;
+
 struct NvsStore {
   std::map<std::string, std::string> kv; // "namespace|key" -> raw bytes
   std::map<std::string, bool> created;   // namespace -> exists on "flash"
@@ -24,6 +27,11 @@ struct NvsStore {
     kv.clear();
     created.clear();
   }
+  // Writes net_cfg the way the firmware does, in either checksum format: with
+  // withTokenField=false it reproduces a block stored by the firmware that existed
+  // before apiToken was added, which is the migration case that must not break.
+  void seedNetConfig(const NetConfig &c, bool withTokenField);
+
   bool has(const std::string &ns, const std::string &key) {
     return kv.find(ns + "|" + key) != kv.end();
   }

@@ -71,10 +71,10 @@ bool WebServerManager::begin() {
   setupRoutes();
   server.begin();
 
-  if (strlen(API_TOKEN) == 0) {
-    DEBUG_PRINTLN("WARNING: API_TOKEN is empty - every write will be "
-                  "rejected (unauthorized). Only a WOKWI_SIM build can reach "
-                  "this state.");
+  if (strlen(netconf.apiToken()) == 0) {
+    DEBUG_PRINTLN("WARNING: no API token (neither net_cfg nor the build) - every "
+                  "write will be rejected (unauthorized). Only a WOKWI_SIM build "
+                  "can reach this state.");
   } else {
     DEBUG_PRINTLN("API token protection enabled (write API)");
   }
@@ -414,10 +414,12 @@ void WebServerManager::sendJsonResponse(AsyncWebServerRequest *request,
 }
 
 bool WebServerManager::isAuthorized(AsyncWebServerRequest *request) {
-  // Fail closed: an empty API_TOKEN can never authorize a write, in ANY
-  // build. (A real esp32dev build cannot even be compiled without a >=32-char
-  // token; this is defence in depth, e.g. for WOKWI_SIM.)
-  if (API_TOKEN[0] == '\0') {
+  // Fail closed: an empty token can never authorize a write, in ANY build.
+  // Compared against netconf.apiToken() - NVS first, compiled build as fallback -
+  // so a release built by CI (which cannot know the secret) neither rejects the
+  // operator's real token nor accepts its own throwaway one.
+  const char *expected = netconf.apiToken();
+  if (expected[0] == '\0') {
     return false;
   }
   if (!request->hasHeader("X-Api-Token")) {
@@ -425,7 +427,7 @@ bool WebServerManager::isAuthorized(AsyncWebServerRequest *request) {
   }
   const String supplied = request->header("X-Api-Token");
   // Constant-time compare; no early exit, no timing leak on partial match.
-  return tokenMatches(supplied.c_str());
+  return tokenMatches(supplied.c_str(), expected);
 }
 
 bool WebServerManager::requireWriteAuth(AsyncWebServerRequest *request) {

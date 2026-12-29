@@ -397,7 +397,7 @@
       }
     },
     "GET /api/config": {
-      "description": "Network provisioning view. Passwords are reported as booleans only, never as values.",
+      "description": "Network provisioning view. Passwords and the API token are reported as booleans only, never as values.",
       "response": {
         "ssid": "string",
         "wifi_password_set": "boolean",
@@ -406,6 +406,7 @@
         "mqtt_user": "string",
         "mqtt_password_set": "boolean",
         "device_id": "string",
+        "api_token_set": "boolean",
         "provisioned": "boolean",
         "overriding_build": "boolean",
         "firmware_version": "string"
@@ -418,13 +419,14 @@
         "mqtt_user": "cella",
         "mqtt_password_set": true,
         "device_id": "cella-cucina",
+        "api_token_set": true,
         "provisioned": true,
         "overriding_build": true,
         "firmware_version": "1.0.4"
       }
     },
     "POST /api/config": {
-      "description": "Persists network/broker/identity into NVS (validated: SSID 1-32 without quotes, WPA password 8-63, bare broker hostname, device id without topic metacharacters). Queued and applied by the loop task. A reboot is required for the broker change to take effect. Requires X-Api-Token.",
+      "description": "Persists network/broker/identity into NVS (validated: SSID 1-32 without quotes, WPA password 8-63, bare broker hostname, device id without topic metacharacters, apiToken 32-64 printable and write-only). Queued and applied by the loop task. The apiToken is the write-authorization secret and the recovery access point passphrase; it is stored in NVS so a release built without it (CI) cannot change it, and it can be rotated but never cleared through this endpoint. A reboot is required for the broker change to take effect. Requires X-Api-Token.",
       "request": {
         "ssid": "string",
         "wifiPassword": "string",
@@ -432,7 +434,8 @@
         "port": "number",
         "mqttUser": "string",
         "mqttPassword": "string",
-        "deviceId": "string"
+        "deviceId": "string",
+        "apiToken": "string"
       },
       "response": {
         "success": "boolean",

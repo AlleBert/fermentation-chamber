@@ -16,11 +16,14 @@
 #include <string.h>
 
 bool tokenMatches(const char *candidate) {
-  const char *expected = API_TOKEN;
+  return tokenMatches(candidate, API_TOKEN);
+}
+
+bool tokenMatches(const char *candidate, const char *expected) {
 
   // Fail closed: an unset/empty secret can never authorize, and a null or
   // empty candidate can never match.
-  if (expected[0] == '\0')
+  if (expected == nullptr || expected[0] == '\0')
     return false;
   if (candidate == nullptr)
     return false;

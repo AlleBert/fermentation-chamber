@@ -2,6 +2,7 @@
 #include "stub/Arduino.h"
 #include "stub/LittleFS.h"
 #include "stub/Preferences.h"
+#include "RuntimeConfig.h"
 
 #include <cstdarg>
 #include <cstring>
@@ -59,6 +60,31 @@ static bool unpack(const std::string &raw, void *p, size_t n) {
     return false;
   memcpy(p, raw.data(), n);
   return true;
+}
+
+// Faithful reproduction of what the firmware writes: same keys, same CRC over the
+// same padded fields. The old format is what every already-provisioned chamber has
+// in flash right now, so loading it must keep working after the apiToken field is
+// added - that is the migration this exists to test.
+void NvsStore::seedNetConfig(const NetConfig &c, bool withTokenField) {
+  const std::string ns = "net_cfg|";
+  created["net_cfg"] = true;
+  kv[ns + "ssid"] = std::string(c.ssid, sizeof(c.ssid));
+  kv[ns + "wpass"] = std::string(c.wifiPassword, sizeof(c.wifiPassword));
+  kv[ns + "broker"] = std::string(c.broker, sizeof(c.broker));
+  const uint32_t port = c.port;
+  kv[ns + "port"] = std::string(reinterpret_cast<const char *>(&port), sizeof(port));
+  kv[ns + "muser"] = std::string(c.mqttUser, sizeof(c.mqttUser));
+  kv[ns + "mpass"] = std::string(c.mqttPassword, sizeof(c.mqttPassword));
+  kv[ns + "devid"] = std::string(c.deviceId, sizeof(c.deviceId));
+  if (withTokenField) {
+    kv[ns + "atoken"] = std::string(c.apiToken, sizeof(c.apiToken));
+    const uint32_t crc = RuntimeConfig::checksumOf(c);
+    kv[ns + "crc"] = std::string(reinterpret_cast<const char *>(&crc), sizeof(crc));
+  } else {
+    const uint32_t crc = RuntimeConfig::legacyChecksumOf(c);
+    kv[ns + "crc"] = std::string(reinterpret_cast<const char *>(&crc), sizeof(crc));
+  }
 }
 
 bool Preferences::clear() {

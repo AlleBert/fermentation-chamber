@@ -140,10 +140,15 @@ void NetworkLink::update() {
 bool NetworkLink::startAccessPoint() {
   if (_apActive)
     return true;
-  if (API_TOKEN[0] == '\0') {
+  // The recovery AP's passphrase IS the admin token, so this is the moment where
+  // a binary-baked secret would bite: a CI-built release carrying a throwaway
+  // token would change the passphrase of a device nobody can reach any other way.
+  // netconf.apiToken() prefers the value stored in NVS, which survives an update.
+  const char *apPass = netconf.apiToken();
+  if (apPass[0] == '\0') {
     // No token means no passphrase, and an open AP in the same room as a 230 V
     // load is not acceptable: refuse instead.
-    DEBUG_PRINTLN("[NET] setup AP refused: API_TOKEN vuoto");
+    DEBUG_PRINTLN("[NET] setup AP refused: nessun API token (NVS ne' build)");
     return false;
   }
 
@@ -153,7 +158,7 @@ bool NetworkLink::startAccessPoint() {
   snprintf(ssid, sizeof(ssid), "CHAMBER-SETUP-%s", tail);
 
   WiFi.mode(WIFI_AP_STA);
-  if (!WiFi.softAP(ssid, API_TOKEN)) {
+  if (!WiFi.softAP(ssid, apPass)) {
     DEBUG_PRINTLN("[NET] softAP fallita");
     WiFi.mode(WIFI_STA);
     return false;
