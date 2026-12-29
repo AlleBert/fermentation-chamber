@@ -2284,19 +2284,47 @@ public:
     len = manifest.size();
     return true;
   }
+  bool openImage(const ReleaseManifest &m, uint32_t fromOffset) override {
+    opens++;
+    resumeFrom = fromOffset;
+    if (refuseRange && fromOffset != 0)
+      return false; // like a host that answers 200 to a resumed request
+    declared = m.size;
+    uint32_t budget = chunkBytes == 0 ? m.size : chunkBytes;
+    if (fromOffset + budget > m.size)
+      budget = m.size - fromOffset;
+    sessionEnd = fromOffset + budget;
+    return true;
+  }
   bool beginImage(uint32_t size) override {
     began = true;
     declared = size;
+    if (sessionEnd == 0 || sessionEnd > size)
+      sessionEnd = size;
+    produced = resumeFrom; // the stream starts where this boot asked to resume
+    // written is a flash position, not a byte counter: the device transport sets it
+    // to the resume offset too. Leaving it accumulated across boots would let the
+    // fake accept bytes past the declared length - which is exactly what it did, and
+    // what this line now prevents.
+    written = resumeFrom;
     return !failBegin;
   }
+  uint32_t committedOffset() const override {
+    // Sector aligned, like the device: bytes accepted but still inside a partial
+    // sector are NOT committed, because a reboot loses them.
+    return written & ~4095u;
+  }
+  void closeStream() override { streamsClosed++; }
   int readChunk(uint8_t *out, size_t cap) override {
     if (stallAt != 0 && produced == stallAt)
       return 0; // link went quiet at a known offset
     if (failAt != 0 && produced >= failAt)
       return -1;
-    if (!overflow && produced >= declared)
-      return -1; // clean end of stream
-    size_t n = cap < (declared - produced) ? cap : (size_t)(declared - produced);
+    if (noProgress)
+      return 0; // the link carries nothing at all this boot
+    if (!overflow && produced >= sessionEnd)
+      return -1; // this boot's chunk is spent, or the stream ended
+    size_t n = cap < (sessionEnd - produced) ? cap : (size_t)(sessionEnd - produced);
     if (overflow)
       n = cap; // force the total past `declared`
     memset(out, 0xA5, n);
@@ -2307,9 +2335,14 @@ public:
   bool writeChunk(const uint8_t *, size_t len) override {
     if (failWrite)
       return false;
+    if (written + len > sessionEnd) {
+      _over = true; // like the device transport: the peer served more than the Range
+      return false;
+    }
     written += len;
     return true;
   }
+  bool overLength() const override { return _over; }
   bool endImage() override {
     ended = true;
     return !failEnd;
@@ -2338,7 +2371,13 @@ public:
 
   std::string manifest;
   bool failManifest = false, failBegin = false, failWrite = false,
-       failEnd = false, overflow = false;
+       failEnd = false, overflow = false, refuseRange = false,
+       noProgress = false;
+  // chunkBytes mirrors UPDATE_CHUNK_BYTES so a test can watch the budget bind.
+  uint32_t chunkBytes = 327680;
+  uint32_t sessionEnd = 0, resumeFrom = 0;
+  int opens = 0, streamsClosed = 0;
+  bool _over = false;
   uint32_t stallAt = 0, failAt = 0, declared = 0, written = 0, produced = 0;
   int fetches = 0, orderAgainstFetches = -1;
   bool began = false, ended = false, aborted = false, reserved = false,
@@ -2372,6 +2411,26 @@ struct Harness {
     mgr.begin(&journal, &control, &safety, &transport, acceptAll, nullptr);
   }
 };
+// One update() call in a clean window is ONE boot: it fetches a chunk, commits it
+// and asks for a reboot to continue. Tests that need a finished image therefore
+// have to simulate the boots the device really performs, not hope one call does it.
+// Returns the number of boots used.
+int driveBoots(Harness &h, uint32_t now = 1764300000u, int maxBoots = 40) {
+  int boots = 0;
+  for (; boots < maxBoots; ++boots) {
+    // begin() is what setup() calls on every boot, and it clears the per-boot flags
+    // - without this the harness would model one long-lived boot that has already
+    // spent its TLS window, which no real device ever is.
+    h.mgr.begin(&h.journal, &h.control, &h.safety, &h.transport, acceptAll,
+                nullptr);
+    h.mgr.update(1000 + (unsigned long)boots * 1000, now);
+    const UpdateState s = h.journal.state();
+    if (s != UpdateState::PENDING && s != UpdateState::DEFERRED &&
+        s != UpdateState::DOWNLOADING)
+      return boots + 1;
+  }
+  return boots;
+}
 } // namespace
 
 TEST(update_is_deferred_while_a_program_runs) {
@@ -2421,34 +2480,54 @@ TEST(update_fails_closed_on_a_bad_signature_or_policy) {
   CHECK(!h.transport.began); // nothing was written before the policy check
 }
 
-TEST(update_stops_at_the_declared_length) {
+TEST(update_keeps_progress_and_gives_up_on_a_dead_offset) {
   Harness h(1764300000u);
   h.transport.manifest = manifestJson(goodManifest());
-  h.transport.failAt = 4096; // link dies part way through
+  h.transport.failAt = 4096; // the link dies at the same byte every boot
   CHECK(h.mgr.request("req-1", "1.1.0", h.now, 600));
+
+  // First boot: it got 4096 bytes, which IS progress, so the update stays alive and
+  // the offset is kept. Failing here would throw away work the radio did deliver.
   h.mgr.update(1000, h.now);
+  CHECK(h.journal.state() == UpdateState::DOWNLOADING);
+  CHECK(h.journal.imageOffset() == 4096u);
+  CHECK(h.mgr.rebootForFetch());
+
+  // Later boots resume at 4096, carry nothing, and count stalls. The bound exists so
+  // a permanently broken link cannot reboot the chamber forever.
+  const int used = driveBoots(h, h.now, 8);
+  CHECK(used > 0);
   CHECK(h.journal.state() == UpdateState::FAILED);
-  CHECK(h.transport.aborted);
-  CHECK(!h.transport.ended); // never marked bootable on a partial image
+  CHECK(std::string(h.journal.reason()) == "download made no progress");
+  CHECK(h.transport.resumeFrom == 4096u);  // it did resume, not restart
+  CHECK(!h.transport.ended);                // never marked bootable on a partial image
+  CHECK(!h.transport.bootable);
 }
 
 TEST(update_refuses_an_image_longer_than_the_manifest) {
   Harness h(1764300000u);
   ReleaseManifest m = goodManifest();
-  m.size = 2048; // tiny declared size
+  // 2560, not 2048: the bound is only exercised when the declared length is not a
+  // whole number of reads. At 2048 with 1024-byte reads the last read lands exactly
+  // on the limit and the guard is never reached, which is how this test first passed
+  // without testing anything.
+  m.size = 2560;
   h.transport.manifest = manifestJson(m);
   h.transport.overflow = true;
   CHECK(h.mgr.request("req-1", "1.1.0", h.now, 600));
-  h.mgr.update(1000, h.now);
+  driveBoots(h);
   CHECK(h.journal.state() == UpdateState::FAILED);
+  // The reason has to name the peer, not blame the flash.
+  CHECK(std::string(h.journal.reason()) == "image longer than the manifest declared");
   CHECK(h.transport.aborted);
+  CHECK(!h.transport.bootable);
 }
 
 TEST(update_stages_then_rolls_back_when_the_self_test_fails) {
   Harness h(1764300000u);
   h.transport.manifest = manifestJson(goodManifest());
   CHECK(h.mgr.request("req-1", "1.1.0", h.now, 600));
-  h.mgr.update(1000, h.now);
+  driveBoots(h);
   OBSERVE("staged? state=%d reason=%s wrote=%u", (int)h.journal.state(),
           h.journal.reason(), h.transport.written);
   CHECK(h.transport.ended);
@@ -2531,6 +2610,71 @@ TEST(update_request_without_a_clock_is_refused) {
 // it lets the transport touch the network; this pins that order, because a
 // refactor that moves the reservation below fetchManifest still passes every
 // other test and only fails on real hardware, hours away from a keyboard.
+// The whole resumable design rests on the journal surviving a reboot with its
+// position, its stall count and - the part that is easy to forget - the signed
+// manifest. A resumed boot cannot re-fetch the manifest without spending the one
+// TLS handshake it has, and it must not re-verify a manifest it never saw: so the
+// cached text has to be the signed original.
+TEST(journal_persists_resume_state_across_a_reboot) {
+  UpdateJournal j;
+  j.load();
+  j.reset(); // the stub NVS is one shared store, like a real flash sector
+  CHECK(j.acquireLease("req-1", "1.2.0", 1764300000u, 600));
+  CHECK(j.setImageOffset(4096 * 17));
+  CHECK(j.cacheManifest("{\"schema\":1,\"releaseId\":\"1.2.0\"}", 38));
+  CHECK(j.bumpResumeStall() == 1);
+
+  UpdateJournal after;
+  CHECK(after.load());
+  CHECK(after.imageOffset() == 4096u * 17u);
+  CHECK(after.resumeStalls() == 1);
+  CHECK(after.hasCachedManifest());
+  CHECK(std::string(after.cachedManifest()) == "{\"schema\":1,\"releaseId\":\"1.2.0\"}");
+}
+
+TEST(journal_resume_state_dies_with_the_lease) {
+  UpdateJournal j;
+  j.load();
+  j.reset();
+  CHECK(j.acquireLease("req-1", "1.2.0", 1764300000u, 600));
+  j.setImageOffset(8192);
+  j.cacheManifest("{\"x\":1}", 8);
+  CHECK(j.hasCachedManifest());
+
+  // Re-acking the SAME request keeps progress: that is what a resumed boot is.
+  CHECK(j.acquireLease("req-1", "1.2.0", 1764300000u, 600));
+  CHECK(j.imageOffset() == 8192u);
+
+  // A different release must not inherit another release's bytes or manifest, or a
+  // later image could be assembled out of the previous one. The lease has expired
+  // here (600 s after 1764300000), which is also the only way a new request is
+  // allowed in: a live lease belongs to someone else.
+  CHECK(j.acquireLease("req-2", "1.3.0", 1764300700u, 600));
+  CHECK(j.imageOffset() == 0u);
+  CHECK(!j.hasCachedManifest());
+  CHECK(j.resumeStalls() == 0);
+
+  j.setImageOffset(4096);
+  j.cacheManifest("{\"y\":2}", 8);
+  j.releaseLease();
+  CHECK(!j.hasCachedManifest());
+  CHECK(j.imageOffset() == 0u);
+}
+
+TEST(journal_rejects_oversized_and_empty_manifests) {
+  UpdateJournal j;
+  j.load();
+  j.reset();
+  CHECK(!j.cacheManifest(nullptr, 10));
+  CHECK(!j.cacheManifest("", 0));
+  std::string huge(UpdateJournal::kManifestLen + 10, 'a');
+  CHECK(!j.cacheManifest(huge.c_str(), huge.size()));
+  CHECK(!j.hasCachedManifest());
+  std::string fits(UpdateJournal::kManifestLen - 1, 'b');
+  CHECK(j.cacheManifest(fits.c_str(), fits.size()));
+  CHECK(strlen(j.cachedManifest()) == UpdateJournal::kManifestLen - 1);
+}
+
 TEST(update_reserves_the_writer_before_any_https) {
   Harness h(1764300000u);
   h.transport.manifest = manifestJson(goodManifest());
@@ -2538,7 +2682,7 @@ TEST(update_reserves_the_writer_before_any_https) {
   h.mgr.update(1000, h.now);
   CHECK(h.transport.reserved);
   CHECK(h.transport.orderAgainstFetches == 0); // before ANY byte of HTTPS
-  CHECK(h.transport.fetches == 1);
+  CHECK(h.transport.fetches == 1);             // one manifest, reused every boot
 }
 
 TEST(update_aborts_cleanly_when_the_writer_cannot_be_reserved) {
@@ -2570,7 +2714,7 @@ TEST(update_refuses_to_boot_a_slot_whose_digest_differs) {
   h.transport.digestHex =
       "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
   CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
-  h.mgr.update(1000, h.now);
+  driveBoots(h);
   CHECK(h.transport.began);   // bytes did reach the slot
   CHECK(h.transport.ended);   // and the sequence was closed
   CHECK(!h.transport.bootable); // but otadata was never pointed at it
@@ -2582,7 +2726,7 @@ TEST(update_boots_only_after_a_matching_digest) {
   Harness h(1764300000u);
   h.transport.manifest = manifestJson(goodManifest());
   CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
-  h.mgr.update(1000, h.now);
+  driveBoots(h);
   CHECK(h.transport.bootable);
   CHECK(h.mgr.state() == UpdateState::STAGED);
 }
@@ -2594,7 +2738,7 @@ TEST(update_never_bootable_when_the_digest_cannot_be_read) {
   h.transport.manifest = manifestJson(goodManifest());
   h.transport.failDigest = true;
   CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
-  h.mgr.update(1000, h.now);
+  driveBoots(h);
   CHECK(!h.transport.bootable);
   CHECK(h.mgr.state() == UpdateState::FAILED);
 }
@@ -2655,7 +2799,7 @@ TEST(update_reboots_into_a_staged_slot) {
   Harness h(1764300000u);
   h.transport.manifest = manifestJson(goodManifest());
   CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
-  h.mgr.update(1000, h.now);
+  driveBoots(h);
   CHECK(h.mgr.state() == UpdateState::STAGED);
   h.mgr.update(2000, h.now);
   CHECK(h.mgr.state() == UpdateState::REBOOTING);
@@ -2677,7 +2821,7 @@ TEST(update_waits_for_a_quiescent_chamber_at_every_step) {
   CHECK(h.transport.fetches == 0);
 
   h.control.stopProgram();
-  h.mgr.update(2000, h.now);
+  driveBoots(h);
   CHECK(h.mgr.state() == UpdateState::STAGED);
 
   // A program started after staging must still be respected.
@@ -2778,14 +2922,25 @@ TEST(update_waits_for_a_clean_tls_window) {
 }
 
 TEST(update_fetches_in_the_clean_window) {
-  // Same request, no broker session yet: this is setup() before mqtt.begin(),
-  // and it must actually move bytes.
+  // Same request, no broker session yet: this is setup() before mqtt.begin(). One
+  // boot fetches the manifest plus one chunk and then legitimately asks for another
+  // boot - the difference from the closed-window case is that bytes moved NOW
+  // instead of being parked.
   Harness h(1764300000u);
   h.transport.manifest = manifestJson(goodManifest());
   CHECK(h.mgr.request("req-2", otaNewVersion().c_str(), h.now, 600));
   h.mgr.update(1000, h.now);
   CHECK(h.transport.fetches == 1);
-  CHECK(!h.mgr.rebootForFetch());
+  CHECK(h.journal.state() == UpdateState::DOWNLOADING);
+  CHECK(h.journal.imageOffset() > 0u); // real progress in this boot
+  CHECK(h.mgr.rebootForFetch());       // and it asks to continue, not to give up
+
+  // Driven to completion it stages, and the manifest was fetched exactly once for
+  // all those boots - which is what makes the resume affordable at all.
+  const int boots = driveBoots(h);
+  CHECK(h.transport.fetches == 1);
+  CHECK(boots >= 2);
+  CHECK(h.mgr.state() == UpdateState::STAGED);
 }
 
 TEST(update_does_not_poll_for_availability_outside_the_window) {

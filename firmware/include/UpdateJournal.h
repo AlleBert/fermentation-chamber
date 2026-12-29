@@ -41,6 +41,9 @@ class UpdateJournal {
 public:
   static const size_t kIdLen = 32;
   static const size_t kReasonLen = 64;
+  // A signed manifest is a few hundred bytes; 1600 is the buffer the update
+  // machine already uses to read one, so a whole manifest always fits.
+  static const size_t kManifestLen = 1600;
 
   // The lowest epoch this device is allowed to treat as "I have a clock".
   // 1700000000 = 2023-11-14, the day before this project's first release: an
@@ -77,6 +80,41 @@ public:
   void releaseLease();
   bool leaseLive(uint32_t nowEpoch) const;
 
+  // ------------------------------------------------- resumable download state
+  // The image is 1.3 MB and this device can afford exactly one TLS handshake per
+  // boot, whose usable lifetime on the installed network is ~10 s. So the download
+  // is split across boots: each boot appends a chunk to the inactive slot and the
+  // next continues from where the last one durably committed.
+  //
+  // What has to survive the reboot is therefore three things: where the flash
+  // writes stopped (`imageOffset`, always sector aligned), the signed manifest
+  // itself (it cannot be re-fetched without spending the boot's one handshake, and
+  // it must stay verified rather than trusted-by-reference), and a stall counter so
+  // a link that carries nothing cannot reboot the chamber forever.
+
+  // Bytes durably committed to the inactive slot. Sector aligned by contract: the
+  // transport writes whole 4096-byte sectors, so resuming at this offset never
+  // leaves a half-written sector behind.
+  uint32_t imageOffset() const { return _imageOffset; }
+  bool setImageOffset(uint32_t offset);
+
+  uint8_t resumeStalls() const { return _resumeStalls; }
+  // Called when a boot committed nothing. Returns the new count.
+  uint8_t bumpResumeStall();
+  // Called when a boot made progress.
+  void resetResumeStalls();
+
+  bool hasCachedManifest() const { return _manifest[0] != '\0'; }
+  const char *cachedManifest() const { return _manifest; }
+  // Only a manifest that passed signature validation may be cached; the journal
+  // does not verify, it just refuses empty and oversized text.
+  bool cacheManifest(const char *text, size_t len);
+
+  // Drops offset, stall count and cached manifest. Called when a lease ends
+  // (success, failure, expiry) so no orphan progress can be mistaken for the
+  // continuation of a later request.
+  void clearResume();
+
   // Clears state back to IDLE without touching the boot-attempt counter of the
   // image being abandoned.
   void reset();
@@ -86,6 +124,12 @@ private:
   char _releaseId[kIdLen] = {0};
   char _requestId[kIdLen] = {0};
   char _reason[kReasonLen] = {0};
+  char _manifest[kManifestLen] = {0};
+  uint32_t _imageOffset = 0;
+  // Set when the cached manifest changed and needs one write; keeps save() from
+  // rewriting 1.6 KB on every state transition.
+  bool _manDirty = false;
+  uint8_t _resumeStalls = 0;
   uint8_t _bootAttempts = 0;
   uint32_t _leaseExpiresAt = 0;
 };

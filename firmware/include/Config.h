@@ -61,7 +61,7 @@
 // whole hardening branch, so a flashed device reported the same version before
 // and after an update: there was no way to tell from the status payload whether
 // a flash had actually taken.
-#define FIRMWARE_VERSION "1.1.5"
+#define FIRMWARE_VERSION "1.1.6"
 
 // ============================================
 // MQTT Configuration (HiveMQ Cloud)
@@ -269,6 +269,25 @@
 // and takes the chamber down for nothing; refusing and saying so is recoverable,
 // and the operator can bring the device closer to the router.
 #define UPDATE_MIN_RSSI -75
+#endif
+
+#ifndef UPDATE_CHUNK_BYTES
+// Bytes of image committed per boot before the update path deliberately closes its
+// TLS session and asks for another boot. Tuned against measurement, not optimism:
+// the chamber's link at -65 to -77 dBm sustains ~30 kB/s and dies of BEACON_TIMEOUT
+// ~10-13 s after traffic starts, so one 1 296 016-byte image needs ~45 s the network
+// does not give it. 320 kB fits inside that window with margin, and the tail is
+// re-fetched on the next boot from a 4096-byte sector boundary, so a chunk that
+// dies mid-flight loses at most one sector of work.
+#define UPDATE_CHUNK_BYTES 327680
+#endif
+
+#ifndef UPDATE_MAX_RESUME_STALLS
+// Consecutive boots that commit ZERO bytes before the update is abandoned. Progress
+// resets the counter, so a slow but advancing download never trips it; a dead host,
+// a 404 on the asset, or a link that carries nothing stops the chamber rebooting
+// forever for an update that cannot happen.
+#define UPDATE_MAX_RESUME_STALLS 4
 #endif
 
 #ifndef UPDATE_LEASE_SECONDS

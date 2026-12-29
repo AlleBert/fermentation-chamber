@@ -45,19 +45,36 @@ public:
     (void)manifestUrl;
     (void)imageUrl;
   }
-  // Open the image connection for the URL the manifest names. Called after the
-  // manifest has been accepted, so a rejected manifest never opens a second
-  // connection. Host fakes can treat this as a no-op.
-  virtual bool openImage(const ReleaseManifest &m) {
+  // Open the image stream for the URL the manifest names, starting at
+  // `fromOffset` (HTTP Range). Called only after the manifest has been accepted, so
+  // a rejected manifest never opens a connection. fromOffset is always a 4096-byte
+  // boundary, which is what makes resuming safe: the sector at that offset is
+  // rewritten whole, so a boot that died mid-sector never leaves a half-written one.
+  // Host fakes can treat this as a no-op.
+  virtual bool openImage(const ReleaseManifest &m, uint32_t fromOffset) {
     (void)m;
+    (void)fromOffset;
     return true;
   }
   // Begin writing the image of exactly `size` bytes to the inactive slot.
   virtual bool beginImage(uint32_t size) = 0;
+  // Bytes durably committed to the inactive slot, rounded down to a sector
+  // boundary. This - not bytesWritten() - is what gets persisted and resumed from:
+  // anything still sitting in the transport's partial-sector buffer dies with the
+  // reboot and is simply re-fetched.
+  virtual uint32_t committedOffset() const = 0;
+  // Close the network side, keep the slot position. Used when a chunk budget is
+  // spent and the rest should happen on the next boot.
+  virtual void closeStream() {}
   // >0 bytes stored into out, 0 when nothing arrived yet, -1 on error/EOF short
   // of the declared length.
   virtual int readChunk(uint8_t *out, size_t cap) = 0;
   virtual bool writeChunk(const uint8_t *buf, size_t len) = 0;
+  // Why the last writeChunk failed, when it did: a peer serving more than the
+  // requested Range is a different event from a flash that refuses to write, and the
+  // journal reason an operator reads has to name the right one. Checked only after a
+  // failed writeChunk.
+  virtual bool overLength() const { return false; }
   // Finish the slot: flush any partial block and close the OTA sequence. Does NOT
   // make the slot bootable - that is the manager's decision, after the digest
   // below has been checked against the signed manifest.
@@ -144,7 +161,12 @@ private:
   // is not gated on the lease (the bytes are already verified and the slot is
   // already selected), only on the chamber not being busy.
   bool applyBlocked() const;
-  void stepDownloading();
+  // One chunk of the image over this boot's single TLS session. May complete,
+  // advance partially (the next boot continues from the journal offset) or fail.
+  void runDownloadSession(uint32_t nowEpoch);
+  // True when NVS still holds a signed manifest for a live request, i.e. this boot
+  // resumes instead of starting over.
+  bool resumableSession() const;
   void stepVerifying();
 
   // Injected so the host suite can drive the machine without mbedtls. The

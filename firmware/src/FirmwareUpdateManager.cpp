@@ -52,6 +52,21 @@ void FirmwareUpdateManager::begin(UpdateJournal *journal, ControlLogic *control,
   _control = control;
   _safety = safety;
   _transport = transport;
+  // Per-boot state, cleared here rather than left to the accident of RAM coming up
+  // zeroed. begin() is called from setup(), so calling it again means "this is a new
+  // boot": the TLS window is open again, no request has been attempted in it yet,
+  // and no reboot has been requested. Tests drive multi-boot downloads through this.
+  _tlsSessionSeen = false;
+  _rebootForFetch = false;
+  _rebootToApply = false;
+  _pumping = false;
+  _haveManifest = false;
+  _lastAttemptedId[0] = '\0';
+  _availableRelease[0] = '\0';
+  _availableVersion[0] = '\0';
+  _availabilityReason[0] = '\0';
+  _lastAvailabilityMs = 0;
+  _availabilityKnown = false;
   if (_journal)
     _journal->load();
 }
@@ -147,9 +162,21 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
   // (observed on the board when a flash landed mid-download: thirteen refusals in
   // a second, "state=3", and the update machine unreachable for 30 minutes).
   // Failing it here costs a retry and keeps the chamber's update path alive.
-  if ((s == UpdateState::DOWNLOADING || s == UpdateState::VERIFYING) && !_pumping) {
+  // A download interrupted by a reboot is the normal case this machine is built
+  // for, not an error - PROVIDED the state needed to continue survived: a live
+  // lease (the operator still wants it) and the cached signed manifest (the bytes
+  // to fetch and their digest). When both hold, DOWNLOADING means "resume from
+  // journal.imageOffset()". When they do not, the state is an orphan left by a
+  // reset (observed on the board: it owned the lease and refused every later
+  // request for the full TTL), and failing it costs a retry.
+  const bool resumable =
+      s == UpdateState::DOWNLOADING && !_pumping &&
+      _journal->leaseLive(nowEpoch) && _journal->hasCachedManifest();
+  if ((s == UpdateState::DOWNLOADING && !_pumping && !resumable) ||
+      (s == UpdateState::VERIFYING && !_pumping)) {
     _journal->transition(UpdateState::FAILED, _journal->releaseId(),
-                         "reset during download");
+                         s == UpdateState::VERIFYING ? "reset during verify"
+                                                   : "download not resumable");
     return;
   }
 
@@ -162,7 +189,7 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
     return;
   }
 
-  if (s != UpdateState::PENDING && s != UpdateState::DEFERRED)
+  if (s != UpdateState::PENDING && s != UpdateState::DEFERRED && !resumable)
     return;
 
   if (!_journal->leaseLive(nowEpoch)) {
@@ -177,6 +204,15 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
   if (blocked[0] != '\0') {
     _journal->transition(UpdateState::DEFERRED, _journal->releaseId(), blocked);
     return; // keep the lease; retry on the next poll
+  }
+
+  if (windowClosed && resumable) {
+    // Partial bytes are already in the slot and the manifest is cached, so the
+    // only thing missing is another clean TLS window. Bounded by the journal's
+    // stall count (a chunk that commits nothing) rather than by the request id,
+    // because finishing legitimately takes several boots.
+    _rebootForFetch = true;
+    return;
   }
 
   if (windowClosed) {
@@ -214,130 +250,187 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
 }
 
 void FirmwareUpdateManager::stepPending(uint32_t nowEpoch) {
-  (void)nowEpoch;
-  char body[1600];
+  char body[UpdateJournal::kManifestLen];
   size_t len = 0;
 
-  // Reserve before the network: one TLS session per boot is all this board can
-  // afford, and the writer's page buffer cannot be allocated after it. See
-  // UpdateTransport::beginAttempt.
+  // Resuming boot: the manifest is already in NVS and already passed signature
+  // validation. Re-fetching it would burn the only TLS handshake this boot can
+  // afford before a single image byte moved, so the cached text is reused - and
+  // re-validated below anyway, because expiry is a function of the clock, not of
+  // when it was first seen.
+  if (resumableSession()) {
+    snprintf(body, sizeof(body), "%s", _journal->cachedManifest());
+    len = strlen(body);
+  }
+
+  // Reserve before the network: one TLS session per boot is all this board affords
+  // and the flash writer must not have to win an allocation afterwards.
   if (!_transport->beginAttempt()) {
     _journal->transition(UpdateState::FAILED, _journal->releaseId(),
                          "cannot reserve the flash writer");
     return;
   }
 
-  _journal->transition(UpdateState::DOWNLOADING, _journal->releaseId(),
-                       "fetching manifest");
-  markTlsSessionUsed();
-  if (!_transport->fetchManifest(body, sizeof(body), len)) {
-    _journal->transition(UpdateState::FAILED, _journal->releaseId(),
-                         "manifest fetch failed");
-    return;
+  if (!resumableSession()) {
+    _journal->transition(UpdateState::DOWNLOADING, _journal->releaseId(),
+                         "fetching manifest");
+    markTlsSessionUsed();
+    if (!_transport->fetchManifest(body, sizeof(body), len)) {
+      _transport->abortImage();
+      _journal->transition(UpdateState::FAILED, _journal->releaseId(),
+                           "manifest fetch failed");
+      return;
+    }
   }
 
   ManifestStatus st = validateReleaseManifest(
       body, len, nowEpoch, netconf.deviceId(), UPDATE_CHIP_ID, FIRMWARE_VERSION,
       _manifest, _verifySignature, _verifyCtx);
   if (st != ManifestStatus::OK) {
-    // Hand the reservation and the session back: nothing will be written in this
-    // attempt, and an open esp_ota sequence with a page buffer held would
-    // otherwise sit there until an unrelated retry, possibly hours later.
     _transport->abortImage();
     _journal->transition(UpdateState::FAILED, _journal->releaseId(),
                          manifestStatusText(st));
     return;
   }
 
-  _haveManifest = true;
-  _journal->transition(UpdateState::VERIFYING, _manifest.releaseId,
-                       "manifest signed and addressed to this device");
+  // Cache only after the signature check: an unsigned document must never become
+  // the thing later boots trust.
+  if (!_journal->hasCachedManifest() &&
+      !_journal->cacheManifest(body, len)) {
+    _transport->abortImage();
+    _journal->transition(UpdateState::FAILED, _journal->releaseId(),
+                         "manifest not storable");
+    return;
+  }
 
-  stepDownloading();
+  _haveManifest = true;
+  runDownloadSession(nowEpoch);
 }
 
-void FirmwareUpdateManager::stepVerifying() {}
+bool FirmwareUpdateManager::resumableSession() const {
+  // Only the cached manifest is checked here. The caller (update()) has already
+  // established that the lease is live for its own epoch - re-deriving the clock
+  // here would compare a different instant, and time(nullptr) in a device-pull
+  // state machine should appear exactly once per tick.
+  return _journal != nullptr && _journal->hasCachedManifest();
+}
 
-void FirmwareUpdateManager::stepDownloading() {
-  if (!_haveManifest)
-    return;
+// One TLS session, one chunk. The chunk size is a budget, not a hope: when it is
+// spent the transport is closed on purpose and the remaining bytes wait for the
+// next boot, which turns "the radio died at 12 s" from a failed update into one
+// more round trip.
+void FirmwareUpdateManager::runDownloadSession(uint32_t nowEpoch) {
+  (void)nowEpoch;
+  const uint32_t size = _manifest.size;
+  uint32_t start = _journal->imageOffset();
+  if (start > size) {
+    // Progress that exceeds the declared length cannot be reconciled with this
+    // release; start over rather than hash a Frankenstein slot.
+    start = 0;
+    _journal->setImageOffset(0);
+  }
+  uint32_t budget = UPDATE_CHUNK_BYTES;
+  if (budget == 0 || start + budget > size)
+    budget = size - start;
+  const uint32_t target = start + budget;
 
-  if (!_transport->openImage(_manifest)) {
+  _journal->transition(UpdateState::DOWNLOADING, _manifest.releaseId,
+                       start == 0 ? "streaming image" : "resuming image");
+
+  markTlsSessionUsed();
+  if (!_transport->openImage(_manifest, start)) {
+    _transport->abortImage();
     _journal->transition(UpdateState::FAILED, _manifest.releaseId,
                          "image URL refused by the host");
     return;
   }
-
-  if (!_transport->beginImage(_manifest.size)) {
+  if (!_transport->beginImage(size)) {
+    _transport->abortImage();
     _journal->transition(UpdateState::FAILED, _manifest.releaseId,
                          "cannot open the inactive slot");
     return;
   }
 
-  _journal->transition(UpdateState::DOWNLOADING, _manifest.releaseId,
-                       "streaming image");
   uint16_t emptyReads = 0;
+  uint32_t lastPersisted = _transport->committedOffset();
 
-  while (_transport->bytesWritten() < _manifest.size) {
+  // Loop on ACCEPTED bytes, not committed ones. committedOffset is sector aligned,
+  // so the last partial sector of an image is never committed - endImage() flushes it
+  // after the loop. Comparing against committed here made the final boot fetch
+  // nothing, look stalled, and abandon a download that was already complete.
+  while (_transport->bytesWritten() < target) {
     const int n = _transport->readChunk(_chunk, sizeof(_chunk));
-    if (n < 0) {
-      _transport->abortImage();
-      _journal->transition(UpdateState::FAILED, _manifest.releaseId,
-                           "download interrupted");
-      return;
-    }
+    if (n < 0)
+      break; // link died: whatever is committed is still good
     if (n == 0) {
-      if (++emptyReads > kMaxEmptyReads) {
-        _transport->abortImage();
-        _journal->transition(UpdateState::FAILED, _manifest.releaseId,
-                             "download stalled");
-        return;
-      }
+      if (++emptyReads > kMaxEmptyReads)
+        break;
       continue;
     }
     emptyReads = 0;
-    if ((uint32_t)_transport->bytesWritten() + (uint32_t)n > _manifest.size) {
-      // More bytes than the manifest promised: the peer is lying or the link is
-      // corrupt. Never write past the declared length.
-      _transport->abortImage();
-      _journal->transition(UpdateState::FAILED, _manifest.releaseId,
-                           "image longer than the manifest declared");
-      return;
-    }
     if (!_transport->writeChunk(_chunk, (size_t)n)) {
       _transport->abortImage();
-      _journal->transition(UpdateState::FAILED, _manifest.releaseId,
-                           "flash write failed");
+      // Ask the transport which wall it hit: "flash write failed" for a peer that
+      // served more than the Range asked for would send an operator to the wrong
+      // machine entirely.
+      _journal->transition(
+          UpdateState::FAILED, _manifest.releaseId,
+          _transport->overLength() ? "image longer than the manifest declared"
+                                   : "flash write failed");
       return;
+    }
+    // Persist at sector-group granularity, not per sector: 1.3 MB is 317 sectors,
+    // and the namespace is 16 KB shared with the network block. Losing a few
+    // sectors to a reset only costs a re-fetch.
+    const uint32_t committed = _transport->committedOffset();
+    if (committed >= lastPersisted + 65536 || committed >= target) {
+      _journal->setImageOffset(committed);
+      lastPersisted = committed;
     }
   }
 
-  // The declared length is a promise, not a suggestion. Reading once past the
-  // end costs nothing and catches a peer that is serving a different (or longer)
-  // asset than the manifest describes - which is exactly the case where the
-  // sha256 would still match the FIRST bytes.
-  {
-    const int extra = _transport->readChunk(_chunk, sizeof(_chunk));
-    if (extra > 0) {
-      _transport->abortImage();
-      _journal->transition(UpdateState::FAILED, _manifest.releaseId,
-                           "image longer than the manifest declared");
-      return;
-    }
-  }
-
-  if (!_transport->endImage()) {
+  const uint32_t accepted = _transport->bytesWritten();
+  const uint32_t committed = _transport->committedOffset();
+  // Over-length guard: the peer served more than the manifest promised, so what is
+  // in the slot is not the release that was signed.
+  if (accepted > size) {
     _transport->abortImage();
     _journal->transition(UpdateState::FAILED, _manifest.releaseId,
-                         "slot write failed");
+                         "image longer than the manifest declared");
     return;
   }
 
-  // The manifest's own field is the reference: it is covered by the signature, so
-  // an attacker who changes it has to break ECDSA-P256 first. Comparing here, in
-  // code the host suite drives, rather than inside the transport is the point -
-  // "we check the hash" has been the wording since this file existed, and until
-  // now nothing ever computed one over the downloaded bytes.
+  if (accepted < size) {
+    // Chunk spent or link lost. Keep DOWNLOADING and the offset; the next boot
+    // continues. Only a boot that committed NOTHING counts as a stall, so a slow
+    // but advancing download never trips the limit.
+    _transport->closeStream();
+    _journal->setImageOffset(committed);
+    if (committed <= start) {
+      const uint8_t stalls = _journal->bumpResumeStall();
+      if (stalls >= UPDATE_MAX_RESUME_STALLS) {
+        _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                             "download made no progress");
+        return;
+      }
+      DEBUG_PRINTF("[UPD] chunk committed nothing (%u stalls)\n",
+                   (unsigned)stalls);
+    } else {
+      _journal->resetResumeStalls();
+      DEBUG_PRINTF("[UPD] chunk committed %lu/%lu\n", (unsigned long)committed,
+                   (unsigned long)size);
+    }
+    _rebootForFetch = true;
+    return;
+  }
+
+  // Complete: verify what is ACTUALLY in flash, then make it bootable.
+  if (!_transport->endImage()) {
+    _transport->abortImage();
+    _journal->transition(UpdateState::FAILED, _manifest.releaseId,
+                         "slot read-back failed");
+    return;
+  }
   char digest[65] = {0};
   if (!_transport->imageDigestHex(digest, sizeof(digest))) {
     _journal->transition(UpdateState::FAILED, _manifest.releaseId,
@@ -345,8 +438,6 @@ void FirmwareUpdateManager::stepDownloading() {
     return;
   }
   if (!digestsMatch(digest, _manifest.sha256Hex)) {
-    // The slot holds bytes, otadata does NOT point at them: an unverified image is
-    // inert, and it stays that way until a matching one arrives.
     _journal->transition(UpdateState::FAILED, _manifest.releaseId,
                          "image sha256 mismatch");
     return;
@@ -356,11 +447,14 @@ void FirmwareUpdateManager::stepDownloading() {
                          "boot partition not switched");
     return;
   }
-
   _journal->transition(UpdateState::STAGED, _manifest.releaseId,
                        "slot written, reboot pending");
 }
-
+// Whether a staged image may be booted into right now. Unlike a fresh request this
+// is NOT gated on the lease: the bytes are verified and the slot already selected,
+// so letting a timer expire must not strand a finished update. It is gated on the
+// chamber being idle, because a firmware reboot in the middle of an 8 hour program
+// would end the fermentation the program exists to run.
 bool FirmwareUpdateManager::applyBlocked() const {
   if (!_journal)
     return true;
