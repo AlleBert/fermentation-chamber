@@ -2919,6 +2919,107 @@ TEST(net_config_round_trips_and_survives_a_reboot) {
   CHECK(std::string(after.deviceId()) == "cella-cucina");
 }
 
+// The reason net_cfg exists at all is that a release built by CI cannot know the
+// device's credentials, so an installed update must never change them. The local
+// admin token was the one secret left out of that rule: it lived only in the
+// binary, which meant every CI-built release silently replaced it - and the
+// recovery access point's passphrase IS that token. A chamber you can no longer
+// reach over the setup AP is a chamber that needs a car and a USB cable.
+TEST(api_token_survives_a_rebuilt_release) {
+  g_nvs.reset();
+  RuntimeConfig cfg;
+  cfg.begin();
+  // Nothing stored yet: the compiled build's value is active, so an unprovisioned
+  // device behaves exactly as it did before this field existed.
+  CHECK(std::string(cfg.apiToken()) == API_TOKEN);
+  CHECK(!cfg.apiTokenStored());
+
+  NetConfig want;
+  strcpy(want.ssid, "RETE-CELLA");
+  strcpy(want.wifiPassword, "pass-di-test-1");
+  strcpy(want.broker, "o18a6127.aka.eu-central-1.emqxsl.com");
+  want.port = 8883;
+  strcpy(want.mqttUser, "chamber-001");
+  strcpy(want.mqttPassword, "chiave-mqtt-test");
+  strcpy(want.deviceId, "cella-cucina");
+  strcpy(want.apiToken, "real-token-0123456789abcdef-wxyz");
+
+  String err;
+  CHECK(cfg.save(want, err));
+
+  // "A different build" = a fresh reader over the same partition. This is the
+  // whole point of the test: the compiled macro is the host-suite token, and the
+  // device must still answer with the stored one.
+  RuntimeConfig after;
+  after.begin();
+  CHECK(std::string(after.apiToken()) == "real-token-0123456789abcdef-wxyz");
+  CHECK(after.apiTokenStored());
+  CHECK(after.hasWifi());
+}
+
+// Migration hazard: the checksum covered the struct as it was. Extending it
+// naively makes every already-provisioned device read its own stored block as
+// corrupt and silently fall back to compiled defaults - which on a CI build means
+// losing the WiFi it lives on. Old blocks must keep loading.
+TEST(api_token_migration_keeps_old_provisioned_blocks) {
+  g_nvs.reset();
+  // Write a block exactly the way the previous firmware did: no atoken key, and a
+  // checksum computed without that field.
+  NetConfig old;
+  strcpy(old.ssid, "TIM-09640480");
+  strcpy(old.wifiPassword, "vecchia-pass-8");
+  strcpy(old.broker, "o18a6127.aka.eu-central-1.emqxsl.com");
+  old.port = 8883;
+  strcpy(old.mqttUser, "chamber-001");
+  strcpy(old.mqttPassword, "vecchia-chiave-mqtt");
+  strcpy(old.deviceId, "chamber-001");
+  g_nvs.seedNetConfig(old, /*withTokenField=*/false);
+
+  RuntimeConfig cfg;
+  cfg.begin();
+  CHECK(cfg.storedProvisioned());
+  CHECK(std::string(cfg.ssid()) == "TIM-09640480");
+  CHECK(std::string(cfg.mqttPassword()) == "vecchia-chiave-mqtt");
+  // No stored token: fall back to the compiled one rather than refusing to serve.
+  CHECK(std::string(cfg.apiToken()) == API_TOKEN);
+  CHECK(!cfg.apiTokenStored());
+}
+
+TEST(api_token_validation_rejects_the_short_and_the_pasted) {
+  // Same paste hazard the SSID rule learned about: a copied .env line arrives with
+  // quotes, and a short token defeats the whole point of a 32-char secret.
+  CHECK(RuntimeConfig::validApiToken(""));                       // keep default
+  CHECK(RuntimeConfig::validApiToken("real-token-0123456789abcdef-wxyz"));
+  CHECK(RuntimeConfig::validApiToken("too-short-token") == false);
+  CHECK(RuntimeConfig::validApiToken("\"quoted-token-0123456789abcdef\"") == false);
+  CHECK(RuntimeConfig::validApiToken("with space-0123456789abcdef-qrs") == false);
+  char huge[80];
+  memset(huge, 'a', sizeof(huge) - 1);
+  huge[sizeof(huge) - 1] = 0;
+  CHECK(RuntimeConfig::validApiToken(huge) == false);
+}
+
+// The auth decision has to compare against the stored token, not the compiled one
+// - otherwise a CI release would both change the recovery AP passphrase and start
+// accepting its own random token.
+TEST(token_compare_uses_the_runtime_secret) {
+  g_nvs.reset();
+  RuntimeConfig cfg;
+  cfg.begin();
+  NetConfig want;
+  strcpy(want.deviceId, "cella-test");
+  strcpy(want.apiToken, "stored-token-0123456789abcdef-xyz");
+  String err;
+  CHECK(cfg.save(want, err));
+
+  CHECK(tokenMatches("stored-token-0123456789abcdef-xyz", cfg.apiToken()));
+  CHECK(tokenMatches(API_TOKEN, cfg.apiToken()) == false);
+  CHECK(tokenMatches("wrong-token-0123456789abcdef-xyz", cfg.apiToken()) == false);
+  // Fail closed still holds with an explicit expected value.
+  CHECK(tokenMatches("anything", "") == false);
+  CHECK(tokenMatches(nullptr, cfg.apiToken()) == false);
+}
+
 TEST(net_config_rejects_bad_values_and_keeps_the_previous_block) {
   g_nvs.reset();
   RuntimeConfig cfg;

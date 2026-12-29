@@ -21,7 +21,7 @@ void copyBounded(char *dst, size_t cap, const char *src) {
 
 bool hasChars(const char *s) { return s && s[0] != '\0'; }
 
-uint32_t checksumOf(const NetConfig &c) {
+uint32_t legacyChecksumOf(const NetConfig &c) {
   uint32_t crc = crc32_le(0, (const uint8_t *)c.ssid, sizeof(c.ssid));
   crc = crc32_le(crc, (const uint8_t *)c.wifiPassword, sizeof(c.wifiPassword));
   crc = crc32_le(crc, (const uint8_t *)c.broker, sizeof(c.broker));
@@ -31,6 +31,21 @@ uint32_t checksumOf(const NetConfig &c) {
   return crc32_le(crc, (const uint8_t *)c.deviceId, sizeof(c.deviceId));
 }
 } // namespace
+
+// Public: the host stub has to be able to write a block in the old format, or the
+// migration test would be asserting nothing.
+uint32_t RuntimeConfig::legacyChecksumOf(const NetConfig &c) {
+  // :: is load-bearing. Unqualified, this name finds the member function itself and
+  // recurses until the stack dies - which surfaced as a segfault inside an
+  // unrelated autotune test, because the crash lands wherever the stack happens to
+  // run out.
+  return ::legacyChecksumOf(c);
+}
+
+uint32_t RuntimeConfig::checksumOf(const NetConfig &c) {
+  uint32_t crc = legacyChecksumOf(c);
+  return crc32_le(crc, (const uint8_t *)c.apiToken, sizeof(c.apiToken));
+}
 
 // ------------------------------------------------------------------ validation
 // These rules exist so a typo cannot produce a device that silently never
@@ -81,6 +96,23 @@ bool RuntimeConfig::validBroker(const char *s) {
   return strlen(s) <= 128;
 }
 
+bool RuntimeConfig::validApiToken(const char *s) {
+  if (!hasChars(s))
+    return true; // empty means "keep the compiled default"
+  size_t n = strlen(s);
+  if (n < 32 || n > 64)
+    return false;
+  for (size_t i = 0; i < n; i++) {
+    const unsigned char ch = (unsigned char)s[i];
+    // Spaces are excluded outright: this value is also a WiFi passphrase, and a
+    // passphrase with a space is a support ticket waiting for someone who copies
+    // it off a phone keyboard.
+    if (ch < 33 || ch > 126 || ch == '"' || ch == '\\')
+      return false;
+  }
+  return true;
+}
+
 bool RuntimeConfig::validDeviceId(const char *s) {
   if (!hasChars(s))
     return false;
@@ -109,6 +141,8 @@ void RuntimeConfig::begin() {
   copyBounded(_active.mqttUser, sizeof(_active.mqttUser), MQTT_USERNAME);
   copyBounded(_active.mqttPassword, sizeof(_active.mqttPassword), MQTT_PASSWORD);
   copyBounded(_active.deviceId, sizeof(_active.deviceId), DEVICE_ID);
+  copyBounded(_active.apiToken, sizeof(_active.apiToken), API_TOKEN);
+  _apiTokenStored = false;
   _storedValid = false;
   _overriding = false;
 
@@ -131,10 +165,12 @@ void RuntimeConfig::begin() {
               prefs.getString("mpass", "").c_str());
   copyBounded(stored.deviceId, sizeof(stored.deviceId),
               prefs.getString("devid", "").c_str());
+  copyBounded(stored.apiToken, sizeof(stored.apiToken),
+              prefs.getString("atoken", "").c_str());
   const uint32_t crc = prefs.getUInt("crc", 0);
   prefs.end();
 
-  if (crc == 0 || crc != checksumOf(stored)) {
+  if (crc == 0 || (crc != checksumOf(stored) && crc != legacyChecksumOf(stored))) {
     // Corrupt: keep the compiled values and say so, rather than half-applying a
     // block whose password may not belong to its ssid.
     DEBUG_PRINTLN("[NET] net_cfg CRC mismatch - compiled defaults kept");
@@ -162,6 +198,13 @@ void RuntimeConfig::begin() {
     copyBounded(_active.mqttPassword, sizeof(_active.mqttPassword), stored.mqttPassword);
   if (validDeviceId(stored.deviceId))
     copyBounded(_active.deviceId, sizeof(_active.deviceId), stored.deviceId);
+  // A stored token wins over the compiled one - that is the entire purpose of this
+  // field. Empty (including from a block written before the field existed) keeps
+  // the compiled default, so a device that has never been given one still works.
+  if (validApiToken(stored.apiToken) && hasChars(stored.apiToken)) {
+    copyBounded(_active.apiToken, sizeof(_active.apiToken), stored.apiToken);
+    _apiTokenStored = true;
+  }
 
   DEBUG_PRINTF("[NET] provisioned: ssid=%s broker=%s id=%s\n", _active.ssid,
                _active.broker, _active.deviceId);
@@ -191,6 +234,11 @@ bool RuntimeConfig::save(const NetConfig &candidate, String &error) {
     error = "Device id non valido (solo lettere, numeri, '-', '_', '.')";
     return false;
   }
+  if (!validApiToken(candidate.apiToken)) {
+    error = "API token non valido (32-64 caratteri, senza spazi, virgolette o "
+            "backslash)";
+    return false;
+  }
 
   Preferences prefs;
   if (!prefs.begin(NS, false)) {
@@ -204,6 +252,7 @@ bool RuntimeConfig::save(const NetConfig &candidate, String &error) {
   prefs.putString("muser", candidate.mqttUser);
   prefs.putString("mpass", candidate.mqttPassword);
   prefs.putString("devid", candidate.deviceId);
+  prefs.putString("atoken", candidate.apiToken);
 
   // The checksum covers the padded struct, so read the defaults the same way we
   // wrote them: a field left empty keeps the compiled value locally but is
