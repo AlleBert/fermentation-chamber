@@ -177,15 +177,22 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          # Both IDs must be in the environment together. The first release run
+          # proved it: passing VERCEL_ORG_ID plus a .vercel/project.json fails with
+          # "You specified VERCEL_ORG_ID but you forgot to specify VERCEL_PROJECT_ID"
+          # because the CLI switches to environment-mode targeting as soon as one of
+          # them is present and ignores the directory file. The project id is not a
+          # secret (it identifies a public static host), so it lives here where a
+          # reader can see which bucket a release would overwrite.
+          VERCEL_PROJECT_ID: prj_Ya8e4uacxaVHM3l3aImrIRD6vBBn
         run: |
           if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ]; then
             echo "::error::VERCEL_TOKEN/VERCEL_ORG_ID missing in firmware-release; the device cannot reach this release"
             exit 1
           fi
-          rm -rf ota-stage && mkdir -p ota-stage/.vercel
+          rm -rf ota-stage && mkdir -p ota-stage
           cp "dist/manifest-${{ inputs.deviceId }}.json" ota-stage/
           cp firmware/.pio/build/esp32dev/firmware.bin "ota-stage/firmware-${{ inputs.deviceId }}.bin"
-          printf '{"projectId":"prj_Ya8e4uacxaVHM3l3aImrIRD6vBBn","orgId":"%s"}\n' "$VERCEL_ORG_ID" > ota-stage/.vercel/project.json
           (cd ota-stage && npx --yes vercel deploy --prod --yes --token "$VERCEL_TOKEN")
           curl -fsS -m 20 "https://fermentation-chamber-ota.vercel.app/manifest-${{ inputs.deviceId }}.json" | grep -q '"releaseId": "${{ inputs.releaseId }}"'
           echo "downloaded sha:" && curl -fsS -m 60 "https://fermentation-chamber-ota.vercel.app/firmware-${{ inputs.deviceId }}.bin" | sha256sum
