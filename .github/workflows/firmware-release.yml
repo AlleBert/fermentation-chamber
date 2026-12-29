@@ -194,9 +194,27 @@ jobs:
           cp "dist/manifest-${{ inputs.deviceId }}.json" ota-stage/
           cp firmware/.pio/build/esp32dev/firmware.bin "ota-stage/firmware-${{ inputs.deviceId }}.bin"
           (cd ota-stage && npx --yes vercel deploy --prod --yes --token "$VERCEL_TOKEN")
-          curl -fsS -m 20 "https://fermentation-chamber-ota.vercel.app/manifest-${{ inputs.deviceId }}.json" | grep -q '"releaseId": "${{ inputs.releaseId }}"'
-          echo "downloaded sha:" && curl -fsS -m 60 "https://fermentation-chamber-ota.vercel.app/firmware-${{ inputs.deviceId }}.bin" | sha256sum
-          sha256sum "ota-stage/firmware-${{ inputs.deviceId }}.bin"
+          # Vercel promotes the alias asynchronously: the first real run deployed
+          # successfully, "Ready in 6s", and then this step died because a single
+          # curl still returned the PREVIOUS manifest. Poll instead of assuming, and
+          # fail with what was actually served rather than an empty grep exit.
+          base="https://fermentation-chamber-ota.vercel.app"
+          ok=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsS -m 20 "$base/manifest-${{ inputs.deviceId }}.json" | grep -q '"releaseId": "${{ inputs.releaseId }}"'; then
+              ok=1; break
+            fi
+            echo "attempt $i: production alias not serving ${{ inputs.releaseId }} yet"
+            sleep 6
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::the OTA host never served the released manifest"
+            curl -s -m 20 "$base/manifest-${{ inputs.deviceId }}.json" | head -c 300
+            exit 1
+          fi
+          echo "served manifest:" && curl -fsS -m 20 "$base/manifest-${{ inputs.deviceId }}.json"
+          echo "downloaded image sha:" && curl -fsS -m 120 "$base/firmware-${{ inputs.deviceId }}.bin" | sha256sum
+          echo "built image sha:"     && sha256sum "ota-stage/firmware-${{ inputs.deviceId }}.bin"
 
       - name: Publish the release
         if: ${{ !inputs.dry_run }}
