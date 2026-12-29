@@ -153,16 +153,30 @@ void setup() {
                       verifyReleaseSignature, nullptr);
   updateJournal.load();
 
+  // Coming up in REBOOTING means this is the first boot of a freshly staged
+  // image: mark it unconfirmed BEFORE the self-test, so a crash in the test (or a
+  // watchdog reset on a bad image) is charged against the boot budget on the next
+  // boot rather than looking like a clean one.
+  if (updateJournal.state() == UpdateState::REBOOTING) {
+    updateJournal.transition(UpdateState::CONFIRMING, updateJournal.releaseId(),
+                             "first boot of the staged image");
+    DEBUG_PRINTF("[UPDATE] booting unconfirmed release %s\n",
+                 updateJournal.releaseId());
+  }
   // Coming back up inside CONFIRMING means the previous boot staged an image.
   // Self-test first; on failure, roll the boot partition back and reboot.
   if (updateJournal.state() == UpdateState::CONFIRMING) {
 #ifdef ARDUINO_ARCH_ESP32
     if (!updateManager.resumeAfterReboot()) {
       DEBUG_PRINTLN("[UPDATE] self-test failed - rolling back to the previous image");
-      const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
+      // Roll back only into a partition that is not the one currently booting:
+      // with otadata empty, esp_ota_get_next_update_partition(nullptr) can answer
+      // with the running slot, and that "rollback" reboots into the same broken
+      // image while the boot-attempt budget quietly counts down to nothing.
       const esp_partition_t *running = esp_ota_get_running_partition();
-      if (next && esp_ota_set_boot_partition(next) == ESP_OK) {
-        (void)running;
+      const esp_partition_t *next = esp_ota_get_next_update_partition(running);
+      if (next != nullptr && next != running &&
+          esp_ota_set_boot_partition(next) == ESP_OK) {
         delay(200);
         ESP.restart();
       }
@@ -176,6 +190,73 @@ void setup() {
   // actuator can be energized by a probe build.
   runTlsProbe();
 #endif
+  // ---------------- the clean TLS window ----------------
+  // setup() is the only place this boot can afford an HTTPS fetch, and it is
+  // also the only place it has a chance to: measured on the board, the OTA
+  // host's chain needs ~47 KB of contiguous heap to verify and the first TLS
+  // session of a boot leaves 38.9 KB permanently. That is why a request that
+  // arrives later is carried here by a reboot instead of being attempted in
+  // loop(). See docs/DEPLOYMENT.md and env:tlsprobe for the numbers.
+  //
+  // The clock first: a manifest is validated against issuedAt/expiresAt, and an
+  // unsynced SNTP would fail a perfectly good release (and release the lease,
+  // which is the difference between "retry me" and "give up").
+  if (updateManager.state() == UpdateState::PENDING ||
+      updateManager.state() == UpdateState::DEFERRED) {
+    // Long enough to actually matter: SNTP on this network has been observed
+    // landing 10-20 s after association, and setup() ran with epoch=10 twice,
+    // which skipped the whole window and left the request parked. 25 s is cheap
+    // here - the chamber is disarmed after a reboot regardless, and this wait only
+    // happens when an update is pending.
+    const unsigned long t0 = millis();
+    while (!UpdateJournal::clockIsValid((uint32_t)time(nullptr)) &&
+           millis() - t0 < 25000) {
+      network.update();  // SNTP completes on the WiFi task; service it
+      delay(100);
+    }
+    if (!UpdateJournal::clockIsValid((uint32_t)time(nullptr)))
+      DEBUG_PRINTLN("[UPD] no clock in the boot window - keeping the request");
+
+    // Clock is not the only thing that has to be up. One attempt failed in 0 ms
+    // (GET=-1 in the same second as the open): the window had opened ~4 s after
+    // association, when DNS resolution was still dead, and that burned the boot's
+    // one TLS session for nothing. Resolve the manifest host before spending it -
+    // the same lookup HTTPClient would do, done where a failure costs nothing.
+    if (UpdateJournal::clockIsValid((uint32_t)time(nullptr))) {
+      char host[128] = {0};
+      {
+        char url[256];
+        snprintf(url, sizeof(url), UPDATE_MANIFEST_URL, netconf.deviceId());
+        const char *scheme = strstr(url, "://");
+        const char *rest = (scheme != nullptr) ? scheme + 3 : url;
+        const char *slash = strchr(rest, '/');
+        snprintf(host, sizeof(host), "%.*s",
+                 (int)((slash != nullptr ? (size_t)(slash - rest) : strlen(rest))),
+                 rest);
+      }
+      IPAddress addr;
+      const unsigned long dnsStart = millis();
+      while (!WiFi.isConnected() || !WiFi.hostByName(host, addr)) {
+        network.update();
+        if (millis() - dnsStart > 10000) {
+          DEBUG_PRINTF("[UPD] %s not resolvable in the boot window\n", host);
+          break;
+        }
+        delay(200);
+      }
+      if (WiFi.isConnected() && WiFi.hostByName(host, addr))
+        DEBUG_PRINTF("[UPD] network ready: %s -> %s\n", host,
+                     addr.toString().c_str());
+    }
+  }
+  if (UpdateJournal::clockIsValid((uint32_t)time(nullptr))) {
+    // The UI server is deliberately NOT stopped to free heap for the handshake:
+    // measured on the board, server.up maxblock=59380, server.down
+    // maxblock=59380 - AsyncTCP holds nothing worth having. Killing it would cost
+    // the local panel's HTTP API for the duration of the update and buy 124 bytes.
+    updateManager.update(millis(), (uint32_t)time(nullptr));
+  }
+
   // Initialize MQTT
   mqtt.begin();
 
@@ -274,6 +355,45 @@ void loop() {
 
   // 0c. Drive the update state machine.
   updateManager.update(millis(), (uint32_t)time(nullptr));
+
+  // A request that arrived after the boot window closed: the journal already
+  // holds it and its lease, so a reboot is the whole delivery mechanism. Only
+  // once the chamber is quiescent (deferralReason is empty for the same reasons
+  // an in-place install would refuse), and after the status has been published
+  // so the dashboard shows why the device is about to vanish.
+  // A verified image is staged and the chamber is quiescent: boot into it. The
+  // status is published first because this topic is retained, and an operator
+  // watching the update would otherwise see the last state freeze mid-air.
+  if (updateManager.rebootToApply()) {
+    DEBUG_PRINTLN("[UPDATE] staged image verified - rebooting to apply");
+    mqtt.publishUpdateStatus();
+    delay(400);
+    ESP.restart();
+  }
+
+  // Without the clock check this is a reboot loop: the boot window needs a valid
+  // epoch to fetch, and if SNTP had not landed when setup() ran, the window was
+  // skipped, loop() then sees a closed TLS window and asks for the very reboot
+  // whose boot just failed for the same reason. Observed on the device: three
+  // reboots, request r1-3 parked, no ack ever delivered.
+  const uint32_t nowEpoch = (uint32_t)time(nullptr);
+  if (updateManager.rebootForFetch() && UpdateJournal::clockIsValid(nowEpoch) &&
+      updateManager.deferralReason(nowEpoch)[0] == '\0') {
+    // The link has to hold for the whole image, and the fetch cannot be resumed:
+    // one TLS session per boot is all this board has. Starting it on a signal
+    // that has already been measured dropping mid-download would consume the
+    // lease and reboot the chamber for nothing.
+    const int rssi = WiFi.RSSI();
+    if (rssi != 0 && rssi < UPDATE_MIN_RSSI) {
+      DEBUG_PRINTF("[UPD] rssi=%d below UPDATE_MIN_RSSI - not rebooting yet\n",
+                   rssi);
+    } else {
+      DEBUG_PRINTLN("[UPD] rebooting into the clean TLS window");
+      mqtt.publishUpdateStatus();
+      delay(400);
+      ESP.restart();
+    }
+  }
 
   // Maintenance gate: while an image is being fetched, staged or awaiting
   // confirmation, the actuators are held off. Writing flash next to a 230 V load

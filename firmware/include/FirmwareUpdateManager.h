@@ -26,6 +26,16 @@
 class UpdateTransport {
 public:
   virtual ~UpdateTransport() {}
+  // Reserve everything the slot writer needs, BEFORE the first byte of HTTPS.
+  //
+  // On the device this is the Updater's 4096-byte page buffer, and the ordering
+  // is not stylistic: after one TLS handshake exists, internal DRAM can no longer
+  // produce a contiguous 4 KB block even though the allocator reports a 38.9 KB
+  // largest free block (measured 2026-12-27 - pre-handshake malloc(8192) succeeds,
+  // post-handshake malloc(4096) returns NULL, psram=0, integrity ok). So the
+  // reservation has to happen while the heap is still unfragmented, which is
+  // before the manifest is even fetched. A host fake has no such constraint.
+  virtual bool beginAttempt() { return true; }
   // Fetch and return the raw manifest JSON. Returns false on any transport
   // error; the caller treats an unparsable body as BAD_JSON, not as a retry.
   virtual bool fetchManifest(char *buf, size_t cap, size_t &len) = 0;
@@ -48,8 +58,17 @@ public:
   // of the declared length.
   virtual int readChunk(uint8_t *out, size_t cap) = 0;
   virtual bool writeChunk(const uint8_t *buf, size_t len) = 0;
-  // Verify the running hash against the manifest and mark the slot bootable.
+  // Finish the slot: flush any partial block and close the OTA sequence. Does NOT
+  // make the slot bootable - that is the manager's decision, after the digest
+  // below has been checked against the signed manifest.
   virtual bool endImage() = 0;
+  // Lowercase hex SHA-256 of every byte that reached the slot, written into
+  // out[65]. The manager compares it with the manifest's sha256 and only then
+  // calls markBootable(). Putting the comparison here (rather than inside the
+  // transport) is what makes the check testable without a socket or a flash chip.
+  virtual bool imageDigestHex(char *out, size_t cap) = 0;
+  // Point otadata at the staged slot. Called only for a verified image.
+  virtual bool markBootable() = 0;
   virtual void abortImage() = 0;
   virtual uint32_t bytesWritten() const = 0;
 };
@@ -68,6 +87,22 @@ public:
   // Drives the state machine. Call from loop() with millis() and, when the clock
   // is known, time(nullptr).
   void update(unsigned long nowMs, uint32_t nowEpoch);
+
+  // Once a TLS session has existed this boot, the heap can no longer hold
+  // another handshake: the OTA host's RSA-2048 chain needs ~47 KB contiguous and
+  // a device with a broker session in its history has 38.9 KB (measured on
+  // silicon - env:tlsprobe). Tearing the session down does not give the block
+  // back, so the only reliable fetch window is before the broker connects. Call
+  // this from the TLS owner when a handshake succeeds.
+  void notifyTlsSessionStarted();
+  void markTlsSessionUsed();
+
+  // A verified image is sitting in the inactive slot with otadata pointing at it:
+  // main() must reboot, but only once the chamber is quiescent.
+  bool rebootToApply() const { return _rebootToApply; }
+  // A pending request that cannot be served in this boot: main() reboots (when
+  // the chamber is quiescent), and setup() runs the fetch in the clean window.
+  bool rebootForFetch() const { return _rebootForFetch; }
 
   // Read-only availability: the newest manifest the device could install, from
   // its own periodic poll. The dashboard shows this and never infers it.
@@ -92,6 +127,12 @@ public:
 
   bool checkAvailability(uint32_t nowEpoch);
 
+  // True when `computed` is the same SHA-256 as `expected`: 64 hex nibbles,
+  // case-insensitive, no early exit on mismatch. Exposed for the host suite - it
+  // is the gate between "bytes in flash" and "device boots from them".
+  static bool digestsMatch(const char *computed, const char *expected);
+  static char lowerNibble(char c);
+
 private:
   static bool s_isQuiescent(UpdateState s) {
     return s == UpdateState::IDLE || s == UpdateState::SUCCEEDED ||
@@ -99,6 +140,10 @@ private:
            s == UpdateState::ROLLED_BACK;
   }
   void stepPending(uint32_t nowEpoch);
+  // Whether a staged image may be booted into right now: unlike a request, this
+  // is not gated on the lease (the bytes are already verified and the slot is
+  // already selected), only on the chamber not being busy.
+  bool applyBlocked() const;
   void stepDownloading();
   void stepVerifying();
 
@@ -121,6 +166,17 @@ private:
   bool _availabilityKnown = false;
   uint8_t _chunk[1024];
   bool _haveManifest = false;
+  bool _tlsSessionSeen = false;
+  // The request that already consumed this boot's one TLS session. Used to refuse
+  // rebooting again for the SAME request while still honouring a new one - see
+  // update() and docs/DEPLOYMENT.md.
+  char _lastAttemptedId[32] = {0};
+  bool _rebootToApply = false;
+  // True only while this call stack is inside the fetch/pump. A restored journal
+  // saying DOWNLOADING with _pumping false can only mean the transfer died with
+  // the previous boot - see update()'s reconciliation.
+  bool _pumping = false;
+  bool _rebootForFetch = false;
 };
 
 // Defined in main.cpp so the MQTT and HTTP surfaces reach the same machine

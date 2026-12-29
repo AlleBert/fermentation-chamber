@@ -145,8 +145,12 @@ bool UpdateJournal::markBootConfirmed() {
 
 bool UpdateJournal::acquireLease(const char *requestId, const char *releaseId,
                                  uint32_t nowEpoch, uint32_t ttlSeconds) {
-  if (nowEpoch == 0)
-    return false; // clock not set: a lease we cannot time cannot be honoured
+  if (!clockIsValid(nowEpoch))
+    // A lease we cannot time cannot be honoured. Refusing here is the honest
+    // answer: accepting it would ack accepted:true and then cancel the operator's
+    // update on the next boot, when the real clock arrives and the lease turns
+    // out to have expired 57 years ago.
+    return false;
 
   if (_leaseExpiresAt > 0 && _leaseExpiresAt > nowEpoch &&
       strcmp(requestId ? requestId : "", _requestId) != 0)

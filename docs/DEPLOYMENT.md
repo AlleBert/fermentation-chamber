@@ -487,56 +487,156 @@ so a request that arrives while the device is offline expires instead of
 installing days later. Progress and outcome are published on
 `chamber/chamber-001/update/status`.
 
-#### What the device checks before writing anything
+#### When the fetch actually runs, and why a request reboots the chamber
 
-Manifest schema, target device id, chip, ECDSA P-256 / SHA-256 signature against
-`RELEASE_PUBLIC_KEY_PEM` (compiled in, empty by default: with no key nothing
-installs), `minVersion`, strict version monotonicity, image size and SHA-256,
-and the request lease. Only then does it write the inactive slot, record the
-attempt in `UpdateJournal` (NVS key `upd`), reboot, self-test, and confirm or
-roll back on its own (three boot-attempt leases). There is no way to downgrade.
+HTTPS on this board is a one-shot resource, and the numbers are from the device:
+
+| moment | free heap | largest free block | can a TLS handshake run? |
+| --- | --- | --- | --- |
+| boot, before any TLS | ~100 KB | 57-59 KB | yes |
+| while a session is open | ~54 KB | 38.9 KB | no |
+| after the session is closed | ~99 KB | 40-51 KB | it fits, barely, once |
+| same, with the 4 KB Updater page buffer held | ~94 KB | 53 KB | no (`manifest GET=-1`) |
+
+Three consequences, each of them measured after being guessed wrong:
+
+1. **One session carries both files.** `fetchManifest()` leaves the TLS connection
+   open and the image is requested over it (`Connection: keep-alive`), because a
+   second handshake on the fragmented heap fails X509. Reusing the session streamed
+   all 1 296 080 bytes without a new handshake.
+2. **`Update.begin()` is not used at all.** The arduino Updater mallocs a 4096-byte
+   page buffer; that allocation is unavailable while a session is alive
+   (`malloc(4096) == NULL` although the allocator reports a 38.9 KB largest free
+   block, while `malloc(2048)` succeeds), and taking it *before* the handshake
+   starves the handshake instead. The two do not coexist in this DRAM. The
+   transport therefore writes with `esp_ota_begin`/`esp_ota_write`/`esp_ota_end`
+   directly: a few hundred bytes, no page buffer, no race.
+3. **A request that arrives while a session exists reboots the device.** `loop()`
+   never does HTTPS. `update/request` is journalled (NVS) with its lease and acked
+   `accepted:true`; `loop()` then reboots once the chamber is quiescent (the same
+   `deferralReason()` gate that refuses an install during a program, an autotune or
+   a safety latch), and `setup()` fetches and stages **before** `mqtt.begin()`.
+   Two reboots per update; the chamber is disarmed afterwards either way, which is
+   the standing post-reboot rule, not a cost of this design.
+
+4. **`STAGED` must be left behind deliberately.** It existed only as a state until
+   2026-12-28: `update()` returned early for any state that was not PENDING or
+   DEFERRED, so a fully downloaded, signature-verified, digest-verified image sat
+   in the inactive slot with otadata pointing at it while the device kept booting
+   the old firmware and the dashboard read "slot written, reboot pending" forever.
+   Now the next `loop()` moves `STAGED -> REBOOTING` once the chamber is quiescent
+   (`applyBlocked()`: emergency, program, autotune) and reboots. That gate is
+   deliberately NOT keyed on the lease - the bytes are already verified and the
+   slot already selected, so an expiring timer must not strand them. The first boot
+   of the new image maps `REBOOTING -> CONFIRMING` *before* the self-test, so a
+   crash or watchdog reset inside the test is charged against the boot budget
+   instead of looking clean; then `SUCCEEDED` or `ROLLED_BACK`.
+5. **The reboot brake is per requestId, not per boot.** A request that already
+   failed a fetch does not earn a second reboot (a reboot cannot fix a wrong
+   release, and without that brake a 404 would reboot-loop the chamber). Keying it
+   to the boot was tonight's bug: after one attempt died on a transient radio drop,
+   every later request parked as DEFERRED behind a live 30-minute lease - nine
+   consecutive `lease vivo di un'altra richiesta` refusals - and the update could
+   not be retried at all. A new `update/request` is a new human decision and gets a
+   new reboot.
+
+6. **A journal restored mid-transfer is reconciled, not obeyed.** `DOWNLOADING`
+   and `VERIFYING` describe a live transfer; after a reset there is no socket, no
+   TLS session and no partial write anyone will finish. Left alone that state owns
+   the lease, and every later request is refused for the whole TTL - reached by
+   accident when a USB flash landed 2 s into a download: thirteen refusals in one
+   second, `state=3`, update machine dead for 30 minutes. `update()` now fails such
+   a journal (`reset during download`), releases the lease, and accepts a new
+   request immediately. A power cut during an update is an ordinary event for a
+   device on a household socket, so this is not a corner case.
+
+Two clock rules, both from the same night: `setup()` waits up to 25 s for SNTP
+before using its window (6 s was not enough - `epoch=10` was observed twice, the
+window was skipped and the request just parked), and `loop()` will not reboot for a
+fetch while the clock is still invalid, because a reboot whose boot cannot see the
+clock skips the window and asks for the same reboot again.
+
+`UpdateJournal::kMinValidEpoch` (2023-11-14) is the single floor for "this device
+has a clock". An ESP32 before SNTP reads seconds since boot (`epoch=13` was
+observed), so a lease taken then expires the moment the real time arrives: the
+request was acked and then cancelled itself after the reboot it had caused. Such a
+request is now **refused** with `clock not synced yet` instead of being accepted.
+
+`UPDATE_MIN_RSSI` (-75 dBm) blocks the *reboot* on a signal too weak to carry the
+image: the fetch cannot be resumed, and burning a lease plus two reboots on a
+link that drops 12 s in is worse than waiting.
+
+#### The image digest is actually checked
+
+The manifest's `sha256` field used to be parsed, format-validated and then never
+compared with the downloaded bytes - while the failure string claimed "sha256
+mismatch". The transport now computes SHA-256 over exactly the bytes handed to
+`esp_ota_write` (the 4-byte flash padding is excluded) and **the manager** compares
+it against the signed manifest before anything is made bootable:
+
+```
+endImage()        flush partial block, esp_ota_end, report the digest
+digestsMatch()    64 hex nibbles, case-insensitive, no early exit
+markBootable()    esp_ota_set_boot_partition  <-- only on a match
+```
+
+`esp_ota_set_boot_partition` is never reached for an image that does not hash to
+what the signed manifest promised, so the bytes may sit in the inactive slot and
+cannot boot. Four host tests cover it (`update_boots_only_after_a_matching_digest`,
+`update_refuses_to_boot_a_slot_whose_digest_differs`,
+`update_never_bootable_when_the_digest_cannot_be_read`,
+`digest_compare_is_case_insensitive_and_exact_length`).
+
+#### Radio quality is the current limit
+
+With the software path proven end to end, the failures left are the link: the
+chamber's association drops with `BEACON_TIMEOUT` 12-22 s into a sustained
+download at ~6 kB/s (RSSI -65 to -72 dBm on this ISP hub). That is physical -
+supply and position, not code. The device reports it honestly now
+(`download interrupted`, `link closed at N/1296080 bytes`) rather than
+after two minutes of empty reads.
 
 #### Why the OTA host is Vercel, and why the bundle anchors on an intermediate
 
-This (pre-DSA) ESP32 cannot complete an RSA-4096 signature verification. It fails
-as `X509 - Certificate verification failed` about 120 ms into the handshake,
-**with 47 KB of contiguous heap free**, so it reads like a bad CA bundle or a
-dead network. Measured on the board on 2026-12-08 with `pio run -e tlsprobe -t
-upload` (see `firmware/src/TlsProbe.cpp`):
+Two independent constraints live in `root_ca`, both measured with
+`pio run -e tlsprobe -t upload` (see `firmware/src/TlsProbe.cpp`):
 
-| anchor | chain | result |
+| anchor | chain | result on the board |
 | --- | --- | --- |
-| GTS Root R1 (RSA-4096) | `*.vercel.app <- WR1 <- R1` | verify FAILED, 3/3, ~120 ms |
-| GTS WR1 (RSA-2048) | same | **trusted, GET 200, 3/3** |
-| GTS WE1 (ECDSA) | `unpkg.com <- WE1 <- R4` | trusted, GET 200 |
-| none (`setInsecure`) | same | trusted, GET 200 |
+| GTS Root R1 (RSA-4096) | `*.vercel.app <- WR1 <- R1` | `X509 - Certificate verification failed`, ~120 ms |
+| GTS WR1 (RSA-2048) | same leaf, same server | trusted, `GET 200` |
+| Amazon Root CA 1 (RSA-2048) | `s3.amazonaws.com <- M01 <- CA1` | trusted, `GET 307` |
+| GTS WE1 (ECDSA) | `unpkg.com <- WE1 <- R4` | trusted, `GET 200` |
 
-The RSA-4096 case had *more* free memory than every passing case, which is what
-rules out a heap explanation. The same wall is why GitHub release assets were
-never reachable from this device: their Let's Encrypt "Generation Y" chain also
-terminates in an RSA-4096 root, and no bundle size fixes that.
+1. **An RSA-4096 signature verification never completes on this core.** Not a
+   memory question: the R1-anchored attempt failed with more contiguous heap free
+   than every passing case had. This is the same wall that made GitHub release
+   assets unreachable - their Let's Encrypt "Generation Y" chain also terminates in
+   an RSA-4096 root - and no bundle size or core pin fixes it. Hence WR1: mbedTLS
+   stops walking the chain as soon as it finds a parent in the trusted list, so
+   pinning the RSA-2048 intermediate that actually signs the leaf means the
+   4096-bit root key is never used.
+2. **Few anchors, because each one is parsed and held for the whole handshake.**
+   The bundle is two certificates, not three: `DigiCert Global Root G2` (the EMQX
+   broker: leaf <- Encrypt Everywhere DV TLS CA - G2 <- Global Root G2) and
+   `GTS WR1` (`*.vercel.app`). Dropping `DigiCert Global Root CA` is what turned
+   `-16 BIGNUM - Memory allocation failed` into a verified handshake. If EMQX ever
+   serves its alternate DigiCert chain, that handshake fails loudly - no telemetry,
+   no remote re-arm - and the anchor goes back.
 
-So `root_ca` holds three anchors, all RSA-2048 or smaller:
+`node tools/check-ca-bundle.js` runs in CI and rejects any anchor above RSA-2048,
+because on this core that is a correctness bug rather than a style question.
 
-```text
-DigiCert Global Root G2   - the EMQX broker
-DigiCert Global Root CA   - the broker's alternate chain
-GTS WR1                   - *.vercel.app, the OTA files
-```
+Pinning an intermediate is a stated trade, not a hole: firmware authenticity comes
+from the ECDSA manifest signature (checked before anything is written to a slot) and
+now from the image digest (below); TLS only moves bytes. If Google rotates WR1 the
+update fetch breaks visibly and is recoverable over USB - it can never install the
+wrong thing. WR1 is valid to 2029.
 
-WR1 is an **intermediate**, not a root, and that is deliberate: mbedTLS stops
-walking the chain as soon as it finds a parent in the trusted list, so pinning
-the key that signs the leaf means the 4096-bit root key is never used. The cost
-is a trust-boundary trade, not a security hole:
-
-- firmware authenticity still comes only from the ECDSA manifest signature,
-  verified before a byte reaches an app slot; TLS moves bytes, it does not
-  authorize them;
-- if Google rotates WR1, the update fetch breaks visibly (`manifest fetch
-  failed`) and is recoverable over USB - it can never install the wrong thing.
-
-`node tools/check-ca-bundle.js` fails CI if an anchor bigger than RSA-2048 is
-added, because on this core that is a correctness bug, not a style choice.
+The host itself is `https://fermentation-chamber-ota.vercel.app`, deployed by the
+release workflow as `manifest-<deviceId>.json` + `firmware-<deviceId>.bin`.
+`UPDATE_MANIFEST_URL` in `Config.h` points at it. The Vercel **app domain** is what
+matters: `vercel.com` serves a Let's Encrypt chain, `*.vercel.app` serves GTS.
 
 Secrets the pipeline needs, in the `firmware-release` environment:
 `RELEASE_SIGNING_KEY_PEM`, `VERCEL_TOKEN` (scoped to the `alleberts-projects`

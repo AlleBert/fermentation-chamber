@@ -61,7 +61,7 @@
 // whole hardening branch, so a flashed device reported the same version before
 // and after an update: there was no way to tell from the status payload whether
 // a flash had actually taken.
-#define FIRMWARE_VERSION "1.1.1"
+#define FIRMWARE_VERSION "1.1.4"
 
 // ============================================
 // MQTT Configuration (HiveMQ Cloud)
@@ -261,6 +261,16 @@
 #define UPDATE_MANIFEST_URL                                                              \
   "https://fermentation-chamber-ota.vercel.app/manifest-%s.json"
 #endif
+#ifndef UPDATE_MIN_RSSI
+// dBm. Below this the board does not even reboot to fetch an image: on the
+// chamber's link (measured -62 to -75 dBm) every sustained TLS transfer died with
+// BEACON_TIMEOUT ~12 s in, at ~30 kB/s, so a 1.3 MB image needs a ~45 s window the
+// link is not giving it. Rebooting into that repeatedly burns the request's lease
+// and takes the chamber down for nothing; refusing and saying so is recoverable,
+// and the operator can bring the device closer to the router.
+#define UPDATE_MIN_RSSI -75
+#endif
+
 #ifndef UPDATE_LEASE_SECONDS
 #define UPDATE_LEASE_SECONDS 1800 // s - how long a request stays honoured
 #endif
