@@ -161,11 +161,15 @@ public:
 #if ENABLE_TASK_WATCHDOG
     esp_task_wdt_reset();
 #endif
-    yield();
+    // Kept deliberately, after being removed on a throughput theory and reverted:
+    // yielding lets the WiFi/lwIP task run between chunks, and the transfers that
+    // got furthest (1 182 896 of 1 296 256 bytes) had it in place. Dropping it
+    // bought no measurable rate and coincided with the association dying earlier.
     // Read what has already been decrypted instead of blocking until a full 1024
     // bytes arrive: a TLS record boundary can leave fewer bytes pending, and the
     // blocking form spent its whole timeout waiting for data that had already been
     // counted, which is how a stalled link looks identical to a slow one.
+    yield();
     const int pending = _stream->available();
     if (pending <= 0) {
       if (!_http.connected()) {
@@ -183,9 +187,7 @@ public:
       delay(100);
       return 0;
     }
-    size_t ask = (size_t)pending < want ? (size_t)pending : want;
-    if (ask > 1024)
-      ask = 1024;
+    const size_t ask = (size_t)pending < want ? (size_t)pending : want;
     const int n = _stream->readBytes(out, ask);
     if (n <= 0) {
       // readBytes returning 0 is ambiguous: a slow server or a dead session. A

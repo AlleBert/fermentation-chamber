@@ -216,6 +216,38 @@ void setup() {
     }
     if (!UpdateJournal::clockIsValid((uint32_t)time(nullptr)))
       DEBUG_PRINTLN("[UPD] no clock in the boot window - keeping the request");
+
+    // Clock is not the only thing that has to be up. One attempt failed in 0 ms
+    // (GET=-1 in the same second as the open): the window had opened ~4 s after
+    // association, when DNS resolution was still dead, and that burned the boot's
+    // one TLS session for nothing. Resolve the manifest host before spending it -
+    // the same lookup HTTPClient would do, done where a failure costs nothing.
+    if (UpdateJournal::clockIsValid((uint32_t)time(nullptr))) {
+      char host[128] = {0};
+      {
+        char url[256];
+        snprintf(url, sizeof(url), UPDATE_MANIFEST_URL, netconf.deviceId());
+        const char *scheme = strstr(url, "://");
+        const char *rest = (scheme != nullptr) ? scheme + 3 : url;
+        const char *slash = strchr(rest, '/');
+        snprintf(host, sizeof(host), "%.*s",
+                 (int)((slash != nullptr ? (size_t)(slash - rest) : strlen(rest))),
+                 rest);
+      }
+      IPAddress addr;
+      const unsigned long dnsStart = millis();
+      while (!WiFi.isConnected() || !WiFi.hostByName(host, addr)) {
+        network.update();
+        if (millis() - dnsStart > 10000) {
+          DEBUG_PRINTF("[UPD] %s not resolvable in the boot window\n", host);
+          break;
+        }
+        delay(200);
+      }
+      if (WiFi.isConnected() && WiFi.hostByName(host, addr))
+        DEBUG_PRINTF("[UPD] network ready: %s -> %s\n", host,
+                     addr.toString().c_str());
+    }
   }
   if (UpdateJournal::clockIsValid((uint32_t)time(nullptr))) {
     // The UI server is deliberately NOT stopped to free heap for the handshake:
