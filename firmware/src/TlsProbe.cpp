@@ -349,9 +349,12 @@ void runOne(const Probe &p) {
 // the same way, no amount of firmware will help and the device needs to be closer
 // to the router.
 void runBulkDownloadProbe() {
-  extern const char *root_ca;
+  // Must mirror the shipped transport: this host is verified with the single-anchor
+  // update bundle, not the broker's. Probing with root_ca after the split would
+  // measure a configuration no release ever ships.
+  extern const char *update_ca;
   ProbeClient client;
-  client.setCACert(root_ca);
+  client.setCACert(update_ca);
   HTTPClient http;
   const char *host = "fermentation-chamber-ota.vercel.app";
   const char *path = "/firmware-chamber-001.bin";

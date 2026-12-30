@@ -45,19 +45,41 @@ public:
     (void)manifestUrl;
     (void)imageUrl;
   }
-  // Open the image connection for the URL the manifest names. Called after the
-  // manifest has been accepted, so a rejected manifest never opens a second
-  // connection. Host fakes can treat this as a no-op.
-  virtual bool openImage(const ReleaseManifest &m) {
+  // Open the image stream for the URL the manifest names, starting at
+  // `fromOffset` (HTTP Range). Called only after the manifest has been accepted, so
+  // a rejected manifest never opens a connection. fromOffset is always a 4096-byte
+  // boundary, which is what makes resuming safe: the sector at that offset is
+  // rewritten whole, so a boot that died mid-sector never leaves a half-written one.
+  // Host fakes can treat this as a no-op.
+  virtual bool openImage(const ReleaseManifest &m, uint32_t fromOffset) {
     (void)m;
+    (void)fromOffset;
     return true;
   }
+  // The HTTP status of the last failed openImage(), or a negative number when the
+  // request never got an answer. >=400 or a Range-ignoring 200 is a DETERMINISTIC
+  // refusal: the host answered and said no, and rebooting will not change its mind.
+  // A negative code is the link dying, which is exactly what a resume was built for.
+  virtual int openStatus() const { return -1; }
   // Begin writing the image of exactly `size` bytes to the inactive slot.
   virtual bool beginImage(uint32_t size) = 0;
+  // Bytes durably committed to the inactive slot, rounded down to a sector
+  // boundary. This - not bytesWritten() - is what gets persisted and resumed from:
+  // anything still sitting in the transport's partial-sector buffer dies with the
+  // reboot and is simply re-fetched.
+  virtual uint32_t committedOffset() const = 0;
+  // Close the network side, keep the slot position. Used when a chunk budget is
+  // spent and the rest should happen on the next boot.
+  virtual void closeStream() {}
   // >0 bytes stored into out, 0 when nothing arrived yet, -1 on error/EOF short
   // of the declared length.
   virtual int readChunk(uint8_t *out, size_t cap) = 0;
   virtual bool writeChunk(const uint8_t *buf, size_t len) = 0;
+  // Why the last writeChunk failed, when it did: a peer serving more than the
+  // requested Range is a different event from a flash that refuses to write, and the
+  // journal reason an operator reads has to name the right one. Checked only after a
+  // failed writeChunk.
+  virtual bool overLength() const { return false; }
   // Finish the slot: flush any partial block and close the OTA sequence. Does NOT
   // make the slot bootable - that is the manager's decision, after the digest
   // below has been checked against the signed manifest.
@@ -144,7 +166,23 @@ private:
   // is not gated on the lease (the bytes are already verified and the slot is
   // already selected), only on the chamber not being busy.
   bool applyBlocked() const;
-  void stepDownloading();
+  // One chunk of the image over this boot's single TLS session. May complete,
+  // advance partially (the next boot continues from the journal offset) or fail.
+  void runDownloadSession(uint32_t nowEpoch);
+  // A transient network failure is the same event as a chunk that committed nothing:
+  // slot bytes already there stay valid, the lease stays live, and the next boot
+  // retries. Only a run of UPDATE_MAX_RESUME_STALLS zero-progress boots declares the
+  // host dead. Failing on the FIRST refusal is what cost the chamber 671744 bytes of
+  // delivered image when one beacon loss killed a reused session between requests.
+  void retryNextBoot(const char *reason);
+  // True when retryNextBoot scheduled this boot's successor. The per-request brake
+  // in update() must not veto that reboot: the brake exists to stop a bad RELEASE
+  // from looping reboots within one boot, but a budgeted retry IS the recovery
+  // mechanism for transient network death, and vetoing it strands the job until the
+  // lease expires with the heap already restored for nothing.
+  // True when NVS still holds a signed manifest for a live request, i.e. this boot
+  // resumes instead of starting over.
+  bool resumableSession() const;
   void stepVerifying();
 
   // Injected so the host suite can drive the machine without mbedtls. The
@@ -177,6 +215,7 @@ private:
   // the previous boot - see update()'s reconciliation.
   bool _pumping = false;
   bool _rebootForFetch = false;
+  bool _retryScheduled = false;
 };
 
 // Defined in main.cpp so the MQTT and HTTP surfaces reach the same machine
