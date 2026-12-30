@@ -32,6 +32,12 @@ public:
   void loop();
 
   bool isConnected();
+  // Largest contiguous block around the most recent FAILED broker TLS attempt (0 if
+  // none this boot). The update transport consults this before spending its own
+  // handshake: arduino's teardown frees asynchronously, so sampling the heap from the
+  // fetch path still reports the healthy pre-handshake number while the block that
+  // TLS verification actually needs is already gone.
+  uint32_t lastTlsAttemptMaxBlock() const;
   void publishUpdateStatus();
 
   // True once when a re-arm was requested over MQTT. The id of the request is
@@ -78,6 +84,14 @@ private:
   UpdateState _lastPublishedUpdateState = UpdateState::IDLE;
   char _lastPublishedAvailable[24] = {0};
   bool _tlsSuspended = false;
+  // Recovery reboots spent because a failed handshake left no contiguous block for
+  // the next one. Cleared on the first successful connection.
+  unsigned char _tlsStarveReboots = 0;
+  // Largest contiguous block left by the most recent FAILED broker TLS attempt. The
+  // update transport reads this instead of sampling the heap itself: arduino's TLS
+  // teardown frees its buffers asynchronously, so a sample taken at the top of the
+  // boot window still reports the pre-handshake 55 KB and hides the damage.
+  uint32_t _lastMqttMaxBlock = 0;
   bool _rearmPending = false;
   char _rearmId[32] = {0};
 

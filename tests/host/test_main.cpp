@@ -2287,8 +2287,17 @@ public:
   bool openImage(const ReleaseManifest &m, uint32_t fromOffset) override {
     opens++;
     resumeFrom = fromOffset;
-    if (refuseRange && fromOffset != 0)
-      return false; // like a host that answers 200 to a resumed request
+    openCode = -1;
+    if (failOpen)
+      return false; // the link died before the first byte, as a beacon loss does
+    if (refuseRange && fromOffset != 0) {
+      openCode = 200; // the host answered, and answered wrong: deterministic
+      return false;
+    }
+    if (gone404 && fromOffset != 0) {
+      openCode = 404; // the asset is gone; no reboot will bring it back
+      return false;
+    }
     declared = m.size;
     uint32_t budget = chunkBytes == 0 ? m.size : chunkBytes;
     if (fromOffset + budget > m.size)
@@ -2315,6 +2324,7 @@ public:
     return written & ~4095u;
   }
   void closeStream() override { streamsClosed++; }
+  int openStatus() const override { return openCode; }
   int readChunk(uint8_t *out, size_t cap) override {
     if (stallAt != 0 && produced == stallAt)
       return 0; // link went quiet at a known offset
@@ -2372,7 +2382,8 @@ public:
   std::string manifest;
   bool failManifest = false, failBegin = false, failWrite = false,
        failEnd = false, overflow = false, refuseRange = false,
-       noProgress = false;
+       noProgress = false, failOpen = false, gone404 = false;
+  int openCode = -1;
   // chunkBytes mirrors UPDATE_CHUNK_BYTES so a test can watch the budget bind.
   uint32_t chunkBytes = 327680;
   uint32_t sessionEnd = 0, resumeFrom = 0;
@@ -2502,6 +2513,62 @@ TEST(update_keeps_progress_and_gives_up_on_a_dead_offset) {
   CHECK(h.transport.resumeFrom == 4096u);  // it did resume, not restart
   CHECK(!h.transport.ended);                // never marked bootable on a partial image
   CHECK(!h.transport.bootable);
+}
+
+TEST(update_survives_a_refused_image_request_keeping_every_byte) {
+  // The chamber hit this at 671744/1298784: the reused session died between the
+  // manifest and the chunk, openImage failed, and the old code called it FAILED -
+  // wiping 656 KB of delivered image and the operator's request with it. A refusal
+  // now keeps the offset and the lease, retries at the next boot, and only gives up
+  // after the same zero-progress budget a stalled chunk gets.
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  h.transport.chunkBytes = 32768;
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.journal.state() == UpdateState::DOWNLOADING);
+  const uint32_t got = h.journal.imageOffset();
+  CHECK(got > 0u);
+
+  // From here the link refuses the image request entirely.
+  h.transport.failOpen = true;
+  int boots = 0;
+  for (; boots < UPDATE_MAX_RESUME_STALLS &&
+         h.journal.state() != UpdateState::FAILED; ++boots) {
+    h.mgr.begin(&h.journal, &h.control, &h.safety, &h.transport, acceptAll, nullptr);
+    h.mgr.update(2000 + (unsigned long)boots * 1000, h.now);
+    // Every retry that keeps the job alive resumes where it left - never from zero.
+    // The boot that EXHAUSTS the budget legitimately goes FAILED, and a failed job
+    // releases its lease, which by design clears the resume state.
+    if (h.journal.state() != UpdateState::FAILED)
+      CHECK(h.journal.imageOffset() == got);
+    if (h.journal.state() != UpdateState::FAILED)
+      CHECK(h.mgr.rebootForFetch());
+  }
+  CHECK(h.journal.state() == UpdateState::FAILED);
+  CHECK(std::string(h.journal.reason()) == "image request refused");
+  CHECK(!h.transport.bootable);
+}
+
+TEST(update_fails_now_when_the_host_itself_refuses) {
+  // -1 (no answer) and 404 (an answer) are different worlds, and the machine must
+  // know which: the chamber's link produces -1 constantly, while a missing asset
+  // would otherwise be retried for eight reboots before dying of old age.
+  // A deterministic refusal fails on the FIRST boot, offset and lease released.
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  h.transport.chunkBytes = 32768;
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, h.now);
+  CHECK(h.journal.imageOffset() > 0u); // first chunk landed
+
+  h.transport.gone404 = true;
+  h.mgr.begin(&h.journal, &h.control, &h.safety, &h.transport, acceptAll, nullptr);
+  h.mgr.update(2000, h.now);
+  CHECK(h.journal.state() == UpdateState::FAILED);
+  CHECK(std::string(h.journal.reason()) == "image refused (HTTP 404)");
+  CHECK(!h.mgr.rebootForFetch()); // one answered 'no' is enough
+  CHECK(h.transport.resumeFrom > 0u); // it DID resume, then failed on the answer
 }
 
 TEST(update_refuses_an_image_longer_than_the_manifest) {
@@ -2653,6 +2720,20 @@ TEST(journal_resume_state_dies_with_the_lease) {
   CHECK(j.imageOffset() == 0u);
   CHECK(!j.hasCachedManifest());
   CHECK(j.resumeStalls() == 0);
+
+  // The mirror case, learned on silicon: a NEW request for the SAME release must
+  // keep the progress, because the slot bytes belong to the release's digest. The
+  // first chunked run lost 330 KB of radio work to a retry that only renewed the
+  // lease - requestId churn is normal operation, not a new job.
+  CHECK(j.acquireLease("req-3", "1.3.0", 1764300701u, 600));
+  CHECK(j.imageOffset() == 0u);
+  j.setImageOffset(12288);
+  j.bumpResumeStall();
+  j.cacheManifest("{\"z\":3}", 8);
+  CHECK(j.acquireLease("req-4", "1.3.0", 1764300702u, 600));
+  CHECK(j.imageOffset() == 12288u);
+  CHECK(j.resumeStalls() == 1);
+  CHECK(j.hasCachedManifest());
 
   j.setImageOffset(4096);
   j.cacheManifest("{\"y\":2}", 8);
@@ -2874,28 +2955,35 @@ TEST(update_recovers_a_journal_left_mid_verify) {
   CHECK(!h.journal.leaseLive(h.now));
 }
 
-TEST(update_retries_a_new_request_after_a_failed_attempt) {
+TEST(update_retries_a_transient_failure_within_a_boot_budget) {
+  // Semantics proven by the chamber's first long chunked run: ONE network failure is
+  // not a failed update. Manifest fetch failures burn a stall and reboot for a
+  // retry, and the job only dies when the zero-progress budget runs out - bounded,
+  // so a dead host cannot cycle the device forever.
   Harness h(1764300000u);
   h.transport.manifest = manifestJson(goodManifest());
   h.transport.failManifest = true;
   CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
-  h.mgr.update(1000, h.now);  // clean window: the attempt runs and fails
+  h.mgr.update(1000, h.now); // clean window: the attempt runs and fails once
   CHECK(h.transport.fetches == 1);
-  CHECK(h.mgr.state() == UpdateState::FAILED);
+  CHECK(h.journal.state() == UpdateState::PENDING);
+  CHECK(h.journal.leaseLive(h.now)); // the request survives its first failure
+  CHECK(h.mgr.rebootForFetch());
+
+  int boots = 1;
+  while (h.journal.state() != UpdateState::FAILED && boots < 10) {
+    h.mgr.begin(&h.journal, &h.control, &h.safety, &h.transport, acceptAll, nullptr);
+    h.mgr.update(1000 + (unsigned long)boots * 1000, h.now);
+    ++boots;
+  }
+  CHECK(h.journal.state() == UpdateState::FAILED);
+  CHECK(std::string(h.journal.reason()) == "manifest fetch failed");
+  CHECK(boots == UPDATE_MAX_RESUME_STALLS);
   CHECK(!h.journal.leaseLive(h.now));
 
-  // The broker session now exists, so a retry has to come from a reboot.
+  // With the budget spent the lease is released, and the broker session rule still
+  // holds: a fresh operator request gets the next clean window by rebooting.
   h.mgr.notifyTlsSessionStarted();
-
-  // Replaying the SAME request that just failed gains nothing: the heap is no
-  // cleaner and the release is no different. Refuse to churn.
-  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
-  h.mgr.update(2000, h.now);
-  CHECK(!h.mgr.rebootForFetch());
-  h.journal.reset();
-
-  // A new request is a new decision by an operator who may well have fixed
-  // something (moved the device, changed the channel): it gets a reboot.
   CHECK(h.mgr.request("req-2", otaNewVersion().c_str(), h.now, 600));
   h.mgr.update(3000, h.now);
   CHECK(h.mgr.rebootForFetch());

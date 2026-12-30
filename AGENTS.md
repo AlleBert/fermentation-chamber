@@ -22,6 +22,7 @@ Firmware (run in `firmware/`):
 - `pio run -e esp32dev`, `pio run -e esp32dev -t upload`, `pio run -e esp32dev -t uploadfs`, `pio device monitor`
 - There is deliberately **no `default_envs`**: `-e esp32dev` is the flashable build, `-e wokwi` is simulation. A bare `pio run` fails until you name one, which is the point.
 - Full flash order: `npm run deploy` (webapp) -> `pio run -e esp32dev -t uploadfs` -> `pio run -e esp32dev -t upload`. `uploadfs` matters: the settings page lives in LittleFS, and an old one still posts to routes that no longer exist.
+- **otadata lives at 0xD000 in `partitions_ota.csv`, but the uploader writes `boot_app0.bin` to 0xE000** (the table's second copy). A USB flash can report SUCCESS and still boot the old slot, because copy 1 at 0xD000 wins. After flashing a base that must take, write `boot_app0.bin` at 0xD000 with esptool (docs/DEPLOYMENT.md has the command). `esp_ota_set_boot_partition` — the OTA path — resolves offsets from the table and is unaffected.
 - There is **no network firmware update**. The only way to change the program is USB (`pio run -e esp32dev -t upload`) or, once a signing key exists, the device pulling a signed manifest (see "Updates" below).
 
 Verification (a test suite does exist):

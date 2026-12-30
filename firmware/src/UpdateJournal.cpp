@@ -167,18 +167,25 @@ bool UpdateJournal::acquireLease(const char *requestId, const char *releaseId,
     // out to have expired 57 years ago.
     return false;
 
+  // A live lease blocks only a request for a DIFFERENT release. The same release
+  // with a new request id is a renewal (a driver retrying, a retained redelivery)
+  // and must be allowed through: it is the same job, its progress survives, and
+  // refusing it would leave an operator staring at "another request is live" while
+  // nobody but their own retry is talking to the device.
   if (_leaseExpiresAt > 0 && _leaseExpiresAt > nowEpoch &&
-      strcmp(requestId ? requestId : "", _requestId) != 0)
-    return false; // someone else's request is still live
+      strcmp(releaseId ? releaseId : "", _releaseId) != 0)
+    return false;
 
-  // A different request or release starts the slot from zero; the same request
-  // re-acked (a resumed boot, which is the whole point) keeps its progress. This
-  // has to be decided BEFORE the ids are overwritten - the first version compared
+  // Progress belongs to the RELEASE, not the request: the slot bytes hash to the
+  // manifest's digest, so a re-issued request for the same releaseId (a driver
+  // retrying, a retained redelivery) keeps the offset and the cached manifest, and
+  // only a genuinely different release starts from zero. Comparing the request id
+  // too cost 330 KB of radio work on the chamber's first chunked run. The decision
+  // still has to happen BEFORE the ids are overwritten - the first version compared
   // the new values against themselves, so sameJob was always true and a fresh
   // release would have resumed on top of the previous release's bytes. The test
   // that caught it is journal_resume_state_dies_with_the_lease.
-  const bool sameJob = strcmp(requestId ? requestId : "", _requestId) == 0 &&
-                       strcmp(releaseId ? releaseId : "", _releaseId) == 0;
+  const bool sameJob = strcmp(releaseId ? releaseId : "", _releaseId) == 0;
   if (!sameJob)
     clearResume();
 

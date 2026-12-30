@@ -16,6 +16,13 @@
 // fermentation chamber at someone's house.
 //
 // Usage: node tools/check-ca-bundle.js [path/to/MqttManager.cpp]
+//
+// There are TWO bundles here on purpose (broker anchors in root_ca, update-host
+// anchors in update_ca). One shared list was measured to fail the update
+// handshake with X509 at maxblock 47092 while the broker connected on the same
+// heap in the same second; parsing cost per anchor is real on this core. Both
+// lists are checked, and both must exist: a silently dropped bundle would take
+// the guard offline exactly when it is needed.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -25,25 +32,31 @@ const MAX_RSA_BITS = 2048;
 const source = process.argv[2] || path.join(__dirname, '..', 'firmware', 'src', 'MqttManager.cpp');
 
 const text = fs.readFileSync(source, 'utf8');
-const match = text.match(/const char \*root_ca = R"EOF\(\n([\s\S]*?)\)EOF";/);
-if (!match) {
-  console.error(`check-ca-bundle: no root_ca bundle found in ${source}`);
-  process.exit(1);
-}
-
-const pems = match[1].match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
-if (pems.length === 0) {
-  console.error('check-ca-bundle: root_ca is empty');
-  process.exit(1);
+const BUNDLES = ['root_ca', 'update_ca'];
+const pems = [];
+for (const name of BUNDLES) {
+  const match = text.match(
+    new RegExp(`const char \\*${name} = R"EOF\\(\\n([\\s\\S]*?)\\)EOF";`)
+  );
+  if (!match) {
+    console.error(`check-ca-bundle: no ${name} bundle found in ${source}`);
+    process.exit(1);
+  }
+  const found = match[1].match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+  if (found.length === 0) {
+    console.error(`check-ca-bundle: ${name} is empty`);
+    process.exit(1);
+  }
+  for (const pem of found) pems.push({ name, pem });
 }
 
 let failed = 0;
-for (const pem of pems) {
+for (const { name, pem } of pems) {
   let cert;
   try {
     cert = new crypto.X509Certificate(pem);
   } catch (err) {
-    console.error(`  INVALID PEM: ${err.message}`);
+    console.error(`  INVALID PEM in ${name}: ${err.message}`);
     failed += 1;
     continue;
   }
@@ -58,10 +71,10 @@ for (const pem of pems) {
   // verification. Report it, do not reject it.
   const note = selfIssued ? 'root' : 'intermediate anchor';
   if (type === 'rsa' && Number(bits) > MAX_RSA_BITS) {
-    console.error(`  REJECT  ${cn}: rsa-${bits} > rsa-${MAX_RSA_BITS} (${note})`);
+    console.error(`  REJECT  ${name}/${cn}: rsa-${bits} > rsa-${MAX_RSA_BITS} (${note})`);
     failed += 1;
   } else {
-    console.log(`  ok      ${cn}: ${type}-${bits} (${note})`);
+    console.log(`  ok      ${name}/${cn}: ${type}-${bits} (${note})`);
   }
 }
 
@@ -71,4 +84,4 @@ if (failed > 0) {
   console.error('or move the host to a chain that stays at or below RSA-2048.');
   process.exit(1);
 }
-console.log(`check-ca-bundle: ${pems.length} anchors, all verifiable on classic ESP32.`);
+console.log(`check-ca-bundle: ${pems.length} anchors across ${BUNDLES.length} bundles, all verifiable on classic ESP32.`);

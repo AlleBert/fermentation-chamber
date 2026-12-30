@@ -635,6 +635,28 @@ cannot be allocated next to a TLS session on a board where even a 4 KB block fai
 Chunking costs nothing in RAM and is strictly more robust, because it survives the
 link dying at any byte.
 
+#### USB flash silently keeps booting the OLD slot (otadata offset trap)
+
+`partitions_ota.csv` starts `nvs` at 0x9000 with size 0x4000, which places **otadata
+at 0xD000**, but PlatformIO's uploader writes `boot_app0.bin` at the hardcoded
+**0xE000** - which is the second copy of this table's otadata, not the first. Result,
+measured the hard way: `pio run -t upload` reported SUCCESS, wrote a perfectly valid
+new image to `ota_0`, and the board kept booting the stale `ota_1`, because copy 1 at
+0xD000 (still pointing at ota_1 with a higher seq) wins. After any USB flash that must
+change the boot slot, write the boot decision where this table says it lives:
+
+```
+python -m esptool --chip esp32 -p /dev/ttyUSB0 write_flash 0xd000 \
+  ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin
+```
+
+The device's own `esp_ota_set_boot_partition()` is unaffected - it resolves the offset
+from the table - which is exactly why the OTA path switches slots reliably while the
+USB path appeared not to. The durable fix is to move `nvs` to 0x5000 so otadata lands
+at 0xe000 where the tooling assumes it; that shifts both app partitions and every
+hardcoded offset in `merge_firmware.py`, the Wokwi chip setup and this document, so it
+must be one deliberate change, not a drive-by.
+
 #### Radio quality is the current limit
 
 With the software path proven end to end, the failures left are the link: the

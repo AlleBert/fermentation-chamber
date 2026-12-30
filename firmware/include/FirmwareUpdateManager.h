@@ -56,6 +56,11 @@ public:
     (void)fromOffset;
     return true;
   }
+  // The HTTP status of the last failed openImage(), or a negative number when the
+  // request never got an answer. >=400 or a Range-ignoring 200 is a DETERMINISTIC
+  // refusal: the host answered and said no, and rebooting will not change its mind.
+  // A negative code is the link dying, which is exactly what a resume was built for.
+  virtual int openStatus() const { return -1; }
   // Begin writing the image of exactly `size` bytes to the inactive slot.
   virtual bool beginImage(uint32_t size) = 0;
   // Bytes durably committed to the inactive slot, rounded down to a sector
@@ -164,6 +169,17 @@ private:
   // One chunk of the image over this boot's single TLS session. May complete,
   // advance partially (the next boot continues from the journal offset) or fail.
   void runDownloadSession(uint32_t nowEpoch);
+  // A transient network failure is the same event as a chunk that committed nothing:
+  // slot bytes already there stay valid, the lease stays live, and the next boot
+  // retries. Only a run of UPDATE_MAX_RESUME_STALLS zero-progress boots declares the
+  // host dead. Failing on the FIRST refusal is what cost the chamber 671744 bytes of
+  // delivered image when one beacon loss killed a reused session between requests.
+  void retryNextBoot(const char *reason);
+  // True when retryNextBoot scheduled this boot's successor. The per-request brake
+  // in update() must not veto that reboot: the brake exists to stop a bad RELEASE
+  // from looping reboots within one boot, but a budgeted retry IS the recovery
+  // mechanism for transient network death, and vetoing it strands the job until the
+  // lease expires with the heap already restored for nothing.
   // True when NVS still holds a signed manifest for a live request, i.e. this boot
   // resumes instead of starting over.
   bool resumableSession() const;
@@ -199,6 +215,7 @@ private:
   // the previous boot - see update()'s reconciliation.
   bool _pumping = false;
   bool _rebootForFetch = false;
+  bool _retryScheduled = false;
 };
 
 // Defined in main.cpp so the MQTT and HTTP surfaces reach the same machine

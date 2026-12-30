@@ -61,7 +61,7 @@
 // whole hardening branch, so a flashed device reported the same version before
 // and after an update: there was no way to tell from the status payload whether
 // a flash had actually taken.
-#define FIRMWARE_VERSION "1.1.6"
+#define FIRMWARE_VERSION "1.1.8"
 
 // ============================================
 // MQTT Configuration (HiveMQ Cloud)
@@ -271,6 +271,17 @@
 #define UPDATE_MIN_RSSI -75
 #endif
 
+#ifndef MQTT_REBOOT_MIN_MAXBLOCK
+// Bytes of largest free block at or below which a failed broker TLS handshake is
+// treated as heap starvation rather than a configuration error, and one recovery
+// reboot is spent. This must sit ABOVE the highest block that still failed: measured
+// on the chamber, verification died with X509 at maxblock 47092 and connected fine at
+// 53236+, so the old 47000 floor named the failure value itself and never fired -
+// the device sat offline retrying into the same fragmentation. 52000 is inside that
+// measured gap with margin on both sides.
+#define MQTT_REBOOT_MIN_MAXBLOCK 52000
+#endif
+
 #ifndef UPDATE_CHUNK_BYTES
 // Bytes of image committed per boot before the update path deliberately closes its
 // TLS session and asks for another boot. Tuned against measurement, not optimism:
@@ -287,7 +298,7 @@
 // resets the counter, so a slow but advancing download never trips it; a dead host,
 // a 404 on the asset, or a link that carries nothing stops the chamber rebooting
 // forever for an update that cannot happen.
-#define UPDATE_MAX_RESUME_STALLS 4
+#define UPDATE_MAX_RESUME_STALLS 8
 #endif
 
 #ifndef UPDATE_LEASE_SECONDS

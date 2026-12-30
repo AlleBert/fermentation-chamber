@@ -58,6 +58,7 @@ void FirmwareUpdateManager::begin(UpdateJournal *journal, ControlLogic *control,
   // and no reboot has been requested. Tests drive multi-boot downloads through this.
   _tlsSessionSeen = false;
   _rebootForFetch = false;
+  _retryScheduled = false;
   _rebootToApply = false;
   _pumping = false;
   _haveManifest = false;
@@ -225,7 +226,7 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
     // DEFERRED with a live lease, and the operator could not retry for the whole
     // TTL. A different requestId is a new decision and gets a new reboot.
     if (_lastAttemptedId[0] != '\0' &&
-        strcmp(_journal->requestId(), _lastAttemptedId) == 0) {
+        strcmp(_journal->requestId(), _lastAttemptedId) == 0 && !_retryScheduled) {
       _rebootForFetch = false;
       _journal->transition(UpdateState::DEFERRED, _journal->releaseId(),
                            "already attempted this boot (new request to retry)");
@@ -277,8 +278,13 @@ void FirmwareUpdateManager::stepPending(uint32_t nowEpoch) {
     markTlsSessionUsed();
     if (!_transport->fetchManifest(body, sizeof(body), len)) {
       _transport->abortImage();
-      _journal->transition(UpdateState::FAILED, _journal->releaseId(),
-                           "manifest fetch failed");
+      // Back to PENDING, not FAILED: without a cached manifest a DOWNLOADING journal
+      // is by definition "not resumable" and the next boot would wipe the request
+      // anyway. PENDING with a live lease refetches at the next clean window, and
+      // the shared stall budget bounds how many boots that may take.
+      _journal->transition(UpdateState::PENDING, _journal->releaseId(),
+                           "manifest fetch failed - retrying");
+      retryNextBoot("manifest fetch failed");
       return;
     }
   }
@@ -305,6 +311,18 @@ void FirmwareUpdateManager::stepPending(uint32_t nowEpoch) {
 
   _haveManifest = true;
   runDownloadSession(nowEpoch);
+}
+
+void FirmwareUpdateManager::retryNextBoot(const char *reason) {
+  const uint8_t stalls = _journal->bumpResumeStall();
+  if (stalls >= UPDATE_MAX_RESUME_STALLS) {
+    _journal->transition(UpdateState::FAILED, _journal->releaseId(), reason);
+    return;
+  }
+  DEBUG_PRINTF("[UPD] %s (%u stalls) - rebooting to retry\n", reason,
+               (unsigned)stalls);
+  _rebootForFetch = true;
+  _retryScheduled = true;
 }
 
 bool FirmwareUpdateManager::resumableSession() const {
@@ -340,8 +358,21 @@ void FirmwareUpdateManager::runDownloadSession(uint32_t nowEpoch) {
   markTlsSessionUsed();
   if (!_transport->openImage(_manifest, start)) {
     _transport->abortImage();
-    _journal->transition(UpdateState::FAILED, _manifest.releaseId,
-                         "image URL refused by the host");
+    const int status = _transport->openStatus();
+    if (status >= 400 || (status == 200 && start > 0)) {
+      // The host ANSWERED. A 404 asset or a Range-ignoring 200 will be the same
+      // answer next boot, so this is the failure the budget exists to stop early.
+      char why[48];
+      if (status == 200)
+        snprintf(why, sizeof(why), "host ignored Range");
+      else
+        snprintf(why, sizeof(why), "image refused (HTTP %d)", status);
+      _journal->transition(UpdateState::FAILED, _journal->releaseId(), why);
+      return;
+    }
+    // No answer at all - usually the radio. The offset and the cached manifest
+    // survive; retry from the same place at the next boot.
+    retryNextBoot("image request refused");
     return;
   }
   if (!_transport->beginImage(size)) {

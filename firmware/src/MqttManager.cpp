@@ -41,15 +41,21 @@ extern DisplayManager display;
 //       Everywhere DV TLS CA - G2 <- Global Root G2, all RSA-2048).
 //   GTS WR1                 - *.vercel.app, the OTA files.
 //
-// Two anchors, not three. The broker's alternate DigiCert Global Root CA chain
-// was dropped on purpose and by measurement: this board negotiates one TLS
-// session at a time with ~55 KB of largest free block, and every parsed anchor
-// is held for the whole handshake. With three anchors the update fetch died in
-// the boot window with -16 BIGNUM / X509 allocation failures; with WR1 and G2 it
-// verified (env:tlsprobe, 2026-12-27). If EMQX ever serves the older chain the
-// broker handshake fails loudly (no telemetry, no remote re-arm) and the anchor
-// goes back - which is a visible failure, not a silent one.
-// tools/check-ca-bundle.js fails CI if an anchor with a bigger key sneaks in.
+// Two SEPARATE bundles, one per peer, and that split is a measured requirement
+// rather than tidiness. With a single shared 2-anchor list the update fetch failed
+// X509 verification at maxblock 47092 while the broker connected at the same instant
+// with the same heap; with WR1 alone the same host verified 3 of 3 (env:tlsprobe).
+// Parsing a trust list costs contiguous DRAM per handshake, and on a classic ESP32
+// with 320 KB there is no margin to pay it twice when only one anchor is in play.
+//
+// Every anchor stays RSA-2048 or smaller: an RSA-4096 signature verification never
+// completes on this core at all, which is why *.vercel.app anchors on the WR1
+// intermediate that signs the leaf instead of GTS Root R1, and why GitHub release
+// assets (Let's Encrypt "Generation Y", RSA-4096 root) are unreachable from here.
+// tools/check-ca-bundle.js enforces the size rule on both bundles.
+
+// Broker: DigiCert Global Root G2 (the presented chain is leaf <- Encrypt Everywhere
+// DV TLS CA - G2 <- Global Root G2, all RSA-2048).
 const char *root_ca = R"EOF(
 -----BEGIN CERTIFICATE-----
 MIIDjjCCAnagAwIBAgIQAzrx5qcRqaC7KGSxHQn65TANBgkqhkiG9w0BAQsFADBh
@@ -73,6 +79,12 @@ Fdtom/DzMNU+MeKNhJ7jitralj41E6Vf8PlwUHBHQRFXGU7Aj64GxJUTFy8bJZ91
 pLiaWN0bfVKfjllDiIGknibVb63dDcY3fe0Dkhvld1927jyNxF1WW6LZZm6zNTfl
 MrY=
 -----END CERTIFICATE-----
+)EOF";
+
+// Update host: GTS WR1 only. Pinned intermediate, same reasoning as above; the
+// manifest's ECDSA signature and the image digest are what authenticate firmware,
+// TLS only moves bytes.
+const char *update_ca = R"EOF(
 -----BEGIN CERTIFICATE-----
 MIIFCzCCAvOgAwIBAgIQf9niwtIEigR0tieibQhopzANBgkqhkiG9w0BAQsFADBH
 MQswCQYDVQQGEwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExM
@@ -152,6 +164,8 @@ void MqttManager::suspendTls() {
     DEBUG_PRINTLN("[MQTT] session suspended for update TLS");
   }
 }
+
+uint32_t MqttManager::lastTlsAttemptMaxBlock() const { return _lastMqttMaxBlock; }
 
 void MqttManager::resumeTls() { _tlsSuspended = false; }
 
@@ -282,6 +296,7 @@ boolean MqttManager::reconnect() {
     // The broker now owns a TLS session, and with it the contiguous heap this
     // board needs for its next handshake. From here on the update machine must
     // not attempt HTTPS; see FirmwareUpdateManager::notifyTlsSessionStarted.
+    _tlsStarveReboots = 0; // a live session proves the heap is workable again
     updateManager.notifyTlsSessionStarted();
     publishLog("success", "MQTT", "Connesso al Broker");
     // Availability reflects the broker connection, not the sensor: the device
@@ -292,9 +307,38 @@ boolean MqttManager::reconnect() {
     publishPIDParameters();
     return true;
   } else {
-    DEBUG_PRINT("failed, rc=");
-    DEBUG_PRINT(_mqttClient.state());
-    DEBUG_PRINTLN(" (Will retry after WiFi is stable)");
+    // heap AND maxblock, on every failure, permanently. A TLS failure on this board
+    // has three possible causes that look identical from the broker - chain too large
+    // to verify, no contiguous block for the handshake, and a wrong anchor - and each
+    // one has cost hours here: -9984 with maxblock 55 KB was a chain question, the same
+    // code at 38 KB was an allocator question. Without this line the difference can only
+    // be guessed at from a field device.
+    _lastMqttMaxBlock = ESP.getMaxAllocHeap();
+    const uint32_t block = _lastMqttMaxBlock;
+    DEBUG_PRINTF(" failed, rc=%d heap=%u maxblock=%u (will retry after WiFi is stable)\n",
+                 _mqttClient.state(), (unsigned)ESP.getFreeHeap(), (unsigned)block);
+    // Reboot-to-recover, and why it is legitimate here rather than a shotgun:
+    // arduino core 2.x leaves DRAM fragmented after a failed mbedTLS handshake, and
+    // the DigiCert chain this broker serves needs ~47 KB of contiguous block. Observed
+    // on the chamber: 53236 at boot (connects), then 49140, then 45044 - and at 45 KB
+    // every attempt fails X509 forever, because each failed attempt steals a little
+    // more. Retrying cannot fix that; only a fresh heap can, and the update chunks
+    // already depend on reboots.
+    //
+    // Bounded, because a permanently wrong anchor would otherwise cycle the device:
+    // at most two recovery reboots, and the count is forgotten as soon as a
+    // connection succeeds.
+    if (block < MQTT_REBOOT_MIN_MAXBLOCK) {
+      if (_tlsStarveReboots < 2) {
+        _tlsStarveReboots++;
+        DEBUG_PRINTF("[MQTT] maxblock %u below the TLS verify floor - rebooting to "
+                     "recover the heap (try %u)\n",
+                     (unsigned)block, (unsigned)_tlsStarveReboots);
+        delay(200);
+        ESP.restart();
+      }
+      DEBUG_PRINTLN("[MQTT] heap floor not recoverable this boot - staying offline");
+    }
     return false;
   }
 }

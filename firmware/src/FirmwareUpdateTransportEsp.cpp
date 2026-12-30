@@ -48,16 +48,63 @@ extern MqttManager mqtt;
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 
-// Defined in MqttManager.cpp: one trust anchor list, not two that can drift.
-extern const char *root_ca;
+// Defined in MqttManager.cpp: the update host gets its own single-anchor bundle,
+// because parsing two anchors was measured to push the handshake over the memory
+// cliff on this board (X509 failure at maxblock 47092 while the broker connected).
+extern const char *update_ca;
 
 class EspUpdateTransport : public UpdateTransport {
 public:
+  // The manifest is 500 bytes and a failure here is instant (http.begin succeeds,
+  // GET returns -1 because the freshly associated station cannot route yet - measured
+  // at 6-7 s after boot, while the broker in the same firmware connects at ~11 s).
+  // Retrying costs no TLS memory precisely BECAUSE nothing was allocated, and it is
+  // the difference between "the update needs six reboots to fetch a manifest" and one.
   bool fetchManifest(char *buf, size_t cap, size_t &len) override {
+    for (int tryNo = 1; tryNo <= 3; ++tryNo) {
+      if (fetchManifestOnce(buf, cap, len))
+        return true;
+      DEBUG_PRINTF("[UPD] manifest attempt %d failed\n", tryNo);
+      closeStream();
+      if (tryNo == 3)
+        break;
+      // A failed TLS attempt on this core leaves the heap fragmented ASYNCHRONOUSLY:
+      // ESP.getMaxAllocHeap() here still reports the pre-handshake 55 KB while the
+      // ~47 KB the next verify needs is already gone. The broker's own last failure is
+      // the truthful number. If it fell below the verify floor, retrying this boot is
+      // self-deception - the reboot that follows is the only thing that restores the
+      // block (measured: 55284 -> BEACON kills the handshake -> retries at a real
+      // 40948 all fail BIGNUM).
+      delay(4000); // let the async TLS teardown actually finish
+      const uint32_t block =
+          mqtt.lastTlsAttemptMaxBlock() != 0 &&
+                  mqtt.lastTlsAttemptMaxBlock() < ESP.getMaxAllocHeap()
+              ? mqtt.lastTlsAttemptMaxBlock()
+              : ESP.getMaxAllocHeap();
+      if (block < MQTT_REBOOT_MIN_MAXBLOCK) {
+        DEBUG_PRINTF("[UPD] maxblock %lu below the verify floor - reboot, not retry, "
+                     "restores it\n", (unsigned long)block);
+        return false;
+      }
+    }
+    return false;
+  }
+
+  bool fetchManifestOnce(char *buf, size_t cap, size_t &len) {
     if (!open(urlManifest(), true))
       return false;
 
-    _http.begin(*_client, _url);
+    // begin() returning false and GET() returning -1 both end up as "manifest fetch
+    // failed", and they are completely different worlds (URL/HTTPClient setup versus a
+    // socket or TLS problem). Twelve instant failures on a board with 55 KB of
+    // contiguous heap proved the difference matters.
+    const bool began = _http.begin(*_client, _url);
+    DEBUG_PRINTF("[UPD] http.begin=%d url=%.90s client=%p\n", (int)began,
+                 _url.c_str(), (void *)_client);
+    if (!began) {
+      closeStream();
+      return false;
+    }
     _http.setReuse(true); // ONE session carries the manifest AND the image chunk
     _http.setTimeout(15000);
     _http.setConnectTimeout(10000);
@@ -149,6 +196,7 @@ public:
     _http.setTimeout(20000);
     _http.setConnectTimeout(10000);
     const int code = getFollowingRedirects(_http);
+    _openStatus = code;
     if (code != HTTP_CODE_OK && code != HTTP_CODE_PARTIAL_CONTENT) {
       DEBUG_PRINTF("[UPD] image GET=%d\n", code);
       closeStream();
@@ -185,17 +233,19 @@ public:
       _sessionEnd = size;
     _declared = size;
     _accepted = _resumeFrom;
-    _ioffset = _resumeFrom;
-    _secLen = 0;
-    if ((_ioffset & 4095u) != 0u) {
+    _wp = _resumeFrom;
+    _pageLen = 0;
+    _erasedBase = 0xFFFFFFFFu;
+    if ((_wp & 4095u) != 0u) {
       // Everything this file writes is sector aligned; a misaligned resume would
       // rewrite bytes a previous boot already committed and hashed.
       DEBUG_PRINTLN("[UPD] resume offset not sector aligned");
       return false;
     }
     _overLength = false;
+    _openStatus = -1;
     _started = millis();
-    _lastWitness = _ioffset;
+    _lastWitness = _wp;
     _open = true;
     return true;
   }
@@ -261,21 +311,31 @@ public:
     }
     size_t i = 0;
     while (i < len) {
-      const size_t take = (size_t)(4096 - _secLen) < (len - i) ? (size_t)(4096 - _secLen)
-                                                              : (len - i);
-      memcpy(_sec + _secLen, buf + i, take);
-      _secLen += take;
+      const size_t take = (size_t)(1024 - _pageLen) < (len - i) ? (size_t)(1024 - _pageLen)
+                                                               : (len - i);
+      if (take == 0) {
+        // _pageLen > 1024 means a staging bug, not a network condition: stop
+        // everything rather than pump uncommitted bytes into the slot forever.
+        DEBUG_PRINTLN("[UPD] staging invariant broken");
+        return false;
+      }
+      memcpy(_page + _pageLen, buf + i, take);
+      _pageLen += take;
       i += take;
-      if (_secLen == 4096 && !commitSector())
+      if (_pageLen == 1024 && !commitPage())
         return false;
     }
     _accepted += (uint32_t)len;
     return true;
   }
 
-  uint32_t committedOffset() const override { return _ioffset; }
+  // The last sector BOUNDARY fully written: bytes written beyond it sit inside a
+  // sector a resumed boot will erase and rewrite anyway, so reporting them would
+  // be a lie about what is durable.
+  uint32_t committedOffset() const override { return _wp & ~4095u; }
 
   bool overLength() const override { return _overLength; }
+  int openStatus() const override { return _openStatus; }
   uint32_t bytesWritten() const override { return _accepted; }
 
   // Network down, slot position kept: this is how a chunk ends on purpose.
@@ -296,15 +356,17 @@ public:
     _open = false;
     closeStream(); // the read-back below must not compete with a live TLS session
 
-    if (_secLen > 0) {
-      // 0xFF is erased flash. The padding is outside the declared length, so it
-      // cannot make the image look longer than the manifest promised.
-      memset(_sec + _secLen, 0xFF, (size_t)(4096 - _secLen));
-      if (!commitSector())
+    if (_pageLen > 0) {
+      // Pad to a 4-byte program unit with 0xFF (erased flash). The padding sits
+      // beyond _declared, so it is outside the hash and cannot lengthen the image.
+      const size_t pad = (4u - (_pageLen & 3u)) & 3u;
+      memset(_page + _pageLen, 0xFF, pad);
+      _pageLen += pad;
+      if (!commitPage())
         return false;
     }
-    if (_ioffset < _declared) {
-      DEBUG_PRINTF("[UPD] slot short: %lu of %lu\n", (unsigned long)_ioffset,
+    if (_wp < _declared) {
+      DEBUG_PRINTF("[UPD] slot short: %lu of %lu\n", (unsigned long)_wp,
                    (unsigned long)_declared);
       return false;
     }
@@ -319,14 +381,13 @@ public:
     bool ok = mbedtls_sha256_starts_ret(&sha, 0) == 0;
     uint32_t left = _declared;
     uint32_t at = 0;
-    static uint8_t rb[1024];
     while (ok && left > 0) {
-      const size_t want = left < sizeof(rb) ? (size_t)left : sizeof(rb);
-      if (esp_partition_read(_part, at, rb, want) != ESP_OK) {
+      const size_t want = left < sizeof(_page) ? (size_t)left : sizeof(_page);
+      if (esp_partition_read(_part, at, _page, want) != ESP_OK) {
         ok = false;
         break;
       }
-      ok = mbedtls_sha256_update_ret(&sha, rb, want) == 0;
+      ok = mbedtls_sha256_update_ret(&sha, _page, want) == 0;
       at += (uint32_t)want;
       left -= (uint32_t)want;
 #if ENABLE_TASK_WATCHDOG
@@ -378,7 +439,7 @@ public:
   // markBootable(), after the byte count and the read-back digest both matched.
   void abortImage() override {
     _open = false;
-    _secLen = 0;
+    _pageLen = 0;
     closeStream();
   }
 
@@ -394,17 +455,47 @@ private:
   // Erase immediately before each write, so resuming a sector a previous boot
   // already wrote is a rewrite rather than a mix of two images: the property that
   // makes a chunked download safe to interrupt anywhere.
-  bool commitSector() {
-    if (esp_partition_erase_range(_part, _ioffset, 4096) != ESP_OK) {
-      DEBUG_PRINTF("[UPD] erase failed at %lu\n", (unsigned long)_ioffset);
+  // Erase the whole 4 KB sector the first time a byte lands in it, then write pages
+  // into it. Resuming therefore always re-erases and rewrites a partially written
+  // sector, which is what makes an interrupted chunk safe: no sector can ever hold a
+  // mix of two images.
+  bool eraseFor(uint32_t at) {
+    const uint32_t base = at & ~4095u;
+    if (_erasedBase == base)
+      return true;
+    const esp_err_t err = esp_partition_erase_range(_part, base, 4096);
+    if (err != ESP_OK) {
+      // Every number that could explain WHICH offset this really is, plus the error
+      // name: "erase failed at <n>" alone let a wrong _wp masquerade as flash damage.
+      DEBUG_PRINTF("[UPD] erase failed at %lu: %s (part=%s size=%lu resume=%lu wp=%lu "
+                   "acc=%lu end=%lu erased=%lu)\n",
+                   (unsigned long)base, esp_err_to_name(err),
+                   _part ? _part->label : "?", _part ? (unsigned long)_part->size : 0,
+                   (unsigned long)_resumeFrom, (unsigned long)_wp,
+                   (unsigned long)_accepted, (unsigned long)_sessionEnd,
+                   (unsigned long)_erasedBase);
       return false;
     }
-    if (esp_partition_write(_part, _ioffset, _sec, 4096) != ESP_OK) {
-      DEBUG_PRINTF("[UPD] write failed at %lu\n", (unsigned long)_ioffset);
+    _erasedBase = base;
+    return true;
+  }
+
+  bool commitPage() {
+    if (!eraseFor(_wp))
+      return false;
+    if (esp_partition_write(_part, _wp, _page, 1024) != ESP_OK) {
+      DEBUG_PRINTF("[UPD] write failed at %lu\n", (unsigned long)_wp);
       return false;
     }
-    _ioffset += 4096;
-    _secLen = 0;
+    _wp += 1024;
+    // Reset the staging counter. Its absence here was the bug that cost a whole
+    // evening: writeChunk computes take = 1024 - _pageLen, so with _pageLen pinned
+    // at 1024 it re-committed the SAME page forever - _accepted stayed at 1024 while
+    // _wp marched 1536 sectors to the end of the slot and died in
+    // ESP_ERR_INVALID_SIZE. The host suite could never see it: FakeTransport models
+    // the interface, not this file. If it breaks again the invariant assert below
+    // fails the write instead of rewriting flash for 20 seconds.
+    _pageLen = 0;
 #if ENABLE_TASK_WATCHDOG
     esp_task_wdt_reset();
 #endif
@@ -455,7 +546,7 @@ private:
                  url.c_str());
     if (_client == nullptr) {
       _client = new WiFiClientSecure();
-      _client->setCACert(root_ca);
+      _client->setCACert(update_ca);
     }
     _url = url;
     return true;
@@ -471,16 +562,26 @@ private:
   uint32_t _declared = 0;   // the release's total length
   uint32_t _sessionEnd = 0; // where this boot's chunk stops
   uint32_t _accepted = 0;   // bytes taken from the network
-  uint32_t _ioffset = 0;    // bytes committed to flash, sector aligned
   uint32_t _resumeFrom = 0;
   bool _overLength = false;
+  int _openStatus = -1;
   unsigned long _started = 0;
   uint32_t _lastWitness = 0;
   bool _open = false;
 
   const esp_partition_t *_part = nullptr;
-  uint8_t _sec[4096]; // one sector staged in .bss: no allocation to lose
-  size_t _secLen = 0;
+  // ONE flash page (1024 B) staged in .bss, and the same buffer reused for the
+  // read-back hash. Not smaller and not bigger, for two measured reasons: a flash
+  // program write must be a multiple of 4 bytes, and the board's TLS handshake
+  // needs every KB of contiguity it can get - the first build of this design carried
+  // a 4096-byte sector buffer plus a 1024-byte read buffer and the broker handshake
+  // then began failing X509 at boot on the same network that had worked hours
+  // earlier. Sectors are still erased whole (see eraseFor()); only the staging
+  // granularity changed.
+  uint8_t _page[1024];
+  size_t _pageLen = 0;
+  uint32_t _wp = 0;            // next write position in the slot
+  uint32_t _erasedBase = 0xFFFFFFFFu; // the 4 KB sector currently erased
   char _digestHex[65] = {0};
   bool _ended = false;
 };
