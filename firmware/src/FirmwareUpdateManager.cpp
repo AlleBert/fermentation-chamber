@@ -131,6 +131,24 @@ void FirmwareUpdateManager::update(unsigned long nowMs, uint32_t nowEpoch) {
   if (!_journal || !_transport)
     return;
 
+  // Nothing below may run on an unsynced clock. leaseLive(), the manifest
+  // issuedAt/expiresAt validation and the "lease expired before download" branch all
+  // compare an epoch, and epoch=10 answers every one of them with "expired" - so a
+  // resumable download (live lease, cached signed manifest, committed bytes in the
+  // slot) dies as "download not resumable", and a fresh request dies as CANCELLED,
+  // neither of them true. Measured on the chamber 2027-01-02: loop() ticks ~1 s after
+  // System Ready, SNTP lands ~10-20 s after association, and every boot whose state
+  // was DOWNLOADING skipped the boot-window clock wait (it was written for
+  // PENDING/DEFERRED) and ran straight into that false verdict.
+  if (!UpdateJournal::clockIsValid(nowEpoch)) {
+    static bool warned = false;
+    if (!warned) {
+      warned = true;
+      DEBUG_PRINTLN("[UPD] clock not synced - no time decision until it is");
+    }
+    return;
+  }
+
   // Outside the clean window no HTTPS is attempted at all: neither the
   // availability poll nor the install fetch. The failure mode is not "slow", it
   // is a BIGNUM allocation error that surfaces as a certificate problem, and a

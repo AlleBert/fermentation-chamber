@@ -2955,6 +2955,48 @@ TEST(update_recovers_a_journal_left_mid_verify) {
   CHECK(!h.journal.leaseLive(h.now));
 }
 
+TEST(update_waits_for_the_clock_before_reading_a_live_lease) {
+  // Chamber, 2027-01-02 15:40:30: a resumable job died with "download not resumable"
+  // because the first loop() tick after a reboot ran with an UNSYNCED epoch,
+  // leaseLive(garbage) answered "expired", and the orphan guard then discarded a
+  // download that was alive, leased and had its signed manifest cached. No clock
+  // artefact may ever be the evidence that an operator's job is dead.
+  Harness h(1764300000u);
+  h.transport.manifest = manifestJson(goodManifest());
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  CHECK(h.journal.transition(UpdateState::DOWNLOADING, otaNewVersion().c_str(),
+                             "streaming image"));
+  h.journal.cacheManifest(h.transport.manifest.c_str(),
+                          h.transport.manifest.size());
+  h.journal.setImageOffset(4096);
+
+  // The unsynced-clock tick, exactly as loop() delivers it: nothing is decided.
+  h.mgr.update(1000, 10u);
+  CHECK(h.journal.state() == UpdateState::DOWNLOADING);
+  CHECK(!h.mgr.rebootForFetch());
+
+  // Once the clock lands the same job RESUMES from 4096 - not from zero, not
+  // FAILED. The cached manifest carries it, so no manifest re-fetch is spent.
+  h.mgr.update(2000, h.now);
+  CHECK(h.journal.state() != UpdateState::FAILED);
+  CHECK(h.transport.resumeFrom == 4096u);
+  CHECK(h.transport.fetches == 0);
+}
+
+TEST(update_never_cancels_a_pending_request_on_an_unsynced_clock) {
+  // The same defect's PENDING shape: the "lease expired before download" branch
+  // would fire on epoch=10 and discard a request with half its lease still whole.
+  Harness h(1764300000u);
+  CHECK(h.mgr.request("req-1", otaNewVersion().c_str(), h.now, 600));
+  h.mgr.update(1000, 10u);
+  CHECK(h.journal.state() != UpdateState::CANCELLED);
+  CHECK(h.journal.state() != UpdateState::FAILED);
+
+  // Valid clock again and the machine proceeds as it always has.
+  h.mgr.update(2000, h.now);
+  CHECK(h.transport.fetches == 1);
+}
+
 TEST(update_retries_a_transient_failure_within_a_boot_budget) {
   // Semantics proven by the chamber's first long chunked run: ONE network failure is
   // not a failed update. Manifest fetch failures burn a stall and reboot for a
