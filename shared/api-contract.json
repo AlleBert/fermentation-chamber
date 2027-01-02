@@ -81,7 +81,9 @@
         "cycle_cost": "number",
         "ip": "string",
         "version": "string",
-        "sensor": "string"
+        "sensor": "string",
+        "reset_reason": "string",
+        "reboot_count": "number"
       },
       "example": {
         "temperature": 25.5,
@@ -99,14 +101,17 @@
       }
     },
     "GET /api/update/status": {
-      "description": "Update journal state for this device: state, release id, request id, reason, boot attempts, lease expiry. Read-only; requests are made over MQTT.",
+      "description": "Update journal state for this device: state, release id, request id, reason, boot attempts, lease expiry, and the chunked-download position (image_offset/image_size, with image_size 0 until this boot validated a manifest). Read-only; requests are made over MQTT.",
       "response": {
         "state": "string",
         "release_id": "string",
         "request_id": "string",
         "reason": "string",
         "boot_attempts": "number",
-        "lease_expires_at": "number"
+        "lease_expires_at": "number",
+        "image_offset": "number",
+        "image_size": "number",
+        "stall_count": "number"
       },
       "example_response": {
         "state": "staged",
@@ -523,7 +528,9 @@
         "sensor": "string",
         "setpoints": "object {temperature, humidity}",
         "limits": "object",
-        "humidity_debug": "object"
+        "humidity_debug": "object",
+        "reset_reason": "string",
+        "reboot_count": "number"
       }
     },
     "chamber/<deviceId>/update/request": {
@@ -559,7 +566,10 @@
         "available_release": "string",
         "available_version": "string",
         "availability_reason": "string",
-        "installed_version": "string"
+        "installed_version": "string",
+        "image_offset": "number",
+        "image_size": "number",
+        "stall_count": "number"
       }
     },
     "chamber/<deviceId>/set": {

@@ -1,4 +1,5 @@
 #include "MqttManager.h"
+#include "BootReporter.h"
 #include "APIHandler.h"
 #include "DisplayManager.h"
 #include "RuntimeConfig.h"
@@ -807,7 +808,7 @@ void MqttManager::publishUpdateStatus() {
   // ~340 bytes, so serializeJson overflowed and update/status carried "{}" from
   // then on - the one topic an operator watches during an update. Measured
   // length on the board: ~300; 640 leaves room for the reason strings to grow.
-  StaticJsonDocument<640> doc;
+  StaticJsonDocument<768> doc;
   doc["state"] = updateStateText(s);
   doc["release_id"] = updateJournal.releaseId();
   doc["request_id"] = updateJournal.requestId();
@@ -822,6 +823,14 @@ void MqttManager::publishUpdateStatus() {
   doc["availability_reason"] = updateManager.availabilityReason();
   doc["installed_version"] = FIRMWARE_VERSION;
   doc["firmware_version"] = FIRMWARE_VERSION;
+  // Where the chunked download actually is. A retained journal that says
+  // "resuming image" without the offset left the operator staring at a spinner:
+  // on 2027-01-02 the download had completed and nobody watching the dashboard
+  // could tell progress from stall. image_size is 0 on a boot that never loaded
+  // a manifest (skipped window): the UI must not divide by it.
+  doc["image_offset"] = updateJournal.imageOffset();
+  doc["image_size"] = updateManager.manifestSize();
+  doc["stall_count"] = updateJournal.resumeStalls();
 
   String buffer;
   serializeJson(doc, buffer);
@@ -867,6 +876,9 @@ void MqttManager::publishStatus(float temp, float hum, bool heater,
     doc["ip"] = WiFi.localIP().toString();
     doc["uptime"] = uptimeSeconds();
     doc["version"] = FIRMWARE_VERSION;
+    // Boot observability: WHY the device last restarted and how often it has.
+    doc["reset_reason"] = bootReporter.reason();
+    doc["reboot_count"] = bootReporter.count();
     doc["sensor"] = "SHT40";
     doc["rssi"] = WiFi.RSSI();
     doc["heater_power"] = HEATER_TOTAL_POWER;

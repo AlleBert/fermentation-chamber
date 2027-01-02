@@ -635,6 +635,17 @@ cannot be allocated next to a TLS session on a board where even a 4 KB block fai
 Chunking costs nothing in RAM and is strictly more robust, because it survives the
 link dying at any byte.
 
+#### Progress and reboot telemetry (since 1.1.13)
+
+`update/status` now carries `image_offset`, `image_size` and `stall_count`: the
+chunked download is a number on the dashboard, not a spinner. `image_size` is 0 on
+a boot that never validated a manifest (e.g. the window was skipped for lack of a
+clock) - the UI must not divide by it, and does not. `status` carries
+`reset_reason` (string: `poweron`, `sw_cpu`, `panic`, `task_wdt`, `brownout`, ...)
+and `reboot_count` (NVS `sys` namespace; 0 if NVS is unwritable, which is itself
+the finding). The autotune-start crash of 2027-01-02 reboots invisible-from-network
+is exactly what this closes: the next such event names itself in one broker read.
+
 #### USB flash silently keeps booting the OLD slot (otadata offset trap)
 
 `partitions_ota.csv` starts `nvs` at 0x9000 with size 0x4000, which places **otadata

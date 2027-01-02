@@ -1,4 +1,5 @@
 #include "APIHandler.h"
+#include "BootReporter.h"
 #include "HumidityControl.h" // autotuneReason()
 #include "PIDAutotune.h"
 #include "RuntimeConfig.h"
@@ -97,6 +98,8 @@ String APIHandler::getStatusJson(NetworkLink *network) {
     doc["ip"] = "0.0.0.0";
   }
   doc["version"] = FIRMWARE_VERSION;
+  doc["reset_reason"] = bootReporter.reason();
+  doc["reboot_count"] = bootReporter.count();
   doc["sensor"] = "SHT40";
 
   // Add safety limits
@@ -452,13 +455,16 @@ bool APIHandler::handleHumidityAutotuneAbort(String &responseMsg) {
 }
 
 String APIHandler::getUpdateStatusJson() {
-  StaticJsonDocument<320> doc;
+  StaticJsonDocument<448> doc;
   doc["state"] = updateStateText(updateJournal.state());
   doc["release_id"] = updateJournal.releaseId();
   doc["request_id"] = updateJournal.requestId();
   doc["reason"] = updateJournal.reason();
   doc["boot_attempts"] = updateJournal.bootAttempts();
   doc["lease_expires_at"] = updateJournal.leaseExpiresAt();
+  doc["image_offset"] = updateJournal.imageOffset();
+  doc["image_size"] = updateManager.manifestSize();
+  doc["stall_count"] = updateJournal.resumeStalls();
 
   String response;
   serializeJson(doc, response);
