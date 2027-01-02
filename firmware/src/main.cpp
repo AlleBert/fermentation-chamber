@@ -201,8 +201,14 @@ void setup() {
   // The clock first: a manifest is validated against issuedAt/expiresAt, and an
   // unsynced SNTP would fail a perfectly good release (and release the lease,
   // which is the difference between "retry me" and "give up").
+  // DOWNLOADING joins the wait for the same reason PENDING and DEFERRED have it:
+  // this is a job that needs the clock to be judged correctly. Without it a boot
+  // that resumes a chunked download judged its own lease with epoch=10 (see
+  // FirmwareUpdateManager::update) - the "download not resumable" failure of
+  // 2027-01-02 was that verdict.
   if (updateManager.state() == UpdateState::PENDING ||
-      updateManager.state() == UpdateState::DEFERRED) {
+      updateManager.state() == UpdateState::DEFERRED ||
+      updateManager.state() == UpdateState::DOWNLOADING) {
     // Long enough to actually matter: SNTP on this network has been observed
     // landing 10-20 s after association, and setup() ran with epoch=10 twice,
     // which skipped the whole window and left the request parked. 25 s is cheap
