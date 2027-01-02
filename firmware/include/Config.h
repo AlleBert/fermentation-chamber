@@ -61,7 +61,7 @@
 // whole hardening branch, so a flashed device reported the same version before
 // and after an update: there was no way to tell from the status payload whether
 // a flash had actually taken.
-#define FIRMWARE_VERSION "1.1.10"
+#define FIRMWARE_VERSION "1.1.11"
 
 // ============================================
 // MQTT Configuration (HiveMQ Cloud)
@@ -175,10 +175,19 @@
 #define AUTOTUNE_STABILITY_THRESHOLD 0.1f // °C - max variation for stability
 #endif
 #ifndef AUTOTUNE_STEP_DELTA
-#define AUTOTUNE_STEP_DELTA 10.0f         // °C - target temperature rise
+// 5 °C, was 10: the step defines how far the open-loop excursion runs from the
+// operating point. The chamber works 22-30 C, and a tune wants its model where
+// the loop will live; a shorter step also costs less heating time and less
+// residual overshoot. FOPDT is fitted on rise slope, not step size, so the
+// information lost is second-order curvature.
+#define AUTOTUNE_STEP_DELTA 5.0f          // °C - target temperature rise
 #endif
 #ifndef AUTOTUNE_VALIDATION_TIME
-#define AUTOTUNE_VALIDATION_TIME 900000   // ms - 15 minutes validation
+// 5 minutes, was 15: the overshoot guard (AUTOTUNE_MAX_OVERSHOOT) and the
+// oscillation detector act inside the window, so the check that matters is
+// "does it cross the setpoint badly", and that reveals itself in the first
+// minutes. 15 bought no additional protection, only waiting.
+#define AUTOTUNE_VALIDATION_TIME 300000   // ms - 5 minutes validation
 #endif
 #ifndef AUTOTUNE_OSC_DEADBAND_C
 #define AUTOTUNE_OSC_DEADBAND_C 0.15f    // °C - swing that counts as real motion
@@ -202,7 +211,12 @@
 #define AUTOTUNE_SAFETY_FACTOR 0.7f       // Safety factor for Kp calculation
 #endif
 #ifndef AUTOTUNE_MAX_DURATION
-#define AUTOTUNE_MAX_DURATION 2700000     // ms - 45 minutes max total time
+// 20 minutes, was 45: with step 5 °C and validation 5 min, a chamber that has
+// not committed by here is fighting its own heater, and a bounded global
+// timeout is the difference between "the tune is taking long" and "the SSR is
+// cycled by a stuck state machine". The host suite runs the FSM against this
+// exact constant, so the budget is a tested property, not a comment.
+#define AUTOTUNE_MAX_DURATION 1200000     // ms - 20 minutes max total time
 #endif
 #ifndef AUTOTUNE_LOG_FILE
 #define AUTOTUNE_LOG_FILE "/autotune_log.csv"
