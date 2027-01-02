@@ -98,6 +98,50 @@ export function UpdatePanel() {
                 )}
             </dl>
 
+            {state === 'downloading' && (
+                (() => {
+                    const off = updateStatus?.image_offset ?? 0;
+                    const size = updateStatus?.image_size ?? 0;
+                    const stalls = updateStatus?.stall_count ?? 0;
+                    const pct = size > 0 ? Math.min(100, Math.round((off / size) * 100)) : null;
+                    return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                                <span>Download in corso{pct !== null ? ` — ${pct}%` : ' — in corso'}</span>
+                                {size > 0 && (
+                                    <span style={{ opacity: 0.7 }}>
+                                        {off.toLocaleString('it-IT')} / {size.toLocaleString('it-IT')} byte
+                                    </span>
+                                )}
+                            </div>
+                            <div style={{ height: 6, borderRadius: 3, background: 'var(--color-gray-100)', overflow: 'hidden' }}>
+                                <div style={{
+                                    height: '100%',
+                                    width: `${pct ?? 8}%`,
+                                    background: 'var(--color-rose, #D48C9E)',
+                                    transition: 'width 0.6s ease',
+                                    ...(pct === null ? { opacity: 0.5 } : {})
+                                }} />
+                            </div>
+                            {stalls > 0 && (
+                                <span style={{ fontSize: 11, opacity: 0.7 }}>
+                                    {stalls} riav{stalls === 1 ? 'vio' : 'vii'} senza progresso (il radio è il solito nervoso)
+                                </span>
+                            )}
+                        </div>
+                    );
+                })()
+            )}
+
+            {telemetry?.reset_reason && (
+                <p style={{ margin: 0, fontSize: 11, opacity: 0.65 }}>
+                    Ultimo avvio: <code>{telemetry.reset_reason}</code>
+                    {typeof telemetry.reboot_count === 'number' && telemetry.reboot_count > 0 && (
+                        <> · avvio n. {telemetry.reboot_count}</>
+                    )}
+                </p>
+            )}
+
             <button
                 className="btn btn-primary"
                 onClick={request}

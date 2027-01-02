@@ -2,6 +2,7 @@
 // Fermentation Chamber Control System - ESP32
 
 #include "APIHandler.h"
+#include "BootReporter.h"
 #include "BootView.h"
 #include "Config.h"
 #include "ControlLogic.h"
@@ -65,8 +66,13 @@ void setup() {
 #ifdef ARDUINO_ARCH_ESP32
   // One line, and it is the difference between "the board rebooted" and
   // "the board rebooted because the loop task stack overflowed". Every
-  // field mystery reboot starts by reading this back.
-  DEBUG_PRINTF("[BOOT] reset reason: %d\n", (int)esp_reset_reason());
+  // field mystery reboot starts by reading this back. Since 1.1.13 the same
+  // truth reaches the broker (status.reset_reason / status.reboot_count), not
+  // just whoever held a serial cable: the autotune-start reboot of 2027-01-02
+  // was invisible for exactly this reason.
+  bootReporter.begin();
+  DEBUG_PRINTF("[BOOT] reset reason: %s (boot #%lu)\n", bootReporter.reason(),
+               (unsigned long)bootReporter.count());
 #endif
 
   // Initialize LittleFS for logging and data

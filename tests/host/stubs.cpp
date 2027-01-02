@@ -1,5 +1,6 @@
 // Implementations backing the host stubs. See stub/Arduino.h for why.
 #include "stub/Arduino.h"
+#include "esp_system.h"
 #include "stub/LittleFS.h"
 #include "stub/Preferences.h"
 #include "RuntimeConfig.h"
@@ -101,6 +102,8 @@ bool Preferences::clear() {
 }
 
 bool Preferences::begin(const char *name, bool readOnly) {
+  if (g_nvs.failNext)
+    return false; // like a damaged NVS partition: the open itself fails
   ns_ = name;
   // Faithful to the real library: a read-only open of a namespace that was
   // never created fails, and the caller skips its whole body.
@@ -137,6 +140,10 @@ PUT(float, putFloat)
 GET(float, getFloat, 0.0f)
 PUT(uint32_t, putUInt)
 GET(uint32_t, getUInt, 0u)
+
+// ------------------------------------------------------------- esp_system stub
+esp_reset_reason_t g_stubResetReason = ESP_RST_POWERON;
+esp_reset_reason_t esp_reset_reason() { return g_stubResetReason; }
 PUT(unsigned long, putULong)
 GET(unsigned long, getULong, 0ul)
 PUT(unsigned long long, putULong64)

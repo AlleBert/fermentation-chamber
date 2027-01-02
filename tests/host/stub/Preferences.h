@@ -20,6 +20,7 @@
 struct NetConfig;
 
 struct NvsStore {
+  bool failNext = false; // tests simulate an unwritable NVS partition
   std::map<std::string, std::string> kv; // "namespace|key" -> raw bytes
   std::map<std::string, bool> created;   // namespace -> exists on "flash"
 
@@ -40,6 +41,7 @@ struct NvsStore {
 extern NvsStore g_nvs;
 
 class Preferences {
+private:
 public:
   bool begin(const char *name, bool readOnly = false);
   void end();

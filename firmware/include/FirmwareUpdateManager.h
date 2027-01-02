@@ -155,6 +155,12 @@ public:
   static bool digestsMatch(const char *computed, const char *expected);
   static char lowerNibble(char c);
 
+ public:
+  // Declared size of the manifest this boot validated (cached or fetched), 0 if
+  // none. With journal.imageOffset() it is the download progress an operator
+  // can watch; reporting a size the boot never saw would be a guess.
+  uint32_t manifestSize() const { return _haveManifest ? _manifest.size : 0u; }
+
 private:
   static bool s_isQuiescent(UpdateState s) {
     return s == UpdateState::IDLE || s == UpdateState::SUCCEEDED ||

@@ -23,6 +23,11 @@ struct SystemStatus {
   bool fanState;
   ControlMode mode;
   uint32_t uptime;
+  // Why the device last restarted ("sw_cpu", "brownout", "poweron", ...) and
+  // how many boots it has lived: the reboot that ate the 2027-01-02 autotune
+  // was invisible from the network; now it has a name and a number.
+  String resetReason;
+  uint32_t rebootCount;
   uint8_t errorCount;
   String errors[5]; // Max 5 error messages
 };

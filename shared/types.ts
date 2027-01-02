@@ -16,6 +16,9 @@ export interface UpdateStatus {
     available_version?: string;
     availability_reason?: string;
     installed_version?: string;
+    image_offset?: number;
+    image_size?: number;
+    stall_count?: number;
 }
 
 export interface RearmAck {
@@ -59,6 +62,8 @@ export interface SystemStatus {
     mode: 'auto' | 'manual';
     errors?: string[];
     uptime: number;
+    reset_reason?: string;
+    reboot_count?: number;
     // System Info (optional as they are static)
     ip?: string;
     version?: string;

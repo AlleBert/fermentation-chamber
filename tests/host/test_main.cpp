@@ -12,6 +12,8 @@
 
 #include "AuthLockout.h"
 #include "AuthToken.h"
+#include "BootReporter.h"
+#include "esp_system.h"
 #include "ControlLogic.h"
 #include "HumidityControl.h"
 #include "LongPressReset.h"
@@ -2682,10 +2684,41 @@ TEST(retained_status_payload_fits) {
   probe["availability_reason"] = reason;
   probe["installed_version"] = FIRMWARE_VERSION;
   probe["firmware_version"] = FIRMWARE_VERSION;
+  probe["image_offset"] = 983040u;
+  probe["image_size"] = 1300032u;
+  probe["stall_count"] = 3;
   std::string out;
   serializeJson(probe, out);
   // Keep in sync with MqttManager::publishUpdateStatus.
-  CHECK(out.size() < 640);
+  CHECK(out.size() < 768);
+}
+
+TEST(boot_reporter_names_and_counts_restarts) {
+  // The autotune-start reboot of 2027-01-02 was undiagnosable from the network:
+  // the reason lived in serial only. BootReporter puts it on the wire; this test
+  // is the difference between a guess and a fact one status call away.
+  extern esp_reset_reason_t g_stubResetReason;
+  BootReporter br;
+  g_stubResetReason = ESP_RST_BROWNOUT;
+  g_nvs.reset(); // like a device with no "sys" namespace yet
+  br.begin();
+  CHECK(std::string(br.reason()) == "brownout");
+  CHECK(br.count() == 1u); // first observed boot of this NVS lifetime
+
+  // The NEXT begin() is the next boot: the count must survive it, the reason
+  // must follow the new reset.
+  g_stubResetReason = ESP_RST_TASK_WDT;
+  BootReporter br2;
+  br2.begin();
+  CHECK(br2.count() == 2u);
+  CHECK(std::string(br2.reason()) == "task_wdt");
+
+  // An unwritable NVS reports count 0 instead of inventing a history.
+  g_nvs.failNext = true;
+  BootReporter br3;
+  br3.begin();
+  CHECK(br3.count() == 0u);
+  g_nvs.failNext = false; // the store is shared with every later test
 }
 
 TEST(journal_refuses_a_lease_without_a_clock) {
