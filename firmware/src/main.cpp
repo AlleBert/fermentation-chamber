@@ -209,19 +209,31 @@ void setup() {
   if (updateManager.state() == UpdateState::PENDING ||
       updateManager.state() == UpdateState::DEFERRED ||
       updateManager.state() == UpdateState::DOWNLOADING) {
-    // Long enough to actually matter: SNTP on this network has been observed
-    // landing 10-20 s after association, and setup() ran with epoch=10 twice,
-    // which skipped the whole window and left the request parked. 25 s is cheap
-    // here - the chamber is disarmed after a reboot regardless, and this wait only
-    // happens when an update is pending.
+    // 45 s, was 25. Measured on the chamber 2027-01-02: SNTP started landing at
+    // 30-45 s, the 25 s wait expired on every boot, the loop then rebooted as soon
+    // as the clock DID arrive - and the cycle never converged (online ~40 s,
+    // offline ~25 s, indefinitely): a livelock where every boot reboots to get a
+    // window and every window dies waiting for a clock that lands just after it.
+    // 45 s covers the observed arrivals; the chamber is disarmed during a reboot
+    // cycle anyway, and this wait only happens when an update is pending.
     const unsigned long t0 = millis();
     while (!UpdateJournal::clockIsValid((uint32_t)time(nullptr)) &&
-           millis() - t0 < 25000) {
+           millis() - t0 < 45000) {
       network.update();  // SNTP completes on the WiFi task; service it
       delay(100);
     }
-    if (!UpdateJournal::clockIsValid((uint32_t)time(nullptr)))
+    if (!UpdateJournal::clockIsValid((uint32_t)time(nullptr))) {
       DEBUG_PRINTLN("[UPD] no clock in the boot window - keeping the request");
+      // A skipped window must not be free. The manager's stall budget only sees
+      // boots whose fetch RAN; a boot that never reached the fetch because SNTP
+      // was dead charged nothing, so a network with slow NTP could cycle the
+      // chamber for the whole lease without ever deciding anything. Charge it one
+      // zero-progress boot: after UPDATE_MAX_RESUME_STALLS of them the job fails
+      // loudly ("no clock at fetch time") instead of livelocking quietly.
+      if (updateJournal.bumpResumeStall() >= UPDATE_MAX_RESUME_STALLS)
+        updateJournal.transition(UpdateState::FAILED, updateJournal.releaseId(),
+                                 "no clock at fetch time");
+    }
 
     // Clock is not the only thing that has to be up. One attempt failed in 0 ms
     // (GET=-1 in the same second as the open): the window had opened ~4 s after
