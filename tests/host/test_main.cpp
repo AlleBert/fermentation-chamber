@@ -1662,7 +1662,8 @@ TEST(humidity_duty_delivered_matches_duty_requested) {
 // sample, a short step divided by zero, and a cold chamber was refused - the one
 // case a tune is wanted.
 static bool runAutotune(PIDAutotune &at, float heatRatePerMin, float &temp,
-                        int maxSeconds, AutotuneState &finalState) {
+                        int maxSeconds, AutotuneState &finalState,
+                        int *ticksOut = nullptr) {
   bool heaterEverOn = false;
   int secondsHeating = 0;
   for (int i = 0; i < maxSeconds; i++) {
@@ -1687,8 +1688,11 @@ static bool runAutotune(PIDAutotune &at, float heatRatePerMin, float &temp,
 
     at.update(temp);
     finalState = at.getState();
-    if (finalState == AT_COMMIT)
+    if (finalState == AT_COMMIT) {
+      if (ticksOut)
+        *ticksOut = i;
       return true; // updateCommit() sets success on this same tick
+    }
     if (finalState == AT_ABORT || (finalState == AT_IDLE && i > 5))
       return false;
   }
@@ -1705,7 +1709,8 @@ TEST(autotune_reaches_commit_on_a_plant_that_heats_slowly) {
   CHECK(at.startAutotune());
   // 1.5 °C/min: an ordinary chamber, and twice what the old rate limit allowed.
   serialClear();
-  bool committed = runAutotune(at, 1.5f, temp, 40 * 60, st);
+  bool committed =
+      runAutotune(at, 1.5f, temp, (int)(AUTOTUNE_MAX_DURATION / 1000), st);
   if (!committed) {
     size_t pos = 0, n = 0;
     std::string s = g_serial;
@@ -1721,6 +1726,34 @@ TEST(autotune_reaches_commit_on_a_plant_that_heats_slowly) {
   at.update(temp); // let the commit finish
   CHECK(at.getResults().success);
   CHECK(st == AT_COMMIT || st == AT_IDLE);
+}
+
+TEST(autotune_short_budget_leaves_headroom) {
+  // The shortened numbers (step 5, validation 5 min, cap 20 min) must fit an
+  // ordinary slow chamber with real margin - a cap you brush against is a cap
+  // that will timeout a slightly slower plant in the field. Derived from the
+  // constants themselves, so retuning one is checked against the others.
+  PIDAutotune at;
+  at.begin();
+  clockSet(0);
+  g_fs.reset();
+  float temp = 25.0f;
+  AutotuneState st = AT_IDLE;
+  CHECK(at.startAutotune());
+  int ticks = 0;
+  bool committed =
+      runAutotune(at, 1.5f, temp, (int)(AUTOTUNE_MAX_DURATION / 1000), st,
+                  &ticks);
+  CHECK(committed);
+  CHECK(std::string(at.getResults().errorMessage).find("Timeout") ==
+        std::string::npos);
+  OBSERVE("commit a %d s su cap %d s", ticks, (int)(AUTOTUNE_MAX_DURATION / 1000));
+  CHECK(ticks * 1000 < (AUTOTUNE_MAX_DURATION * 8) / 10); // 80% headroom rule
+  at.update(temp); // the commit completes on this tick, as everywhere else
+  // And the shorter step really bounds the excursion: peak must stay near
+  // start + AUTOTUNE_STEP_DELTA, nowhere near the 45 C emergency floor.
+  CHECK(at.getResults().success);
+  CHECK(temp < 25.0f + AUTOTUNE_STEP_DELTA + 8.0f);
 }
 
 TEST(autotune_aborts_on_real_oscillation_only) {

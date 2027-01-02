@@ -8,6 +8,23 @@ import { apiClient } from '../api/client';
 import { isDeviceHosted } from '../api/mode';
 import { SystemStatus } from '../../../shared/types';
 
+// What each device FSM state means for a human: the firmware publishes
+// English enum names ("Checking Stability", "Heating", ...). "Stato: Heating
+// (23%)" tells an operator nothing about why the SSR is at full power, and a
+// calibration that looks like a fault gets cancelled out of fear. Unknown
+// states fall back to the raw string so a firmware rename degrades to today's
+// behaviour instead of showing nothing.
+const AT_PHASES: Record<string, { title: string; detail: string }> = {
+    'Idle': { title: 'Pronta', detail: 'Nessuna calibrazione in corso.' },
+    'Checking Stability': { title: 'Verifico che la temperatura sia stabile', detail: 'Circa 2 minuti fermi: la misura ha senso solo dalla quiete.' },
+    'Heating': { title: 'Rodaggio: serpentina accesa a piena potenza', detail: 'Normale, è la misura: si scala di circa 5 °C per capire quanto tempo impiega la camera a scaldarsi.' },
+    'Cooling': { title: 'Raffreddamento naturale', detail: 'Serpentina spenta: si misura quanto calore la camera trattiene.' },
+    'Calculating Parameters': { title: 'Calcolo dei parametri', detail: 'Dalle misure si ricava il modello della camera (tempo morto, inerzia, guadagno).' },
+    'Validating': { title: 'Prova con i nuovi parametri', detail: 'Circa 5 minuti in closed loop: se la temperatura supera di 0,5 °C il target, la calibrazione si annulla da sola e i parametri restano quelli di prima.' },
+    'Saving': { title: 'Salvataggio', detail: 'I nuovi parametri vengono scritti in memoria non volatile.' },
+    'Aborted': { title: 'Calibrazione interrotta', detail: 'I parametri precedenti restano attivi. Il log della camera riporta il motivo.' },
+};
+
 interface PIDControlCardProps {
     status: SystemStatus | null;
 }
@@ -37,6 +54,12 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
     const [autotuneRunning, setAutotuneRunning] = useState(false);
     const [autotuneState, setAutotuneState] = useState('Idle');
     const [autotuneProgress, setAutotuneProgress] = useState(0);
+
+    // Before/after bookkeeping for the result toast: the device publishes no
+    // "results" object, so the UI snapshots the live PID at start and compares
+    // at completion. No change after a run that ended = it aborted.
+    const pidBeforeAtRef = useRef<{ kp: number; ki: number; kd: number } | null>(null);
+    const atWasRunningRef = useRef(false);
 
     const [humAutotuneRunning, setHumAutotuneRunning] = useState(false);
     const [humAutotuneState, setHumAutotuneState] = useState('0');
@@ -82,6 +105,22 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
         if (at) {
             // Se non sta correndo, resettiamo entrambi i flag locali
             if (!at.running) {
+                if (atWasRunningRef.current) {
+                    const before = pidBeforeAtRef.current;
+                    const after = pidParams || status?.pid;
+                    if (before && after) {
+                        const changed = Math.abs(after.kp - before.kp) > 0.001 ||
+                            Math.abs(after.ki - before.ki) > 0.001 ||
+                            Math.abs(after.kd - before.kd) > 0.001;
+                        if (changed) {
+                            showToast(`Calibrazione completata: Kp ${after.kp.toFixed(2)}, Ki ${after.ki.toFixed(2)}, Kd ${after.kd.toFixed(2)} (prima: ${before.kp.toFixed(2)} / ${before.ki.toFixed(2)} / ${before.kd.toFixed(2)})`, 'success');
+                        } else {
+                            showToast('Calibrazione terminata senza applicare parametri: è stata annullata, il motivo è nel log della camera', 'error');
+                        }
+                    }
+                }
+                pidBeforeAtRef.current = null;
+                atWasRunningRef.current = false;
                 setAutotuneRunning(false);
                 setHumAutotuneRunning(false);
                 return;
@@ -89,6 +128,7 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
 
             // Se sta correndo, aggiorniamo solo quello del tipo corrispondente
             if (at.type === 'thermal') {
+                atWasRunningRef.current = true;
                 setAutotuneRunning(true);
                 setAutotuneState(at.state);
                 setAutotuneProgress(at.progress);
@@ -204,7 +244,10 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
             showToast('Richiesta avvio calibrazione inviata', 'info');
 
             // Anticipiamo lo stato localmente per UI reattiva
-            if (type === 'temp') setAutotuneRunning(true);
+            if (type === 'temp') {
+                pidBeforeAtRef.current = { ...localPid };
+                setAutotuneRunning(true);
+            }
             else setHumAutotuneRunning(true);
         } catch (e) {
             showToast('Errore invio comando', 'error');
@@ -390,10 +433,15 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
                             </ul>
                         </div>
 
-                        {autotuneRunning && (
+                        {autotuneRunning && (() => {
+                            const phase = AT_PHASES[autotuneState] ?? {
+                                title: autotuneState,
+                                detail: 'Calibrazione in corso.'
+                            };
+                            return (
                             <div className="status-box running" style={{ marginBottom: '16px' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <strong>Stato: {autotuneState} ({autotuneProgress}%)</strong>
+                                    <strong>{phase.title} · {autotuneProgress}%</strong>
                                     <button
                                         onClick={() => handleCancelAutotune('temp')}
                                         className="btn btn-sm"
@@ -402,12 +450,15 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
                                         Annulla
                                     </button>
                                 </div>
+                                <p style={{ margin: '8px 0 4px', fontSize: '13px', color: 'var(--color-gray-500)' }}>
+                                    {phase.detail}
+                                </p>
                                 <div className="progress-bar-bg" style={{ marginTop: '8px' }}>
                                     <div className="progress-bar-fill" style={{ width: `${autotuneProgress}%` }}></div>
                                 </div>
                             </div>
-                        )}
-
+                            );
+                        })()}
 
                         <button
                             className="btn btn-primary"
@@ -417,6 +468,11 @@ export function PIDControlCard({ status }: PIDControlCardProps) {
                         >
                             {autotuneRunning ? 'Calibrazione in Corso...' : 'Avvia Calibrazione'}
                         </button>
+                        <p className="helper-text" style={{ marginTop: '8px' }}>
+                            {autotuneRunning
+                                ? 'Puoi interromperla in ogni momento: la camera resta sicura.'
+                                : 'Serve la camera vuota e il riarmo fatto. Dura circa 10-20 minuti; durante il rodaggio la serpentina resta accesa al 100%.'}
+                        </p>
                     </div>
                 </div>
             )}

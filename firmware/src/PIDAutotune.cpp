@@ -675,7 +675,7 @@ void PIDAutotune::closeLog() {
 
 void PIDAutotune::resetData() {
   _dataPoints.clear();
-  _dataPoints.reserve(600); // 45 min @ 5 s, the full AUTOTUNE_MAX_DURATION
+  _dataPoints.reserve(600); // 20 min cap @ 5 s = 240 points; the slack is idle heap
 
   _autotuneStartTime = millis();
   _lastSampleTime = 0;
