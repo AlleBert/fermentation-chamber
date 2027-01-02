@@ -81,6 +81,8 @@ void DisplayManager::setData(float temp, float hum, float targetTemp,
 
   // Aggiorna solo se necessario per performance
   // Il cambio di systemOn viene gestito chirurgicamente nel blocco successivo
+  const bool awaiting = control.isAwaitingRearm();
+  bool awaitingChanged = (awaiting != _awaitingRearm);
   bool emergencyChanged = (emergency != _emergency);
   bool reasonChanged = emergency && strcmp(reason, _emergencyReason) != 0;
   bool forceRedraw = isFirstRun || (strcmp(mode, _mode) != 0);
@@ -93,8 +95,8 @@ void DisplayManager::setData(float temp, float hum, float targetTemp,
   // heater that switched did not reach the panel until something else changed.
   if (forceRedraw || temp != _temp || hum != _hum || targetTemp != _tTemp ||
       targetHum != _tHum || wifi != _wifi || programChanged ||
-      emergencyChanged || reasonChanged || heater != _heater ||
-      humidifier != _humidifier) {
+      emergencyChanged || reasonChanged || awaitingChanged ||
+      heater != _heater || humidifier != _humidifier) {
 
     bool tempChanged = (temp != _temp || targetTemp != _tTemp ||
                         systemOn != _systemOn || forceRedraw);
@@ -118,6 +120,7 @@ void DisplayManager::setData(float temp, float hum, float targetTemp,
     _tTemp = targetTemp;
     _tHum = targetHum;
     _systemOn = systemOn;
+    _awaitingRearm = awaiting;
     _programActive = programActive; // NEW: track program state
     _mode[0] = '\0';
     strncat(_mode, mode, sizeof(_mode) - 1);
@@ -164,6 +167,16 @@ void DisplayManager::setData(float temp, float hum, float targetTemp,
       drawCard(true, forceTempStruct, forceTempFooter, forceTempValue);
     if (forceHumValue || forceHumFooter)
       drawCard(false, forceHumStruct, forceHumFooter, forceHumValue);
+
+    // The banner is drawn LAST and it is drawn OVER the cards on purpose. The
+    // cards start at _headerH + 12 and the band occupies _headerH .. +30, so
+    // painting the band first (the old order) buried two thirds of its text
+    // behind the card tops: on the device the operator saw an unreadable smear
+    // behind the temperature card. Whichever of the events below can repaint a
+    // card structure, or moves the band's own state, asks for the band again.
+    if (forceTempStruct || forceHumStruct || emergencyChanged || reasonChanged ||
+        awaitingChanged || forceRedraw || programChanged)
+      drawEmergencyBanner();
   }
 }
 
@@ -178,8 +191,11 @@ void DisplayManager::update() {
 
   if (timeinfo.tm_min != _lastMinute) {
     drawHeader();
-    if (_emergency)
-      drawEmergencyBanner();
+    // Self-guarded: returns without painting when neither the latch nor a re-arm
+    // hold is owed. Keeping only the `_emergency` case here was half of the
+    // stale-band problem: the re-arm prompt refreshed once and was then left to
+    // the cards to overwrite.
+    drawEmergencyBanner();
   }
 
   // The old code did delay(150) here. update() runs on the same task as the
@@ -196,7 +212,8 @@ void DisplayManager::update() {
   // While the latch is up, the master button is not a toggle: the heater must
   // not be able to come back on with a brush of a finger. The region becomes
   // the re-arm gesture instead, and it needs a 3 s hold.
-  if (( _emergency || control.isAwaitingRearm()) && inPowerRegion(x, y)) {
+  const bool holdOwed = _emergency || control.isAwaitingRearm();
+  if (holdOwed && (inPowerRegion(x, y) || inBannerRegion(x, y))) {
     if (_rearmHold.update(true, nowMs)) {
       _safetyResetRequest = true;
       DEBUG_PRINTLN("[DISP] Riarmo di emergenza richiesto (hold 3s)");
@@ -210,6 +227,12 @@ void DisplayManager::update() {
   _nextTouchMs = nowMs + 250;
 
   handleTouch(x, y);
+}
+
+bool DisplayManager::inBannerRegion(uint16_t x, uint16_t y) const {
+  (void)x;  // the band spans the whole panel width
+  // Mirrors the fillRect in drawEmergencyBanner(): the strip under the header.
+  return _bannerShown && y >= _headerH && y < _headerH + 30;
 }
 
 bool DisplayManager::inPowerRegion(uint16_t x, uint16_t y) const {
@@ -240,12 +263,15 @@ void DisplayManager::drawEmergencyBanner() {
     tft.fillRect(0, _headerH, 480, 30, CLR_SAND);
     tft.setTextColor(CLR_GRAY_800);
     tft.setTextDatum(ML_DATUM);
+    // "QUI" because the band itself is now a hold target, and short because the
+    // previous line ("PREMI 3s PER RIATTIVARE" + "target ripristinati, uscite
+    // spente") measured ~600 px against a 480 px panel: the second phrase was
+    // clipped off the right edge even when nothing covered the band.
     tft.setFreeFont(&FreeSansBold9pt7b);
-    tft.drawString("PREMI 3s PER RIATTIVARE", 10, _headerH + 15, 1);
+    tft.drawString("RIARMO: TIENI 3s QUI", 10, _headerH + 15, 1);
     tft.setFreeFont(&FreeSans9pt7b);
-    int used = tft.textWidth("PREMI 3s PER RIATTIVARE", 1);
-    tft.drawString("target ripristinati, uscite spente", 10 + used + 14,
-                   _headerH + 15, 1);
+    int used = tft.textWidth("RIARMO: TIENI 3s QUI", 1);
+    tft.drawString("uscite spente", 10 + used + 14, _headerH + 15, 1);
     tft.setTextDatum(TL_DATUM);
     return;
   }
@@ -276,8 +302,10 @@ void DisplayManager::drawDashboard(bool force) {
   }
   drawFooter();
   drawHeader();
-  drawEmergencyBanner();
-  // Le card vengono gestite dalla logica granulare in setData
+  // The banner is NOT drawn here: setData paints the cards after this returns,
+  // and the band must end up on top of them. setData calls drawEmergencyBanner()
+  // last. (Calling it here too double-painted the band under the cards, which is
+  // how the re-arm prompt became unreadable.)
 }
 
 void DisplayManager::drawHeader() {

@@ -46,6 +46,11 @@ private:
   bool _programActive = false;
   bool _emergency = false;
   bool _bannerShown = false;
+  // The re-arm prompt is drawn from control.isAwaitingRearm(), which main.cpp
+  // never passes in: without this cache a REMOTE re-arm (web page, MQTT) changed
+  // nothing the redraw gate could see, and the band stayed painted until an
+  // unrelated event forced a full dashboard redraw.
+  bool _awaitingRearm = false;
   char _mode[16] = "AUTO";
   char _emergencyReason[48] = {0};
 
@@ -64,6 +69,10 @@ private:
 
   // Region test shared by the hold gesture and the tap dispatch.
   bool inPowerRegion(uint16_t x, uint16_t y) const;
+  // The re-arm band itself is a hold target: mirroring drawEmergencyBanner()'s
+  // geometry. It runs before the tap dispatch, so while a hold is owed, the band
+  // outranks whatever card control sits underneath it.
+  bool inBannerRegion(uint16_t x, uint16_t y) const;
 
   // Stato per redraw chirurgico (evita flickers)
   bool _lastHeater = false;
